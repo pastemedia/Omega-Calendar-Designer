@@ -290,6 +290,35 @@ OMEGA_TEST(EXP_svg_rotation_and_decoupled_font_size_pt) {
     CHECK(svg.find("</g>") != std::string::npos);
 }
 
+OMEGA_TEST(EXP_svg_embeds_base64_image_data_uri) {
+    auto doc = document::TemplateFactory::createDocument("wall-17x24-npcc-13p", "SVG Image Test", 2027, 1, 1);
+    const std::string pngBytes = {'\x89', 'P', 'N', 'G', '\r', '\n', '\x1a', '\n', 0, 0, 0, 13};
+    doc.assets["assets/hero.png"] = pngBytes;
+
+    document::DocObject img;
+    img.id = "hero-img";
+    img.name = "Image Placeholder";
+    img.kind = document::ObjectKind::Image;
+    img.bounds = {document::mmToUm(10), document::mmToUm(10), document::mmToUm(80), document::mmToUm(60)};
+    img.assetPath = "assets/hero.png";
+    img.opacity = 0.85;
+    doc.pages[0].objects.push_back(img);
+
+    document::DocObject badGrid;
+    badGrid.id = "bad-grid";
+    badGrid.kind = document::ObjectKind::CalendarGrid;
+    badGrid.bounds = {document::mmToUm(10), document::mmToUm(80), document::mmToUm(100), document::mmToUm(80)};
+    badGrid.metadata["monthsPerPage"] = "not-a-number";
+    badGrid.metadata["sheetIndex"] = "abc";
+    doc.pages[0].objects.push_back(badGrid);
+
+    auto cal = calendar::CalendarService::generate({2027, 1, 1}, {});
+    std::string svg = export_engine::SvgExporter::exportPage(doc, 0, cal, {});
+    CHECK(svg.find("<image ") != std::string::npos);
+    CHECK(svg.find("href=\"data:image/png;base64,iVBORw0KGgoAAAAN\"") != std::string::npos);
+    CHECK(svg.find(">Image Placeholder<") == std::string::npos);
+}
+
 
 
 

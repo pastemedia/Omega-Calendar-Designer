@@ -6,6 +6,7 @@
 
 #include <QGraphicsScene>
 #include <QHash>
+#include <QImage>
 #include <QList>
 #include <QPixmap>
 #include <QPointF>
@@ -73,6 +74,7 @@ public:
     void exitCropMode();
     bool isCropEditing() const { return !cropEditingId_.isEmpty(); }
     void refreshOverlayForViewport();
+    void clearCaches();
 
 signals:
     void objectSelected(const QString& objectId);
@@ -170,6 +172,8 @@ private:
     double snapPx_ = 0.0;
     bool rebuilding_ = false;
     QHash<QString, QPixmap> imageCache_;
+    QHash<QString, QImage> decodedImageCache_;
+    QHash<QString, QGraphicsItem*> itemById_;
 };
 
 } // namespace omega::canvas

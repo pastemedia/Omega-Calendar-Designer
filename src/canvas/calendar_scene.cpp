@@ -194,6 +194,7 @@ void CalendarScene::renderPage(
 ) {
     rebuilding_ = true;
     clear();
+    itemById_.clear();
     rubberBand_ = nullptr;
     selBox_ = nullptr;
     hoverBox_ = nullptr;
@@ -341,6 +342,7 @@ void CalendarScene::renderPage(
             wrap->setRotation(rotDeg);
         }
         addItem(wrap);
+        itemById_.insert(idStr, wrap);
 
         if (idStr == selectedObjectId_) {
             wrap->setSelected(true);
@@ -443,9 +445,19 @@ void CalendarScene::renderPage(
                         pix->setPos(0, 0);
                         drewImg = true;
                     } else {
+                        QString decKey = QString::fromStdString(obj->assetPath) + "|" + QString::number(it->second.size());
                         QImage img;
-                        img.loadFromData(reinterpret_cast<const uchar*>(it->second.data()),
-                                         static_cast<int>(it->second.size()));
+                        auto decIt = decodedImageCache_.find(decKey);
+                        if (decIt != decodedImageCache_.end()) {
+                            img = decIt.value();
+                        } else {
+                            img.loadFromData(reinterpret_cast<const uchar*>(it->second.data()),
+                                             static_cast<int>(it->second.size()));
+                            if (!img.isNull()) {
+                                if (decodedImageCache_.size() >= 16) decodedImageCache_.clear();
+                                decodedImageCache_.insert(decKey, img);
+                            }
+                        }
                         if (!img.isNull()) {
                             // 1. Non-destructive crop (%)
                             int sx = static_cast<int>(img.width() * (cL / 100.0));
@@ -464,19 +476,21 @@ void CalendarScene::renderPage(
                                 img = img.copy(oxCrop, oyCrop, std::min(img.width(), tw), std::min(img.height(), th));
                             }
 
-                            // 3. Brightness, Contrast, Grayscale
+                            // 3. Brightness, Contrast, Grayscale (256-entry LUT)
                             double bright = rawBright * 2.55;
                             double cFactor = (259.0 * (contrast + 255.0)) / (255.0 * (259.0 - contrast));
                             if (std::abs(bright) > 0.5 || std::abs(contrast) > 0.5 || gray) {
+                                uint8_t lut[256];
+                                for (int i = 0; i < 256; ++i) {
+                                    int v = static_cast<int>(cFactor * (i + bright - 128.0) + 128.0);
+                                    lut[i] = static_cast<uint8_t>(std::clamp(v, 0, 255));
+                                }
                                 for (int py = 0; py < img.height(); ++py) {
                                     QRgb* line = reinterpret_cast<QRgb*>(img.scanLine(py));
                                     for (int px = 0; px < img.width(); ++px) {
-                                        int r = static_cast<int>(cFactor * (qRed(line[px]) + bright - 128.0) + 128.0);
-                                        int g = static_cast<int>(cFactor * (qGreen(line[px]) + bright - 128.0) + 128.0);
-                                        int b = static_cast<int>(cFactor * (qBlue(line[px]) + bright - 128.0) + 128.0);
-                                        r = std::clamp(r, 0, 255);
-                                        g = std::clamp(g, 0, 255);
-                                        b = std::clamp(b, 0, 255);
+                                        int r = lut[qRed(line[px])];
+                                        int g = lut[qGreen(line[px])];
+                                        int b = lut[qBlue(line[px])];
                                         if (gray) {
                                             int luma = static_cast<int>(0.299 * r + 0.587 * g + 0.114 * b);
                                             r = g = b = luma;
@@ -805,10 +819,12 @@ double CalendarScene::currentViewScale() const {
 
 QGraphicsItem* CalendarScene::findItemById(const QString& id) const {
     if (id.isEmpty()) return nullptr;
-    for (auto* item : items()) {
-        if (item->data(kObjIdRole).toString() == id) return item;
-    }
-    return nullptr;
+    return itemById_.value(id, nullptr);
+}
+
+void CalendarScene::clearCaches() {
+    decodedImageCache_.clear();
+    imageCache_.clear();
 }
 
 void CalendarScene::refreshOverlayForViewport() {
@@ -988,10 +1004,9 @@ QPointF CalendarScene::computeSmartMoveSnap(const QString& movingId, const QRect
     QVector<double> cxs = centerXTargets_;
     QVector<double> cys = centerYTargets_;
 
-    for (auto* it : items()) {
-        QString oid = it->data(kObjIdRole).toString();
-        if (oid.isEmpty() || oid == movingId) continue;
-        QRectF r = it->sceneBoundingRect();
+    for (auto it = itemById_.cbegin(); it != itemById_.cend(); ++it) {
+        if (it.key() == movingId) continue;
+        QRectF r = it.value()->sceneBoundingRect();
         xs.push_back(r.left()); xs.push_back(r.right());
         ys.push_back(r.top()); ys.push_back(r.bottom());
         cxs.push_back(r.center().x());

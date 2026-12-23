@@ -6,6 +6,7 @@
 
 #include <QColor>
 #include <QFont>
+#include <QHash>
 #include <QIcon>
 #include <QImage>
 #include <QPainter>
@@ -283,12 +284,25 @@ inline QPixmap renderPageThumbnail(const document::Document& doc, size_t pageInd
             case document::ObjectKind::Image: {
                 bool drew = false;
                 auto it = doc.assets.find(o->assetPath);
-                if (!o->assetPath.empty() && it != doc.assets.end()) {
-                    QImage img;
-                    if (img.loadFromData(reinterpret_cast<const uchar*>(it->second.data()),
-                                         static_cast<int>(it->second.size()))) {
-                        p.drawImage(rr, img);
+                if (!o->assetPath.empty() && it != doc.assets.end() && !it->second.empty()) {
+                    static QHash<QString, QImage> thumbCache;
+                    QString cacheKey = QString::fromStdString(o->assetPath) + "|" + QString::number(it->second.size());
+                    auto cit = thumbCache.find(cacheKey);
+                    if (cit != thumbCache.end()) {
+                        p.drawImage(rr, cit.value());
                         drew = true;
+                    } else {
+                        QImage img;
+                        if (img.loadFromData(reinterpret_cast<const uchar*>(it->second.data()),
+                                             static_cast<int>(it->second.size()))) {
+                            QImage scaled = (img.width() > 160 || img.height() > 160)
+                                                ? img.scaled(160, 160, Qt::KeepAspectRatio, Qt::SmoothTransformation)
+                                                : img;
+                            if (thumbCache.size() >= 32) thumbCache.clear();
+                            thumbCache.insert(cacheKey, scaled);
+                            p.drawImage(rr, scaled);
+                            drew = true;
+                        }
                     }
                 }
                 if (!drew) {

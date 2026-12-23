@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
 #include <fstream>
 #include <iomanip>
 #include <sstream>
@@ -23,6 +24,59 @@ std::string xmlEscape(std::string_view s) {
         }
     }
     return out;
+}
+
+std::string base64Encode(std::string_view data) {
+    static constexpr char kTable[] =
+        "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    std::string out;
+    out.reserve(((data.size() + 2) / 3) * 4);
+    size_t i = 0;
+    while (i + 2 < data.size()) {
+        uint32_t v = (static_cast<uint32_t>(static_cast<unsigned char>(data[i])) << 16) |
+                     (static_cast<uint32_t>(static_cast<unsigned char>(data[i + 1])) << 8) |
+                     static_cast<uint32_t>(static_cast<unsigned char>(data[i + 2]));
+        out.push_back(kTable[(v >> 18) & 0x3F]);
+        out.push_back(kTable[(v >> 12) & 0x3F]);
+        out.push_back(kTable[(v >> 6) & 0x3F]);
+        out.push_back(kTable[v & 0x3F]);
+        i += 3;
+    }
+    if (i < data.size()) {
+        uint32_t v = static_cast<uint32_t>(static_cast<unsigned char>(data[i])) << 16;
+        if (i + 1 < data.size()) {
+            v |= static_cast<uint32_t>(static_cast<unsigned char>(data[i + 1])) << 8;
+        }
+        out.push_back(kTable[(v >> 18) & 0x3F]);
+        out.push_back(kTable[(v >> 12) & 0x3F]);
+        out.push_back(i + 1 < data.size() ? kTable[(v >> 6) & 0x3F] : '=');
+        out.push_back('=');
+    }
+    return out;
+}
+
+std::string detectImageMime(std::string_view bytes, const std::string& path) {
+    if (bytes.size() >= 8 &&
+        static_cast<unsigned char>(bytes[0]) == 0x89 && bytes[1] == 'P' &&
+        bytes[2] == 'N' && bytes[3] == 'G') {
+        return "image/png";
+    }
+    if (bytes.size() >= 3 &&
+        static_cast<unsigned char>(bytes[0]) == 0xFF &&
+        static_cast<unsigned char>(bytes[1]) == 0xD8 &&
+        static_cast<unsigned char>(bytes[2]) == 0xFF) {
+        return "image/jpeg";
+    }
+    if (bytes.size() >= 12 && bytes.substr(0, 4) == "RIFF" && bytes.substr(8, 4) == "WEBP") {
+        return "image/webp";
+    }
+    if (bytes.size() >= 2 && bytes[0] == 'B' && bytes[1] == 'M') {
+        return "image/bmp";
+    }
+    if (path.size() >= 4 && path.substr(path.size() - 4) == ".svg") {
+        return "image/svg+xml";
+    }
+    return "image/png";
 }
 
 std::string monthNameFallback(int m) {
@@ -488,9 +542,23 @@ std::string SvgExporter::exportPage(
                 if (auto it = obj->metadata.find("gradientStrength"); it != obj->metadata.end() && !it->second.empty()) {
                     try { gStr = std::clamp(std::stod(it->second), 0.0, 100.0) / 100.0; } catch (...) {}
                 }
-                oss << "    <rect x=\"" << x << "\" y=\"" << y << "\" width=\"" << w << "\" height=\"" << h
-                    << "\" fill=\"#E2E8F0\" opacity=\"" << obj->opacity
-                    << "\" stroke=\"#94A3B8\" stroke-width=\"0.3\" stroke-dasharray=\"2,2\"/>\n";
+                bool embedded = false;
+                if (!obj->assetPath.empty()) {
+                    auto ait = doc.assets.find(obj->assetPath);
+                    if (ait != doc.assets.end() && !ait->second.empty()) {
+                        std::string mime = detectImageMime(ait->second, obj->assetPath);
+                        std::string b64 = base64Encode(ait->second);
+                        oss << "    <image x=\"" << x << "\" y=\"" << y << "\" width=\"" << w << "\" height=\"" << h
+                            << "\" href=\"data:" << mime << ";base64," << b64
+                            << "\" preserveAspectRatio=\"xMidYMid slice\" opacity=\"" << obj->opacity << "\"/>\n";
+                        embedded = true;
+                    }
+                }
+                if (!embedded) {
+                    oss << "    <rect x=\"" << x << "\" y=\"" << y << "\" width=\"" << w << "\" height=\"" << h
+                        << "\" fill=\"#E2E8F0\" opacity=\"" << obj->opacity
+                        << "\" stroke=\"#94A3B8\" stroke-width=\"0.3\" stroke-dasharray=\"2,2\"/>\n";
+                }
                 if (gMode != "none" && gStr > 0.01) {
                     std::string gid = "grad-" + xmlEscape(obj->id);
                     if (gMode == "radial-vignette") {
@@ -512,19 +580,25 @@ std::string SvgExporter::exportPage(
                     oss << "    <rect x=\"" << x << "\" y=\"" << y << "\" width=\"" << w << "\" height=\"" << h
                         << "\" fill=\"url(#" << gid << ")\"/>\n";
                 }
-                oss << "    <text x=\"" << (x + w / 2.0) << "\" y=\"" << (y + h / 2.0)
-                    << "\" text-anchor=\"middle\" font-family=\"sans-serif\" font-size=\"" << std::min(7.0, h * 0.08)
-                    << "\" fill=\"#64748B\">" << xmlEscape(obj->name.empty() ? "Image Placeholder" : obj->name) << "</text>\n";
+                if (!embedded) {
+                    oss << "    <text x=\"" << (x + w / 2.0) << "\" y=\"" << (y + h / 2.0)
+                        << "\" text-anchor=\"middle\" font-family=\"sans-serif\" font-size=\"" << std::min(7.0, h * 0.08)
+                        << "\" fill=\"#64748B\">" << xmlEscape(obj->name.empty() ? "Image Placeholder" : obj->name) << "</text>\n";
+                }
                 break;
             }
             case document::ObjectKind::CalendarGrid: {
-                auto mpIt = obj->metadata.find("monthsPerPage");
-                int mpp = (mpIt != obj->metadata.end()) ? std::stoi(mpIt->second) : 1;
+                int mpp = 1;
+                if (auto mpIt = obj->metadata.find("monthsPerPage"); mpIt != obj->metadata.end() && !mpIt->second.empty()) {
+                    try { mpp = std::stoi(mpIt->second); } catch (...) { mpp = 1; }
+                }
                 if ((doc.productType == document::ProductType::Annual || mpp == 12) && calendar.months.size() >= 12) {
                     drawAnnual12MonthGridSvg(oss, x, y, w, h, calendar, opts, obj->fill);
                 } else if (mpp > 1 && mpp <= 6 && !calendar.months.empty()) {
-                    auto siIt = obj->metadata.find("sheetIndex");
-                    int sheetIdx = (siIt != obj->metadata.end()) ? std::stoi(siIt->second) : static_cast<int>(pageIndex);
+                    int sheetIdx = static_cast<int>(pageIndex);
+                    if (auto siIt = obj->metadata.find("sheetIndex"); siIt != obj->metadata.end() && !siIt->second.empty()) {
+                        try { sheetIdx = std::stoi(siIt->second); } catch (...) { sheetIdx = static_cast<int>(pageIndex); }
+                    }
                     drawStackedMonthsSvg(oss, x, y, w, h, calendar, sheetIdx * mpp, mpp, opts, obj->fill);
                 } else if (month) {
                     drawCalendarGridSvg(oss, x, y, w, h, *month, opts, obj->fill);

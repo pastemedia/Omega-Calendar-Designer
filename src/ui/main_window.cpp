@@ -104,7 +104,7 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
         if (currentPageIndex_ >= doc_.pages.size() || !scene_) return;
         QStringList ids = scene_->selectedObjectIds();
         if (ids.isEmpty()) return;
-        auto before = doc_;
+        auto before = DocumentLayoutSnapshot::capture(doc_);
         bool movedAny = false;
         for (auto& o : doc_.pages[currentPageIndex_].objects) {
             if (ids.contains(QString::fromStdString(o.id)) && !o.locked) {
@@ -144,7 +144,7 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
     connect(scene_, &canvas::CalendarScene::objectSelected, this, &MainWindow::syncPropertiesPanel);
     connect(scene_, &canvas::CalendarScene::objectMoved, this, [this](const QString& id, int64_t nx, int64_t ny) {
         if (currentPageIndex_ >= doc_.pages.size()) return;
-        auto before = doc_;
+        auto before = DocumentLayoutSnapshot::capture(doc_);
         for (auto& o : doc_.pages[currentPageIndex_].objects) {
             if (QString::fromStdString(o.id) == id) {
                 o.bounds.x = nx;
@@ -153,13 +153,17 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
             }
         }
         doc_.invalidateApproval();
-        pushDocMutation("Move Object", before);
+        pushDocMutation("Move Object", std::move(before));
+        if (pagesList_ && currentPageIndex_ < static_cast<size_t>(pagesList_->count())) {
+            pagesList_->item(static_cast<int>(currentPageIndex_))
+                ->setIcon(QIcon(renderPageThumbnail(doc_, currentPageIndex_, 78, 62)));
+        }
         syncPropertiesPanel(id);
     });
     connect(scene_, &canvas::CalendarScene::objectsMoved, this,
             [this](const QStringList& ids, const QList<QPointF>& newPositionsMm) {
                 if (currentPageIndex_ >= doc_.pages.size() || ids.size() != newPositionsMm.size()) return;
-                auto before = doc_;
+                auto before = DocumentLayoutSnapshot::capture(doc_);
                 for (int i = 0; i < ids.size(); ++i) {
                     std::string target = ids[i].toStdString();
                     for (auto& o : doc_.pages[currentPageIndex_].objects) {
@@ -178,7 +182,7 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
     connect(scene_, &canvas::CalendarScene::objectResized, this,
             [this](const QString& id, int64_t nx, int64_t ny, int64_t nw, int64_t nh) {
                 if (currentPageIndex_ >= doc_.pages.size()) return;
-                auto before = doc_;
+                auto before = DocumentLayoutSnapshot::capture(doc_);
                 for (auto& o : doc_.pages[currentPageIndex_].objects) {
                     if (QString::fromStdString(o.id) == id) {
                         o.bounds = {nx, ny, nw, nh};
@@ -193,7 +197,7 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
     connect(scene_, &canvas::CalendarScene::objectRotated, this,
             [this](const QString& id, double angleDeg) {
                 if (currentPageIndex_ >= doc_.pages.size()) return;
-                auto before = doc_;
+                auto before = DocumentLayoutSnapshot::capture(doc_);
                 for (auto& o : doc_.pages[currentPageIndex_].objects) {
                     if (QString::fromStdString(o.id) == id) {
                         o.metadata["rotationDeg"] = std::to_string(angleDeg);
@@ -211,7 +215,7 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
                 auto& objs = doc_.pages[currentPageIndex_].objects;
                 for (const auto& o : objs) {
                     if (QString::fromStdString(o.id) == srcId) {
-                        auto before = doc_;
+                        auto before = DocumentLayoutSnapshot::capture(doc_);
                         document::DocObject copy = o;
                         copy.id += "-clone-" + std::to_string(objs.size() + 1);
                         copy.name += " Copy";
@@ -232,7 +236,7 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
     connect(scene_, &canvas::CalendarScene::objectTextEdited, this,
             [this](const QString& id, const QString& newText) {
                 if (currentPageIndex_ >= doc_.pages.size()) return;
-                auto before = doc_;
+                auto before = DocumentLayoutSnapshot::capture(doc_);
                 for (auto& o : doc_.pages[currentPageIndex_].objects) {
                     if (QString::fromStdString(o.id) == id) {
                         o.text = newText.toStdString();
@@ -248,7 +252,7 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
     connect(scene_, &canvas::CalendarScene::imageCropChanged, this,
             [this](const QString& id, int cL, int cT, int cR, int cB) {
                 if (currentPageIndex_ >= doc_.pages.size()) return;
-                auto before = doc_;
+                auto before = DocumentLayoutSnapshot::capture(doc_);
                 for (auto& o : doc_.pages[currentPageIndex_].objects) {
                     if (QString::fromStdString(o.id) == id) {
                         o.metadata["cropLeft"] = std::to_string(cL);
@@ -282,7 +286,7 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
                 menu.addAction("Duplicate (Ctrl+D)", this, &MainWindow::duplicateSelectedObject);
                 menu.addAction("Bring to Front", this, [this, id]() {
                     if (currentPageIndex_ >= doc_.pages.size()) return;
-                    auto before = doc_;
+                    auto before = DocumentLayoutSnapshot::capture(doc_);
                     int maxZ = 0;
                     for (const auto& o : doc_.pages[currentPageIndex_].objects) maxZ = std::max(maxZ, o.zOrder);
                     for (auto& o : doc_.pages[currentPageIndex_].objects) {
@@ -293,7 +297,7 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
                 });
                 menu.addAction("Send to Back", this, [this, id]() {
                     if (currentPageIndex_ >= doc_.pages.size()) return;
-                    auto before = doc_;
+                    auto before = DocumentLayoutSnapshot::capture(doc_);
                     int minZ = 0;
                     for (const auto& o : doc_.pages[currentPageIndex_].objects) minZ = std::min(minZ, o.zOrder);
                     for (auto& o : doc_.pages[currentPageIndex_].objects) {
@@ -305,7 +309,7 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
                 menu.addSeparator();
                 menu.addAction("Lock / Unlock", this, [this, id]() {
                     if (currentPageIndex_ >= doc_.pages.size()) return;
-                    auto before = doc_;
+                    auto before = DocumentLayoutSnapshot::capture(doc_);
                     for (auto& o : doc_.pages[currentPageIndex_].objects) {
                         if (QString::fromStdString(o.id) == id) { o.locked = !o.locked; break; }
                     }
@@ -319,7 +323,7 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
                         QColor(QString::fromStdString(export_engine::SvgExporter::colorToCssHex(obj->fill))),
                         this, "Select Fill Color");
                     if (!chosen.isValid()) return;
-                    auto before = doc_;
+                    auto before = DocumentLayoutSnapshot::capture(doc_);
                     obj->fill.space = document::ColorSpace::RGB;
                     obj->fill.r = static_cast<uint8_t>(chosen.red());
                     obj->fill.g = static_cast<uint8_t>(chosen.green());
@@ -522,7 +526,7 @@ void MainWindow::setupDocks() {
             QColor(QString::fromStdString(export_engine::SvgExporter::colorToCssHex(obj->fill))),
             this, "Select Fill Color");
         if (!chosen.isValid()) return;
-        auto before = doc_;
+        auto before = DocumentLayoutSnapshot::capture(doc_);
         obj->fill.space = document::ColorSpace::RGB;
         obj->fill.r = static_cast<uint8_t>(chosen.red());
         obj->fill.g = static_cast<uint8_t>(chosen.green());
@@ -612,7 +616,7 @@ void MainWindow::setupDocks() {
         if (updatingProps_) return;
         auto* obj = findSelectedObject();
         if (!obj) return;
-        auto before = doc_;
+        auto before = DocumentLayoutSnapshot::capture(doc_);
         obj->bounds.x = document::mmToUm(propX_->value());
         obj->bounds.y = document::mmToUm(propY_->value());
         obj->bounds.w = document::mmToUm(propW_->value());
@@ -699,7 +703,7 @@ void MainWindow::setupDocks() {
     connect(lVisBtn, &QPushButton::clicked, this, [this, selectedLayerId]() {
         QString id = selectedLayerId();
         if (id.isEmpty() || currentPageIndex_ >= doc_.pages.size()) return;
-        auto before = doc_;
+        auto before = DocumentLayoutSnapshot::capture(doc_);
         for (auto& o : doc_.pages[currentPageIndex_].objects) {
             if (QString::fromStdString(o.id) == id) { o.visible = !o.visible; break; }
         }
@@ -710,7 +714,7 @@ void MainWindow::setupDocks() {
     connect(lLockBtn, &QPushButton::clicked, this, [this, selectedLayerId]() {
         QString id = selectedLayerId();
         if (id.isEmpty() || currentPageIndex_ >= doc_.pages.size()) return;
-        auto before = doc_;
+        auto before = DocumentLayoutSnapshot::capture(doc_);
         for (auto& o : doc_.pages[currentPageIndex_].objects) {
             if (QString::fromStdString(o.id) == id) { o.locked = !o.locked; break; }
         }
@@ -721,7 +725,7 @@ void MainWindow::setupDocks() {
     connect(lUpBtn, &QPushButton::clicked, this, [this, selectedLayerId]() {
         QString id = selectedLayerId();
         if (id.isEmpty() || currentPageIndex_ >= doc_.pages.size()) return;
-        auto before = doc_;
+        auto before = DocumentLayoutSnapshot::capture(doc_);
         for (auto& o : doc_.pages[currentPageIndex_].objects) {
             if (QString::fromStdString(o.id) == id) { o.zOrder += 1; break; }
         }
@@ -732,7 +736,7 @@ void MainWindow::setupDocks() {
     connect(lDownBtn, &QPushButton::clicked, this, [this, selectedLayerId]() {
         QString id = selectedLayerId();
         if (id.isEmpty() || currentPageIndex_ >= doc_.pages.size()) return;
-        auto before = doc_;
+        auto before = DocumentLayoutSnapshot::capture(doc_);
         for (auto& o : doc_.pages[currentPageIndex_].objects) {
             if (QString::fromStdString(o.id) == id) { o.zOrder -= 1; break; }
         }
@@ -803,7 +807,7 @@ void MainWindow::setupDocks() {
         connect(btn, &QPushButton::clicked, this, [this, sw]() {
             auto* obj = findSelectedObject();
             if (!obj) return;
-            auto before = doc_;
+            auto before = DocumentLayoutSnapshot::capture(doc_);
             obj->fill.space = document::ColorSpace::RGB;
             obj->fill.r = sw.r; obj->fill.g = sw.g; obj->fill.b = sw.b;
             pushDocMutation("Apply Swatch", before);
@@ -924,7 +928,7 @@ void MainWindow::setupDocks() {
     dupBtn->setObjectName("secondaryBtn");
     connect(dupBtn, &QPushButton::clicked, this, [this]() {
         if (currentPageIndex_ >= doc_.pages.size()) return;
-        auto before = doc_;
+        auto before = DocumentLayoutSnapshot::capture(doc_);
         auto copy = doc_.pages[currentPageIndex_];
         copy.id += "-copy";
         copy.name += " Copy";
@@ -1126,7 +1130,7 @@ void MainWindow::syncPropertiesPanel(const QString& /*objectId*/) {
 }
 
 void MainWindow::regenerateCalendarFromInspector() {
-    auto before = doc_;
+    auto before = DocumentLayoutSnapshot::capture(doc_);
     calendar::WeekRules rules;
     rules.firstWeekday = calWeekStart_->currentIndex() == 1 ? calendar::WeekStart::Monday : calendar::WeekStart::Sunday;
     rules.fixedSixRows = calFixed6_->isChecked();
@@ -1155,11 +1159,11 @@ void MainWindow::regenerateCalendarFromInspector() {
     updateStatusBar();
 }
 
-void MainWindow::pushDocMutation(const QString& label, document::Document beforeState) {
+void MainWindow::pushDocMutation(const QString& label, DocumentLayoutSnapshot beforeState) {
     undoStack_.setUndoLimit(100);
     undoStack_.push(new MutateDocumentCommand(
         label, &doc_,
-        DocumentLayoutSnapshot::capture(beforeState),
+        std::move(beforeState),
         DocumentLayoutSnapshot::capture(doc_),
         [this]() { refreshPagesList(); refreshCanvas(); updateStatusBar(); }
     ));
@@ -1167,7 +1171,7 @@ void MainWindow::pushDocMutation(const QString& label, document::Document before
 
 void MainWindow::insertObject(document::ObjectKind kind, int64_t xUm, int64_t yUm, int64_t wUm, int64_t hUm) {
     if (currentPageIndex_ >= doc_.pages.size()) return;
-    auto before = doc_;
+    auto before = DocumentLayoutSnapshot::capture(doc_);
     document::DocObject o;
     o.id = "obj-" + std::to_string(doc_.pages[currentPageIndex_].objects.size() + 1) + "-" + std::to_string(doc_.revision);
     o.kind = kind;
@@ -1208,7 +1212,7 @@ void MainWindow::insertImagePath(const QString& path, int64_t xUm, int64_t yUm, 
     if (ext.empty()) ext = "png";
     std::string assetKey = "assets/" + hash.substr(0, 16) + "." + ext;
 
-    auto before = doc_;
+    auto before = DocumentLayoutSnapshot::capture(doc_);
     doc_.assets[assetKey] = bytes;
     document::DocObject o;
     o.id = "img-" + hash.substr(0, 8) + "-" + std::to_string(doc_.pages[currentPageIndex_].objects.size());
@@ -1227,7 +1231,7 @@ void MainWindow::insertImagePath(const QString& path, int64_t xUm, int64_t yUm, 
 void MainWindow::duplicateSelectedObject() {
     auto* obj = findSelectedObject();
     if (!obj || currentPageIndex_ >= doc_.pages.size()) return;
-    auto before = doc_;
+    auto before = DocumentLayoutSnapshot::capture(doc_);
     document::DocObject copy = *obj;
     copy.id += "-copy-" + std::to_string(doc_.pages[currentPageIndex_].objects.size() + 1);
     copy.name += " Copy";
@@ -1272,7 +1276,7 @@ void MainWindow::replaceImageById(const QString& id) {
             if (!f.open(QIODevice::ReadOnly)) return;
             QByteArray data = f.readAll();
             std::string key = "assets/" + QFileInfo(path).fileName().toStdString();
-            auto before = doc_;
+            auto before = DocumentLayoutSnapshot::capture(doc_);
             doc_.assets[key] = std::string(data.constData(), static_cast<size_t>(data.size()));
             o.assetPath = key;
             doc_.invalidateApproval();
@@ -1287,7 +1291,7 @@ void MainWindow::deleteSelectedObject() {
     if (currentPageIndex_ >= doc_.pages.size() || !scene_) return;
     QStringList ids = scene_->selectedObjectIds();
     if (ids.isEmpty()) return;
-    auto before = doc_;
+    auto before = DocumentLayoutSnapshot::capture(doc_);
     auto& objs = doc_.pages[currentPageIndex_].objects;
     objs.erase(std::remove_if(objs.begin(), objs.end(),
                               [&](const document::DocObject& o) {
@@ -1333,7 +1337,7 @@ void MainWindow::alignSelected(int mode) {
     int64_t refMidX = (refLeft + refRight) / 2;
     int64_t refMidY = (refTop + refBottom) / 2;
 
-    auto before = doc_;
+    auto before = DocumentLayoutSnapshot::capture(doc_);
     for (auto* obj : targets) {
         switch (mode) {
             case 0: obj->bounds.x = refLeft; break;
@@ -1374,7 +1378,7 @@ void MainWindow::distributeSelected(bool horizontal) {
     for (const auto* t : targets) totalSize += horizontal ? t->bounds.w : t->bounds.h;
     int64_t gap = (end - start - totalSize) / static_cast<int64_t>(targets.size() - 1);
 
-    auto before = doc_;
+    auto before = DocumentLayoutSnapshot::capture(doc_);
     int64_t cursor = start;
     for (auto* t : targets) {
         if (horizontal) {
@@ -1401,7 +1405,7 @@ void MainWindow::reorderSelected(bool toFront) {
         minZ = std::min(minZ, o.zOrder);
         maxZ = std::max(maxZ, o.zOrder);
     }
-    auto before = doc_;
+    auto before = DocumentLayoutSnapshot::capture(doc_);
     obj->zOrder = toFront ? (maxZ + 1) : (minZ - 1);
     doc_.invalidateApproval();
     pushDocMutation(toFront ? "Bring to Front" : "Send to Back", before);
@@ -1429,6 +1433,7 @@ void MainWindow::openNewProjectDialog() {
                                               thaban_, "", doc_.thabanDatasetHash);
     currentPageIndex_ = 0;
     undoStack_.clear();
+    if (scene_) scene_->clearCaches();
     refreshPagesList();
     refreshCanvas();
     view_->fitInView(scene_->sceneRect(), Qt::KeepAspectRatio);
@@ -1512,6 +1517,26 @@ bool MainWindow::loadOcal(const QString& path) {
     currentFilePath_ = target;
     currentPageIndex_ = 0;
     undoStack_.clear();
+    if (scene_) scene_->clearCaches();
+    int yr = calYear_ ? calYear_->value() : 2027;
+    if (!doc_.holidayCsv.empty()) {
+        auto hRep = datasets::DatasetService::previewImport(
+            doc_.holidayCsv, {}, datasets::DatasetKind::Holiday, yr, "embedded_holidays.csv");
+        if (!hRep.hasErrors()) {
+            holidays_ = hRep.holidays;
+            doc_.holidayDatasetHash = hRep.sha256;
+        }
+    }
+    if (!doc_.thabanCsv.empty()) {
+        auto tRep = datasets::DatasetService::previewImport(
+            doc_.thabanCsv, {}, datasets::DatasetKind::Thaban, yr, "embedded_thaban.csv");
+        if (!tRep.hasErrors()) {
+            thaban_ = tRep.thaban;
+            doc_.thabanDatasetHash = tRep.sha256;
+        }
+    }
+    calendar::CalendarService::attachDatasets(calendar_, holidays_, "", doc_.holidayDatasetHash,
+                                              thaban_, "", doc_.thabanDatasetHash);
     refreshPagesList();
     refreshCanvas();
     view_->fitInView(scene_->sceneRect(), Qt::KeepAspectRatio);
@@ -1606,7 +1631,7 @@ void MainWindow::insertModule(const QString& moduleId) {
     double innerW = wMm - 2 * safeMm;
     std::string suffix = "-" + std::to_string(page.objects.size() + 1) + "-" + std::to_string(doc_.revision);
 
-    auto before = doc_;
+    auto before = DocumentLayoutSnapshot::capture(doc_);
     document::Color accent{document::ColorSpace::RGB, 0, 0, 0, 0, "", 30, 58, 138, 1.0};
     document::Color white{document::ColorSpace::RGB, 0, 0, 0, 0, "", 255, 255, 255, 1.0};
     document::Color slate{document::ColorSpace::RGB, 0, 0, 0, 0, "", 71, 85, 105, 1.0};

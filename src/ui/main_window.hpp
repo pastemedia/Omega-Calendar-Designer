@@ -5,6 +5,7 @@
 #include "datasets/dataset_service.hpp"
 #include "document/document_model.hpp"
 #include "localization/locale.hpp"
+#include "ui/commands.hpp"
 
 #include <QMainWindow>
 #include <QMap>
@@ -58,7 +59,7 @@ private:
     void syncPropertiesPanel(const QString& objectId);
     void regenerateCalendarFromInspector();
     void loadBundledManipur2027Datasets();
-    void pushDocMutation(const QString& label, document::Document beforeState);
+    void pushDocMutation(const QString& label, DocumentLayoutSnapshot beforeState);
     void insertObject(document::ObjectKind kind, int64_t xUm, int64_t yUm, int64_t wUm, int64_t hUm);
     void insertImageFromDisk(int64_t xUm, int64_t yUm, int64_t wUm, int64_t hUm);
     void insertImagePath(const QString& path, int64_t xUm, int64_t yUm, int64_t wUm, int64_t hUm);
