@@ -95,8 +95,31 @@ void CanvasView::keyPressEvent(QKeyEvent* event) {
         return;
     }
 
+    bool ctrl = (event->modifiers() & Qt::ControlModifier) != 0;
+    if (ctrl) {
+        if (event->key() == Qt::Key_D) {
+            emit duplicateRequested();
+            event->accept();
+            return;
+        }
+        if (event->key() == Qt::Key_0) {
+            emit zoomFitRequested();
+            event->accept();
+            return;
+        }
+        if (event->key() == Qt::Key_1) {
+            emit zoomActualRequested();
+            event->accept();
+            return;
+        }
+    }
+
     int step = (event->modifiers() & Qt::ShiftModifier) ? 5 : 1;
     switch (event->key()) {
+        case Qt::Key_Escape:
+            emit escapeRequested();
+            event->accept();
+            return;
         case Qt::Key_Left:  emit nudgeRequested(-step, 0); event->accept(); return;
         case Qt::Key_Right: emit nudgeRequested(step, 0);  event->accept(); return;
         case Qt::Key_Up:    emit nudgeRequested(0, -step); event->accept(); return;
@@ -106,12 +129,26 @@ void CanvasView::keyPressEvent(QKeyEvent* event) {
             emit deleteRequested();
             event->accept();
             return;
-        case Qt::Key_D:
-            if (event->modifiers() & Qt::ControlModifier) {
-                emit duplicateRequested();
-                event->accept();
-                return;
-            }
+        case Qt::Key_V:
+            if (!ctrl) { emit toolHotkeyRequested(static_cast<int>(CanvasTool::Select)); event->accept(); return; }
+            break;
+        case Qt::Key_R:
+            if (!ctrl) { emit toolHotkeyRequested(static_cast<int>(CanvasTool::Rect)); event->accept(); return; }
+            break;
+        case Qt::Key_E:
+            if (!ctrl) { emit toolHotkeyRequested(static_cast<int>(CanvasTool::Ellipse)); event->accept(); return; }
+            break;
+        case Qt::Key_T:
+            if (!ctrl) { emit toolHotkeyRequested(static_cast<int>(CanvasTool::Text)); event->accept(); return; }
+            break;
+        case Qt::Key_I:
+            if (!ctrl) { emit toolHotkeyRequested(static_cast<int>(CanvasTool::Image)); event->accept(); return; }
+            break;
+        case Qt::Key_G:
+            if (!ctrl) { emit toolHotkeyRequested(static_cast<int>(CanvasTool::CalendarGrid)); event->accept(); return; }
+            break;
+        case Qt::Key_H:
+            if (!ctrl) { emit toolHotkeyRequested(static_cast<int>(CanvasTool::Hand)); event->accept(); return; }
             break;
         default:
             break;

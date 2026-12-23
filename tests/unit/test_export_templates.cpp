@@ -271,5 +271,25 @@ OMEGA_TEST(EXP_cmyk_pdf_embeds_raster_image_and_holiday_table) {
     CHECK(pdf.find("0.870 0.150 0.520 0.350 k") != std::string::npos); // Ekadashi crescent teal CMYK
 }
 
+OMEGA_TEST(EXP_svg_rotation_and_decoupled_font_size_pt) {
+    auto doc = document::TemplateFactory::createDocument("wall-17x24-npcc-13p", "Rot Font Test", 2027, 1, 1);
+    document::DocObject txt;
+    txt.id = "rot-txt";
+    txt.kind = document::ObjectKind::Text;
+    // Tall 40 mm box, but explicit 24 pt font should emit ~8.47 mm (not 23.2 mm auto height-scaled)
+    txt.bounds = {document::mmToUm(20), document::mmToUm(30), document::mmToUm(100), document::mmToUm(40)};
+    txt.text = "Rotated Label";
+    txt.metadata["rotationDeg"] = "15";
+    txt.metadata["fontSizePt"] = "24";
+    doc.pages[0].objects.push_back(txt);
+
+    auto cal = calendar::CalendarService::generate({2027, 1, 1}, {});
+    std::string svg = export_engine::SvgExporter::exportPage(doc, 0, cal, {});
+    CHECK(svg.find("<g transform=\"rotate(15.00 ") != std::string::npos);
+    CHECK(svg.find("font-size=\"8.47\"") != std::string::npos);
+    CHECK(svg.find("</g>") != std::string::npos);
+}
+
+
 
 

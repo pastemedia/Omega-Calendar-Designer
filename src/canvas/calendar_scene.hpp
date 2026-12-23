@@ -6,9 +6,12 @@
 
 #include <QGraphicsScene>
 #include <QHash>
+#include <QList>
 #include <QPixmap>
 #include <QPointF>
 #include <QString>
+#include <QStringList>
+#include <array>
 
 namespace omega::canvas {
 
@@ -65,14 +68,22 @@ public:
 
     QString selectedObjectId() const { return selectedObjectId_; }
     QStringList selectedObjectIds() const;
-    void selectObjectById(const QString& id) { selectedObjectId_ = id; updateSelectionOverlay(); }
+    void selectObjectById(const QString& id);
+    void clearSelectionAndModes();
+    void exitCropMode();
+    bool isCropEditing() const { return !cropEditingId_.isEmpty(); }
+    void refreshOverlayForViewport();
 
 signals:
     void objectSelected(const QString& objectId);
     void objectMoved(const QString& objectId, int64_t newXUm, int64_t newYUm);
+    void objectsMoved(const QStringList& ids, const QList<QPointF>& newPositionsMm);
     void objectResized(const QString& objectId, int64_t newXUm, int64_t newYUm, int64_t newWUm, int64_t newHUm);
+    void objectRotated(const QString& objectId, double angleDeg);
+    void objectClonedTo(const QString& srcId, int64_t newXUm, int64_t newYUm);
     void objectTextEdited(const QString& objectId, const QString& newText);
     void imageEditRequested(const QString& objectId);
+    void imageCropChanged(const QString& objectId, int cropL, int cropT, int cropR, int cropB);
     void objectContextMenuRequested(const QString& objectId, const QPoint& screenPos);
     void createObjectRequested(int toolKind, int64_t xUm, int64_t yUm, int64_t wUm, int64_t hUm);
 
@@ -83,11 +94,18 @@ protected:
     void contextMenuEvent(QGraphicsSceneContextMenuEvent* event) override;
 
 private:
-    enum HandleId { None = -1, NW = 0, N, NE, E, SE, S, SW, W };
+    enum HandleId { None = -1, NW = 0, N, NE, E, SE, S, SW, W, Rotate = 8 };
 
+    double currentViewScale() const;
+    QGraphicsItem* findItemById(const QString& id) const;
     void updateSelectionOverlay();
     void clearSelectionOverlay();
     void syncHandlesToRect(const QRectF& r);
+    void updateHoverOverlay(const QString& objectId);
+    void clearHoverOverlay();
+    void enterCropMode(const QString& objectId);
+    void updateCropOverlay();
+    void clearCropOverlay();
     void clearSmartGuides();
     void showSmartGuides(const QVector<QLineF>& lines, const QVector<bool>& isCenter);
     void showGeometryHud(const QPointF& anchorScene, const QString& label);
@@ -102,12 +120,43 @@ private:
     QPointF dragStartScene_;
     class QGraphicsRectItem* rubberBand_ = nullptr;
 
-    // 8-handle resize overlay
+    // Hover outline
+    class QGraphicsRectItem* hoverBox_ = nullptr;
+    QString hoveredObjectId_;
+
+    // Zoom-invariant 8-handle resize + rotation overlay
     class QGraphicsRectItem* selBox_ = nullptr;
     QVector<class QGraphicsRectItem*> handles_;
+    class QGraphicsLineItem* rotStem_ = nullptr;
+    class QGraphicsEllipseItem* rotHandle_ = nullptr;
     HandleId activeHandle_ = HandleId::None;
+    QGraphicsItem* resizeTarget_ = nullptr;
     QRectF resizeStartRect_;
+    double resizeStartRotDeg_ = 0.0;
+    double currentRotAngleDeg_ = 0.0;
     bool resizing_ = false;
+    bool rotating_ = false;
+
+    // Multi-select drag, Shift axis-lock & Alt clone-drag
+    QPointF moveDragStartScene_;
+    QHash<QString, QPointF> moveStartPositions_;
+    bool moveTracking_ = false;
+    bool altCloning_ = false;
+    QString altCloneSrcId_;
+    QPointF altCloneStartPos_;
+
+    // Direct on-canvas image crop/pan mode
+    QString cropEditingId_;
+    bool cropDragging_ = false;
+    QPointF cropDragStartScene_;
+    class QGraphicsRectItem* cropBox_ = nullptr;
+    int cropStartL_ = 0, cropStartT_ = 0, cropStartR_ = 0, cropStartB_ = 0;
+    int cropCurL_ = 0, cropCurT_ = 0, cropCurR_ = 0, cropCurB_ = 0;
+
+    // Per-page object metadata caches for interactive overlays
+    QHash<QString, std::array<int, 4>> imageCrops_;
+    QHash<QString, bool> imageHasAsset_;
+    QHash<QString, double> objectRotations_;
 
     // Smart alignment guides & live geometry HUD
     QVector<class QGraphicsLineItem*> smartGuideLines_;

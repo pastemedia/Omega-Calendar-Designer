@@ -95,22 +95,51 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
     connect(cview, &canvas::CanvasView::viewportTransformed, this, [this]() {
         if (hRuler_) hRuler_->update();
         if (vRuler_) vRuler_->update();
+        if (scene_) scene_->refreshOverlayForViewport();
     });
     connect(cview, &canvas::CanvasView::imageFileDropped, this, [this](const QString& path, int64_t x, int64_t y) {
         insertImagePath(path, x, y, document::mmToUm(100), document::mmToUm(75));
     });
     connect(cview, &canvas::CanvasView::nudgeRequested, this, [this](int dxMm, int dyMm) {
-        auto* obj = findSelectedObject();
-        if (!obj || obj->locked) return;
+        if (currentPageIndex_ >= doc_.pages.size() || !scene_) return;
+        QStringList ids = scene_->selectedObjectIds();
+        if (ids.isEmpty()) return;
         auto before = doc_;
-        obj->bounds.x += document::mmToUm(dxMm);
-        obj->bounds.y += document::mmToUm(dyMm);
-        pushDocMutation("Nudge Object", before);
+        bool movedAny = false;
+        for (auto& o : doc_.pages[currentPageIndex_].objects) {
+            if (ids.contains(QString::fromStdString(o.id)) && !o.locked) {
+                o.bounds.x += document::mmToUm(dxMm);
+                o.bounds.y += document::mmToUm(dyMm);
+                movedAny = true;
+            }
+        }
+        if (!movedAny) return;
+        doc_.invalidateApproval();
+        pushDocMutation(ids.size() > 1 ? "Nudge Selection" : "Nudge Object", before);
         refreshCanvas();
-        syncPropertiesPanel(QString::fromStdString(obj->id));
+        syncPropertiesPanel(ids.first());
     });
     connect(cview, &canvas::CanvasView::deleteRequested, this, &MainWindow::deleteSelectedObject);
     connect(cview, &canvas::CanvasView::duplicateRequested, this, &MainWindow::duplicateSelectedObject);
+    connect(cview, &canvas::CanvasView::toolHotkeyRequested, this, [this](int toolIdx) {
+        selectTool(static_cast<canvas::CanvasTool>(toolIdx));
+    });
+    connect(cview, &canvas::CanvasView::zoomFitRequested, this, [this]() {
+        fitPage();
+        if (scene_) scene_->refreshOverlayForViewport();
+        updateStatusBar();
+    });
+    connect(cview, &canvas::CanvasView::zoomActualRequested, this, [this]() {
+        if (view_) view_->resetTransform();
+        if (hRuler_) hRuler_->update();
+        if (vRuler_) vRuler_->update();
+        if (scene_) scene_->refreshOverlayForViewport();
+        updateStatusBar();
+    });
+    connect(cview, &canvas::CanvasView::escapeRequested, this, [this]() {
+        if (scene_) scene_->clearSelectionAndModes();
+        selectTool(canvas::CanvasTool::Select);
+    });
 
     connect(scene_, &canvas::CalendarScene::objectSelected, this, &MainWindow::syncPropertiesPanel);
     connect(scene_, &canvas::CalendarScene::objectMoved, this, [this](const QString& id, int64_t nx, int64_t ny) {
@@ -127,6 +156,25 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
         pushDocMutation("Move Object", before);
         syncPropertiesPanel(id);
     });
+    connect(scene_, &canvas::CalendarScene::objectsMoved, this,
+            [this](const QStringList& ids, const QList<QPointF>& newPositionsMm) {
+                if (currentPageIndex_ >= doc_.pages.size() || ids.size() != newPositionsMm.size()) return;
+                auto before = doc_;
+                for (int i = 0; i < ids.size(); ++i) {
+                    std::string target = ids[i].toStdString();
+                    for (auto& o : doc_.pages[currentPageIndex_].objects) {
+                        if (o.id == target && !o.locked) {
+                            o.bounds.x = document::mmToUm(newPositionsMm[i].x());
+                            o.bounds.y = document::mmToUm(newPositionsMm[i].y());
+                            break;
+                        }
+                    }
+                }
+                doc_.invalidateApproval();
+                pushDocMutation("Move Selection", before);
+                refreshCanvas();
+                if (!ids.isEmpty()) syncPropertiesPanel(ids.first());
+            });
     connect(scene_, &canvas::CalendarScene::objectResized, this,
             [this](const QString& id, int64_t nx, int64_t ny, int64_t nw, int64_t nh) {
                 if (currentPageIndex_ >= doc_.pages.size()) return;
@@ -141,6 +189,45 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
                 pushDocMutation("Resize Object", before);
                 refreshCanvas();
                 syncPropertiesPanel(id);
+            });
+    connect(scene_, &canvas::CalendarScene::objectRotated, this,
+            [this](const QString& id, double angleDeg) {
+                if (currentPageIndex_ >= doc_.pages.size()) return;
+                auto before = doc_;
+                for (auto& o : doc_.pages[currentPageIndex_].objects) {
+                    if (QString::fromStdString(o.id) == id) {
+                        o.metadata["rotationDeg"] = std::to_string(angleDeg);
+                        break;
+                    }
+                }
+                doc_.invalidateApproval();
+                pushDocMutation("Rotate Object", before);
+                refreshCanvas();
+                syncPropertiesPanel(id);
+            });
+    connect(scene_, &canvas::CalendarScene::objectClonedTo, this,
+            [this](const QString& srcId, int64_t newXUm, int64_t newYUm) {
+                if (currentPageIndex_ >= doc_.pages.size()) return;
+                auto& objs = doc_.pages[currentPageIndex_].objects;
+                for (const auto& o : objs) {
+                    if (QString::fromStdString(o.id) == srcId) {
+                        auto before = doc_;
+                        document::DocObject copy = o;
+                        copy.id += "-clone-" + std::to_string(objs.size() + 1);
+                        copy.name += " Copy";
+                        copy.bounds.x = newXUm;
+                        copy.bounds.y = newYUm;
+                        copy.zOrder += 1;
+                        std::string newId = copy.id;
+                        objs.push_back(std::move(copy));
+                        doc_.invalidateApproval();
+                        pushDocMutation("Clone Object", before);
+                        scene_->selectObjectById(QString::fromStdString(newId));
+                        refreshCanvas();
+                        syncPropertiesPanel(QString::fromStdString(newId));
+                        return;
+                    }
+                }
             });
     connect(scene_, &canvas::CalendarScene::objectTextEdited, this,
             [this](const QString& id, const QString& newText) {
@@ -157,31 +244,41 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
                 syncPropertiesPanel(id);
             });
     connect(scene_, &canvas::CalendarScene::imageEditRequested, this,
-            [this](const QString& id) {
+            [this](const QString& id) { replaceImageById(id); });
+    connect(scene_, &canvas::CalendarScene::imageCropChanged, this,
+            [this](const QString& id, int cL, int cT, int cR, int cB) {
                 if (currentPageIndex_ >= doc_.pages.size()) return;
+                auto before = doc_;
                 for (auto& o : doc_.pages[currentPageIndex_].objects) {
-                    if (QString::fromStdString(o.id) == id && o.kind == document::ObjectKind::Image) {
-                        QString path = QFileDialog::getOpenFileName(
-                            this, "Select Image", "",
-                            "Images (*.png *.jpg *.jpeg *.webp *.bmp *.svg);;All Files (*)");
-                        if (path.isEmpty()) return;
-                        QFile f(path);
-                        if (!f.open(QIODevice::ReadOnly)) return;
-                        QByteArray data = f.readAll();
-                        std::string key = "assets/" + QFileInfo(path).fileName().toStdString();
-                        auto before = doc_;
-                        doc_.assets[key] = std::string(data.constData(), static_cast<size_t>(data.size()));
-                        o.assetPath = key;
-                        doc_.invalidateApproval();
-                        pushDocMutation("Replace Image", before);
-                        refreshCanvas();
-                        return;
+                    if (QString::fromStdString(o.id) == id) {
+                        o.metadata["cropLeft"] = std::to_string(cL);
+                        o.metadata["cropTop"] = std::to_string(cT);
+                        o.metadata["cropRight"] = std::to_string(cR);
+                        o.metadata["cropBottom"] = std::to_string(cB);
+                        break;
                     }
                 }
+                doc_.invalidateApproval();
+                pushDocMutation("Crop Image", before);
+                refreshCanvas();
+                syncPropertiesPanel(id);
             });
     connect(scene_, &canvas::CalendarScene::objectContextMenuRequested, this,
             [this](const QString& id, const QPoint& screenPos) {
                 QMenu menu(this);
+                bool isImage = false;
+                if (currentPageIndex_ < doc_.pages.size()) {
+                    for (const auto& o : doc_.pages[currentPageIndex_].objects) {
+                        if (QString::fromStdString(o.id) == id && o.kind == document::ObjectKind::Image) {
+                            isImage = true;
+                            break;
+                        }
+                    }
+                }
+                if (isImage) {
+                    menu.addAction("Replace Image…", this, [this, id]() { replaceImageById(id); });
+                    menu.addSeparator();
+                }
                 menu.addAction("Duplicate (Ctrl+D)", this, &MainWindow::duplicateSelectedObject);
                 menu.addAction("Bring to Front", this, [this, id]() {
                     if (currentPageIndex_ >= doc_.pages.size()) return;
@@ -338,23 +435,19 @@ void MainWindow::setupToolbar() {
         a->setCheckable(true);
         a->setChecked(checked);
         grp->addAction(a);
+        toolActions_.insert(static_cast<int>(tool), a);
         connect(a, &QAction::triggered, this, [this, tool]() {
-            scene_->setActiveTool(tool);
-            view_->setDragMode(tool == canvas::CanvasTool::Hand
-                                   ? QGraphicsView::ScrollHandDrag
-                                   : (tool == canvas::CanvasTool::Select
-                                          ? QGraphicsView::RubberBandDrag
-                                          : QGraphicsView::NoDrag));
+            selectTool(tool);
         });
     };
 
-    addTool("select",  "Select",  "Select, move, marquee multi-select, resize (8 handles)", canvas::CanvasTool::Select, true);
-    addTool("rect",    "Rect",    "Drag to draw a rectangle", canvas::CanvasTool::Rect);
-    addTool("ellipse", "Ellipse", "Drag to draw an ellipse / badge", canvas::CanvasTool::Ellipse);
-    addTool("text",    "Text",    "Drag to create a text box (double-click to edit inline)", canvas::CanvasTool::Text);
-    addTool("image",   "Image",   "Drag to place an image (or drop PNG/JPG/WebP/SVG onto canvas)", canvas::CanvasTool::Image);
-    addTool("grid",    "Grid",    "Drag to insert a semantic Calendar Grid", canvas::CanvasTool::CalendarGrid);
-    addTool("hand",    "Hand",    "Pan canvas (or hold Space + drag / middle-click drag)", canvas::CanvasTool::Hand);
+    addTool("select",  "Select",  "Select, move, marquee multi-select, resize/rotate (V)", canvas::CanvasTool::Select, true);
+    addTool("rect",    "Rect",    "Drag to draw a rectangle (R)", canvas::CanvasTool::Rect);
+    addTool("ellipse", "Ellipse", "Drag to draw an ellipse / badge (E)", canvas::CanvasTool::Ellipse);
+    addTool("text",    "Text",    "Drag to create a text box — double-click to edit (T)", canvas::CanvasTool::Text);
+    addTool("image",   "Image",   "Drag to place an image — double-click to crop/pan (I)", canvas::CanvasTool::Image);
+    addTool("grid",    "Grid",    "Drag to insert a semantic Calendar Grid (G)", canvas::CanvasTool::CalendarGrid);
+    addTool("hand",    "Hand",    "Pan canvas — or Space+drag / middle-click (H)", canvas::CanvasTool::Hand);
 
     // Top quick-action bar
     auto* topBar = addToolBar("Quick Actions");
@@ -464,9 +557,21 @@ void MainWindow::setupDocks() {
     propTracking_ = new QSpinBox(propsWidget);
     propTracking_->setRange(-10, 40);
     propTracking_->setSuffix("%");
+    propFontSize_ = new QSpinBox(propsWidget);
+    propFontSize_->setRange(0, 144);
+    propFontSize_->setSpecialValueText("Auto");
+    propFontSize_->setSuffix(" pt");
+    propRotation_ = new QDoubleSpinBox(propsWidget);
+    propRotation_->setRange(-180.0, 180.0);
+    propRotation_->setSingleStep(5.0);
+    propRotation_->setDecimals(1);
+    propRotation_->setSuffix("°");
     auto* atRow = new QHBoxLayout();
     atRow->addWidget(propAlign_, 1); atRow->addWidget(propTracking_);
+    auto* srRow = new QHBoxLayout();
+    srRow->addWidget(propFontSize_, 1); srRow->addWidget(propRotation_, 1);
     pForm->addRow("Font:", propFont_);
+    pForm->addRow("Size / Rotate:", srRow);
     pForm->addRow("Style:", biRow);
     pForm->addRow("Align / Track:", atRow);
     pForm->addRow("Opacity:", propOpacity_);
@@ -514,6 +619,8 @@ void MainWindow::setupDocks() {
         obj->bounds.h = document::mmToUm(propH_->value());
         obj->text = propText_->text().toStdString();
         obj->fontFamily = propFont_->currentText().toStdString();
+        obj->metadata["fontSizePt"] = std::to_string(propFontSize_->value());
+        obj->metadata["rotationDeg"] = std::to_string(propRotation_->value());
         obj->metadata["fontBold"] = propBold_->isChecked() ? "1" : "0";
         obj->metadata["fontItalic"] = propItalic_->isChecked() ? "1" : "0";
         obj->metadata["textAlign"] = propAlign_->currentData().toString().toStdString();
@@ -538,6 +645,8 @@ void MainWindow::setupDocks() {
     connect(propH_, &QDoubleSpinBox::editingFinished, this, applyProp);
     connect(propText_, &QLineEdit::editingFinished, this, applyProp);
     connect(propFont_, QOverload<int>::of(&QComboBox::currentIndexChanged), this, applyProp);
+    connect(propFontSize_, &QSpinBox::editingFinished, this, applyProp);
+    connect(propRotation_, &QDoubleSpinBox::editingFinished, this, applyProp);
     connect(propBold_, &QCheckBox::toggled, this, applyProp);
     connect(propItalic_, &QCheckBox::toggled, this, applyProp);
     connect(propAlign_, QOverload<int>::of(&QComboBox::currentIndexChanged), this, applyProp);
@@ -556,12 +665,81 @@ void MainWindow::setupDocks() {
 
     tabs->addTab(propsWidget, "Props");
 
-    // Tab 2: Layers
+    // Tab 2: Interactive Layers
     auto* layersWidget = new QWidget(tabs);
     layersWidget->setObjectName("dockBody");
     auto* lLay = new QVBoxLayout(layersWidget);
+    auto* lBar = new QHBoxLayout();
+    auto* lVisBtn = new QPushButton("Hide/Show", layersWidget);
+    lVisBtn->setObjectName("secondaryBtn");
+    auto* lLockBtn = new QPushButton("Lock", layersWidget);
+    lLockBtn->setObjectName("secondaryBtn");
+    auto* lUpBtn = new QPushButton("Up", layersWidget);
+    lUpBtn->setObjectName("secondaryBtn");
+    auto* lDownBtn = new QPushButton("Down", layersWidget);
+    lDownBtn->setObjectName("secondaryBtn");
+    lBar->addWidget(lVisBtn);
+    lBar->addWidget(lLockBtn);
+    lBar->addWidget(lUpBtn);
+    lBar->addWidget(lDownBtn);
+    lLay->addLayout(lBar);
+
     layersList_ = new QListWidget(layersWidget);
     lLay->addWidget(layersList_, 1);
+
+    auto selectedLayerId = [this]() -> QString {
+        auto* it = layersList_ ? layersList_->currentItem() : nullptr;
+        return it ? it->data(Qt::UserRole).toString() : QString();
+    };
+    connect(layersList_, &QListWidget::itemClicked, this, [this](QListWidgetItem* item) {
+        if (!item || !scene_) return;
+        QString oid = item->data(Qt::UserRole).toString();
+        scene_->selectObjectById(oid);
+    });
+    connect(lVisBtn, &QPushButton::clicked, this, [this, selectedLayerId]() {
+        QString id = selectedLayerId();
+        if (id.isEmpty() || currentPageIndex_ >= doc_.pages.size()) return;
+        auto before = doc_;
+        for (auto& o : doc_.pages[currentPageIndex_].objects) {
+            if (QString::fromStdString(o.id) == id) { o.visible = !o.visible; break; }
+        }
+        doc_.invalidateApproval();
+        pushDocMutation("Toggle Visibility", before);
+        refreshCanvas();
+    });
+    connect(lLockBtn, &QPushButton::clicked, this, [this, selectedLayerId]() {
+        QString id = selectedLayerId();
+        if (id.isEmpty() || currentPageIndex_ >= doc_.pages.size()) return;
+        auto before = doc_;
+        for (auto& o : doc_.pages[currentPageIndex_].objects) {
+            if (QString::fromStdString(o.id) == id) { o.locked = !o.locked; break; }
+        }
+        doc_.invalidateApproval();
+        pushDocMutation("Toggle Lock", before);
+        refreshCanvas();
+    });
+    connect(lUpBtn, &QPushButton::clicked, this, [this, selectedLayerId]() {
+        QString id = selectedLayerId();
+        if (id.isEmpty() || currentPageIndex_ >= doc_.pages.size()) return;
+        auto before = doc_;
+        for (auto& o : doc_.pages[currentPageIndex_].objects) {
+            if (QString::fromStdString(o.id) == id) { o.zOrder += 1; break; }
+        }
+        doc_.invalidateApproval();
+        pushDocMutation("Move Layer Up", before);
+        refreshCanvas();
+    });
+    connect(lDownBtn, &QPushButton::clicked, this, [this, selectedLayerId]() {
+        QString id = selectedLayerId();
+        if (id.isEmpty() || currentPageIndex_ >= doc_.pages.size()) return;
+        auto before = doc_;
+        for (auto& o : doc_.pages[currentPageIndex_].objects) {
+            if (QString::fromStdString(o.id) == id) { o.zOrder -= 1; break; }
+        }
+        doc_.invalidateApproval();
+        pushDocMutation("Move Layer Down", before);
+        refreshCanvas();
+    });
     tabs->addTab(layersWidget, "Layers");
 
     // Tab 3: Calendar Inspector
@@ -837,15 +1015,32 @@ void MainWindow::refreshPagesList() {
 
 void MainWindow::refreshLayersList() {
     if (!layersList_ || currentPageIndex_ >= doc_.pages.size()) return;
+    QString selectedId = scene_ ? scene_->selectedObjectId() : QString();
     layersList_->setIconSize(QSize(16, 16));
+    layersList_->blockSignals(true);
     layersList_->clear();
+    std::vector<const document::DocObject*> sorted;
     for (const auto& o : doc_.pages[currentPageIndex_].objects) {
         if (o.kind == document::ObjectKind::DateCell) continue;
-        QString label = QString::fromStdString(o.name.empty() ? o.id : o.name);
-        auto* item = new QListWidgetItem(layerKindIcon(o.kind), label);
-        item->setToolTip(QString::fromStdString(document::toString(o.kind)));
-        layersList_->addItem(item);
+        sorted.push_back(&o);
     }
+    std::sort(sorted.begin(), sorted.end(), [](const document::DocObject* a, const document::DocObject* b) {
+        return a->zOrder > b->zOrder; // Top layer first like Photoshop
+    });
+    for (const auto* o : sorted) {
+        QString label = QString::fromStdString(o->name.empty() ? o->id : o->name);
+        if (!o->visible) label += "  [Hidden]";
+        if (o->locked) label += "  [Locked]";
+        auto* item = new QListWidgetItem(layerKindIcon(o->kind), label);
+        item->setData(Qt::UserRole, QString::fromStdString(o->id));
+        item->setToolTip(QString("%1 (z=%2)").arg(QString::fromStdString(document::toString(o->kind))).arg(o->zOrder));
+        if (!o->visible) item->setForeground(QColor("#64748b"));
+        layersList_->addItem(item);
+        if (!selectedId.isEmpty() && QString::fromStdString(o->id) == selectedId) {
+            layersList_->setCurrentItem(item);
+        }
+    }
+    layersList_->blockSignals(false);
 }
 
 document::DocObject* MainWindow::findSelectedObject() {
@@ -872,6 +1067,11 @@ void MainWindow::syncPropertiesPanel(const QString& /*objectId*/) {
         if (it == obj->metadata.end() || it->second.empty()) return def;
         try { return std::stoi(it->second); } catch (...) { return def; }
     };
+    auto metaDouble = [&](const std::string& k, double def) {
+        auto it = obj->metadata.find(k);
+        if (it == obj->metadata.end() || it->second.empty()) return def;
+        try { return std::stod(it->second); } catch (...) { return def; }
+    };
     QStringList selIds = scene_ ? scene_->selectedObjectIds() : QStringList{};
     if (selIds.size() > 1) {
         selLabel_->setText(QString("%1 objects selected").arg(selIds.size()));
@@ -886,6 +1086,8 @@ void MainWindow::syncPropertiesPanel(const QString& /*objectId*/) {
     if (propFont_) {
         int fi = propFont_->findText(QString::fromStdString(obj->fontFamily));
         propFont_->setCurrentIndex(fi >= 0 ? fi : 0);
+        if (propFontSize_) propFontSize_->setValue(metaInt("fontSizePt", 0));
+        if (propRotation_) propRotation_->setValue(metaDouble("rotationDeg", 0.0));
         propBold_->setChecked(metaInt("fontBold", 0) != 0);
         propItalic_->setChecked(metaInt("fontItalic", 0) != 0);
         std::string al = "left";
@@ -893,6 +1095,16 @@ void MainWindow::syncPropertiesPanel(const QString& /*objectId*/) {
         int ai = propAlign_->findData(QString::fromStdString(al));
         propAlign_->setCurrentIndex(ai >= 0 ? ai : 0);
         propTracking_->setValue(metaInt("letterSpacing", 0));
+    }
+    if (layersList_) {
+        layersList_->blockSignals(true);
+        for (int i = 0; i < layersList_->count(); ++i) {
+            if (layersList_->item(i)->data(Qt::UserRole).toString().toStdString() == obj->id) {
+                layersList_->setCurrentRow(i);
+                break;
+            }
+        }
+        layersList_->blockSignals(false);
     }
     propOpacity_->setValue(obj->opacity);
     propLock_->setChecked(obj->locked);
@@ -1030,16 +1242,61 @@ void MainWindow::duplicateSelectedObject() {
     syncPropertiesPanel(QString::fromStdString(newId));
 }
 
+void MainWindow::selectTool(canvas::CanvasTool tool) {
+    if (scene_) {
+        scene_->setActiveTool(tool);
+        if (tool != canvas::CanvasTool::Select) scene_->exitCropMode();
+    }
+    if (view_) {
+        view_->setDragMode(tool == canvas::CanvasTool::Hand
+                               ? QGraphicsView::ScrollHandDrag
+                               : (tool == canvas::CanvasTool::Select
+                                      ? QGraphicsView::RubberBandDrag
+                                      : QGraphicsView::NoDrag));
+    }
+    auto it = toolActions_.find(static_cast<int>(tool));
+    if (it != toolActions_.end() && it.value()) {
+        it.value()->setChecked(true);
+    }
+}
+
+void MainWindow::replaceImageById(const QString& id) {
+    if (currentPageIndex_ >= doc_.pages.size()) return;
+    for (auto& o : doc_.pages[currentPageIndex_].objects) {
+        if (QString::fromStdString(o.id) == id && o.kind == document::ObjectKind::Image) {
+            QString path = QFileDialog::getOpenFileName(
+                this, "Select Image", "",
+                "Images (*.png *.jpg *.jpeg *.webp *.bmp *.svg);;All Files (*)");
+            if (path.isEmpty()) return;
+            QFile f(path);
+            if (!f.open(QIODevice::ReadOnly)) return;
+            QByteArray data = f.readAll();
+            std::string key = "assets/" + QFileInfo(path).fileName().toStdString();
+            auto before = doc_;
+            doc_.assets[key] = std::string(data.constData(), static_cast<size_t>(data.size()));
+            o.assetPath = key;
+            doc_.invalidateApproval();
+            pushDocMutation("Replace Image", before);
+            refreshCanvas();
+            return;
+        }
+    }
+}
+
 void MainWindow::deleteSelectedObject() {
     if (currentPageIndex_ >= doc_.pages.size() || !scene_) return;
-    std::string target = scene_->selectedObjectId().toStdString();
-    if (target.empty()) return;
+    QStringList ids = scene_->selectedObjectIds();
+    if (ids.isEmpty()) return;
     auto before = doc_;
     auto& objs = doc_.pages[currentPageIndex_].objects;
     objs.erase(std::remove_if(objs.begin(), objs.end(),
-                              [&](const document::DocObject& o) { return o.id == target; }),
+                              [&](const document::DocObject& o) {
+                                  return !o.locked && ids.contains(QString::fromStdString(o.id));
+                              }),
                objs.end());
-    pushDocMutation("Delete Object", before);
+    scene_->clearSelectionAndModes();
+    doc_.invalidateApproval();
+    pushDocMutation(ids.size() > 1 ? "Delete Selection" : "Delete Object", before);
     refreshCanvas();
 }
 

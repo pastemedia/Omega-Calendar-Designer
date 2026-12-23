@@ -7,9 +7,11 @@
 #include "localization/locale.hpp"
 
 #include <QMainWindow>
+#include <QMap>
 #include <QUndoStack>
 #include <vector>
 
+class QAction;
 class QCheckBox;
 class QComboBox;
 class QDoubleSpinBox;
@@ -60,6 +62,8 @@ private:
     void insertObject(document::ObjectKind kind, int64_t xUm, int64_t yUm, int64_t wUm, int64_t hUm);
     void insertImageFromDisk(int64_t xUm, int64_t yUm, int64_t wUm, int64_t hUm);
     void insertImagePath(const QString& path, int64_t xUm, int64_t yUm, int64_t wUm, int64_t hUm);
+    void replaceImageById(const QString& id);
+    void selectTool(canvas::CanvasTool tool);
     void duplicateSelectedObject();
     void deleteSelectedObject();
     void alignSelected(int mode);
@@ -117,12 +121,15 @@ private:
     QDoubleSpinBox* propH_ = nullptr;
     QLineEdit* propText_ = nullptr;
     QComboBox* propFont_ = nullptr;
+    QSpinBox* propFontSize_ = nullptr;
+    QDoubleSpinBox* propRotation_ = nullptr;
     QCheckBox* propBold_ = nullptr;
     QCheckBox* propItalic_ = nullptr;
     QComboBox* propAlign_ = nullptr;
     QSpinBox* propTracking_ = nullptr;
     QDoubleSpinBox* propOpacity_ = nullptr;
     QCheckBox* propLock_ = nullptr;
+    QMap<int, QAction*> toolActions_;
 
     // Image editing controls
     QComboBox* imgGradMode_ = nullptr;

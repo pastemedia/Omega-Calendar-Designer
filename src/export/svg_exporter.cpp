@@ -430,6 +430,15 @@ std::string SvgExporter::exportPage(
                                         std::to_string(std::max(0.15, document::umToMm(obj->strokeWidthUm))) + "\"")
                                      : " stroke=\"none\"";
 
+        double rotDeg = 0.0;
+        if (auto itR = obj->metadata.find("rotationDeg"); itR != obj->metadata.end() && !itR->second.empty()) {
+            try { rotDeg = std::stod(itR->second); } catch (...) {}
+        }
+        bool hasRot = std::abs(rotDeg) > 0.05;
+        if (hasRot) {
+            oss << "    <g transform=\"rotate(" << rotDeg << " " << (x + w * 0.5) << " " << (y + h * 0.5) << ")\">\n";
+        }
+
         switch (obj->kind) {
             case document::ObjectKind::Rect:
                 oss << "    <rect x=\"" << x << "\" y=\"" << y << "\" width=\"" << w << "\" height=\"" << h
@@ -457,7 +466,11 @@ std::string SvgExporter::exportPage(
                 std::string fams = obj->fontFamily.empty()
                                        ? "Noto Sans, Noto Sans Meetei Mayek, Noto Sans Bengali, sans-serif"
                                        : (obj->fontFamily + ", Noto Sans Meetei Mayek, Noto Sans Bengali, sans-serif");
-                double fsize = std::max(3.0, h * 0.58);
+                double fontSizePt = 0.0;
+                try { fontSizePt = std::stod(metaGet("fontSizePt", "0")); } catch (...) {}
+                double fsize = (fontSizePt > 0.0)
+                                   ? (fontSizePt * (25.4 / 72.0))
+                                   : std::max(3.0, h * 0.58);
                 oss << "    <text x=\"" << tx << "\" y=\"" << (y + fsize * 0.95)
                     << "\" text-anchor=\"" << anchor
                     << "\" font-family=\"" << xmlEscape(fams)
@@ -598,6 +611,9 @@ std::string SvgExporter::exportPage(
                 break;
             default:
                 break;
+        }
+        if (hasRot) {
+            oss << "    </g>\n";
         }
     }
     oss << "  </g>\n";

@@ -12,9 +12,11 @@
 #include <QGraphicsPixmapItem>
 #include <QGraphicsRectItem>
 #include <QGraphicsSceneContextMenuEvent>
+#include <QGraphicsSceneHoverEvent>
 #include <QGraphicsSceneMouseEvent>
 #include <QGraphicsSimpleTextItem>
 #include <QGraphicsTextItem>
+#include <QGraphicsView>
 #include <QImage>
 #include <QKeyEvent>
 #include <QPainter>
@@ -89,48 +91,62 @@ private:
 class MovableDocItem : public QGraphicsRectItem {
 public:
     MovableDocItem(const QString& id, bool locked, double snapPx,
-                   std::function<void(const QString&, QPointF)> onMoved,
                    std::function<QPointF(const QString&, const QRectF&, bool)> onSnapMove = nullptr,
-                   std::function<void()> onDragFinished = nullptr,
-                   std::function<void(const QString&)> onDoubleClick = nullptr)
+                   std::function<void(const QString&)> onDoubleClick = nullptr,
+                   std::function<void(const QString&, bool)> onHover = nullptr)
         : objId_(id), snapPx_(snapPx),
-          onMoved_(std::move(onMoved)),
           onSnapMove_(std::move(onSnapMove)),
-          onDragFinished_(std::move(onDragFinished)),
-          onDoubleClick_(std::move(onDoubleClick)) {
+          onDoubleClick_(std::move(onDoubleClick)),
+          onHover_(std::move(onHover)) {
         setData(kObjIdRole, id);
         setFlag(QGraphicsItem::ItemIsSelectable, !locked);
         setFlag(QGraphicsItem::ItemIsMovable, !locked);
         setFlag(QGraphicsItem::ItemSendsGeometryChanges, !locked);
+        setAcceptHoverEvents(true);
         setPen(Qt::NoPen);
         setBrush(Qt::NoBrush);
     }
 
+    void setDragOrigin(const QPointF& origin) { dragOrigin_ = origin; hasDragOrigin_ = true; }
+    void clearDragOrigin() { hasDragOrigin_ = false; }
+    void setSuppressSnap(bool v) { suppressSnap_ = v; }
+
 protected:
     QVariant itemChange(GraphicsItemChange change, const QVariant& value) override {
-        if (change == ItemPositionChange && scene()) {
+        if (change == ItemPositionChange && scene() && !suppressSnap_) {
             QPointF p = value.toPointF();
-            bool disableSnap = (QApplication::keyboardModifiers() & Qt::AltModifier) != 0;
-            if (onSnapMove_ && isSelected() && QApplication::mouseButtons() == Qt::LeftButton) {
+            auto mods = QApplication::keyboardModifiers();
+            bool disableSnap = (mods & Qt::AltModifier) != 0;
+            bool lockAxis = (mods & Qt::ShiftModifier) != 0;
+            if (lockAxis && hasDragOrigin_) {
+                double dx = std::abs(p.x() - dragOrigin_.x());
+                double dy = std::abs(p.y() - dragOrigin_.y());
+                if (dx >= dy) p.setY(dragOrigin_.y());
+                else p.setX(dragOrigin_.x());
+            }
+            bool multiSel = scene()->selectedItems().size() > 1;
+            if (!multiSel && onSnapMove_ && isSelected() && QApplication::mouseButtons() == Qt::LeftButton) {
                 QRectF cand(p, rect().size());
                 return onSnapMove_(objId_, cand, disableSnap);
             }
-            if (snapPx_ > 0.5 && !disableSnap) {
+            if (!multiSel && snapPx_ > 0.5 && !disableSnap) {
                 p.setX(std::round(p.x() / snapPx_) * snapPx_);
                 p.setY(std::round(p.y() / snapPx_) * snapPx_);
                 return p;
             }
+            return p;
         }
         return QGraphicsRectItem::itemChange(change, value);
     }
 
-    void mouseReleaseEvent(QGraphicsSceneMouseEvent* event) override {
-        QPointF before = pos();
-        QGraphicsRectItem::mouseReleaseEvent(event);
-        if (onDragFinished_) onDragFinished_();
-        if (onMoved_ && (pos() != before || (event->scenePos() != event->buttonDownScenePos(Qt::LeftButton)))) {
-            onMoved_(objId_, pos());
-        }
+    void hoverEnterEvent(QGraphicsSceneHoverEvent* event) override {
+        if (onHover_) onHover_(objId_, true);
+        QGraphicsRectItem::hoverEnterEvent(event);
+    }
+
+    void hoverLeaveEvent(QGraphicsSceneHoverEvent* event) override {
+        if (onHover_) onHover_(objId_, false);
+        QGraphicsRectItem::hoverLeaveEvent(event);
     }
 
     void mouseDoubleClickEvent(QGraphicsSceneMouseEvent* event) override {
@@ -145,10 +161,12 @@ protected:
 private:
     QString objId_;
     double snapPx_;
-    std::function<void(const QString&, QPointF)> onMoved_;
+    QPointF dragOrigin_;
+    bool hasDragOrigin_ = false;
+    bool suppressSnap_ = false;
     std::function<QPointF(const QString&, const QRectF&, bool)> onSnapMove_;
-    std::function<void()> onDragFinished_;
     std::function<void(const QString&)> onDoubleClick_;
+    std::function<void(const QString&, bool)> onHover_;
 };
 
 } // namespace
@@ -178,6 +196,12 @@ void CalendarScene::renderPage(
     clear();
     rubberBand_ = nullptr;
     selBox_ = nullptr;
+    hoverBox_ = nullptr;
+    hoveredObjectId_.clear();
+    rotStem_ = nullptr;
+    rotHandle_ = nullptr;
+    cropBox_ = nullptr;
+    resizeTarget_ = nullptr;
     hudBg_ = nullptr;
     hudText_ = nullptr;
     smartGuideLines_.clear();
@@ -185,9 +209,17 @@ void CalendarScene::renderPage(
     snapYTargets_.clear();
     centerXTargets_.clear();
     centerYTargets_.clear();
+    imageCrops_.clear();
+    imageHasAsset_.clear();
+    objectRotations_.clear();
+    moveStartPositions_.clear();
+    moveTracking_ = false;
+    altCloning_ = false;
+    cropDragging_ = false;
     handles_.clear();
     activeHandle_ = HandleId::None;
     resizing_ = false;
+    rotating_ = false;
     snapPx_ = opts.snapMm * kPxPerMm;
 
     if (pageIndex >= doc.pages.size()) {
@@ -265,17 +297,13 @@ void CalendarScene::renderPage(
                   return a->zOrder < b->zOrder;
               });
 
-    auto onMoved = [this](const QString& id, QPointF newPosPx) {
-        int64_t newXUm = document::mmToUm(newPosPx.x() / kPxPerMm);
-        int64_t newYUm = document::mmToUm(newPosPx.y() / kPxPerMm);
-        emit objectMoved(id, newXUm, newYUm);
-    };
     auto onSnapMove = [this](const QString& id, const QRectF& cand, bool disableSnap) {
         return computeSmartMoveSnap(id, cand, disableSnap);
     };
-    auto onDragDone = [this]() {
-        clearSmartGuides();
-        clearGeometryHud();
+    auto onHover = [this](const QString& id, bool entered) {
+        if (rebuilding_ || resizing_ || rotating_ || moveTracking_) return;
+        if (entered) updateHoverOverlay(id);
+        else if (hoveredObjectId_ == id) clearHoverOverlay();
     };
 
     for (const auto* obj : sorted) {
@@ -289,18 +317,36 @@ void CalendarScene::renderPage(
         QString idStr = QString::fromStdString(obj->id);
         std::function<void(const QString&)> onDbl = nullptr;
         if (obj->kind == document::ObjectKind::Image) {
-            onDbl = [this](const QString& oid) { emit imageEditRequested(oid); };
+            onDbl = [this](const QString& oid) {
+                if (imageHasAsset_.value(oid, false)) {
+                    enterCropMode(oid);
+                } else {
+                    emit imageEditRequested(oid);
+                }
+            };
         }
-        auto* wrap = new MovableDocItem(idStr, obj->locked, snapPx_, onMoved, onSnapMove, onDragDone, onDbl);
+        auto* wrap = new MovableDocItem(idStr, obj->locked, snapPx_, onSnapMove, onDbl, onHover);
         wrap->setRect(0, 0, ow, oh);
         wrap->setPos(ox, oy);
         wrap->setZValue(obj->zOrder);
         wrap->setOpacity(obj->opacity);
+
+        double rotDeg = 0.0;
+        if (auto itR = obj->metadata.find("rotationDeg"); itR != obj->metadata.end() && !itR->second.empty()) {
+            try { rotDeg = std::stod(itR->second); } catch (...) {}
+        }
+        objectRotations_.insert(idStr, rotDeg);
+        wrap->setTransformOriginPoint(ow * 0.5, oh * 0.5);
+        if (std::abs(rotDeg) > 0.05) {
+            wrap->setRotation(rotDeg);
+        }
         addItem(wrap);
 
         if (idStr == selectedObjectId_) {
             wrap->setSelected(true);
-            wrap->setPen(QPen(QColor("#3b82f6"), 1.6, Qt::DashLine));
+            QPen selPen(QColor("#3b82f6"), 1.2, Qt::DashLine);
+            selPen.setCosmetic(true);
+            wrap->setPen(selPen);
         }
 
         switch (obj->kind) {
@@ -337,9 +383,14 @@ void CalendarScene::renderPage(
                 bool isItalic = metaGet("fontItalic", "0") == "1";
                 double tracking = 0.0;
                 try { tracking = std::stod(metaGet("letterSpacing", "0")); } catch (...) {}
+                double fontSizePt = 0.0;
+                try { fontSizePt = std::stod(metaGet("fontSizePt", "0")); } catch (...) {}
+                double pxSize = (fontSizePt > 0.0)
+                                    ? std::max(6.0, fontSizePt * (25.4 / 72.0) * kPxPerMm)
+                                    : std::max(10.0, oh * 0.56);
                 QFont f = typography::TextShaper::makeBilingualFont(
                     QString::fromStdString(obj->fontFamily),
-                    std::max(10.0, oh * 0.56),
+                    pxSize,
                     isBold,
                     isItalic,
                     tracking
@@ -476,6 +527,7 @@ void CalendarScene::renderPage(
                         }
                     }
                 }
+                imageHasAsset_.insert(idStr, drewImg);
                 if (!drewImg) {
                     auto* ph = new QGraphicsRectItem(0, 0, ow, oh, wrap);
                     ph->setBrush(QColor("#e2e8f0"));
@@ -734,6 +786,137 @@ void CalendarScene::renderPage(
     setSceneRect(-bleed - 50, -bleed - 50, w + 2 * bleed + 100, h + 2 * bleed + 100);
     rebuilding_ = false;
     updateSelectionOverlay();
+    if (!cropEditingId_.isEmpty()) {
+        if (imageHasAsset_.value(cropEditingId_, false)) {
+            updateCropOverlay();
+        } else {
+            cropEditingId_.clear();
+        }
+    }
+}
+
+double CalendarScene::currentViewScale() const {
+    if (!views().isEmpty() && views().first()) {
+        double s = views().first()->transform().m11();
+        if (s > 0.05) return s;
+    }
+    return 1.0;
+}
+
+QGraphicsItem* CalendarScene::findItemById(const QString& id) const {
+    if (id.isEmpty()) return nullptr;
+    for (auto* item : items()) {
+        if (item->data(kObjIdRole).toString() == id) return item;
+    }
+    return nullptr;
+}
+
+void CalendarScene::refreshOverlayForViewport() {
+    if (!rebuilding_ && !resizing_ && !rotating_) {
+        updateSelectionOverlay();
+        if (!cropEditingId_.isEmpty()) updateCropOverlay();
+    }
+}
+
+void CalendarScene::selectObjectById(const QString& id) {
+    rebuilding_ = true;
+    clearSelection();
+    selectedObjectId_ = id;
+    if (auto* target = findItemById(id)) {
+        if (target->flags() & QGraphicsItem::ItemIsSelectable) {
+            target->setSelected(true);
+        }
+    }
+    rebuilding_ = false;
+    updateSelectionOverlay();
+    emit objectSelected(selectedObjectId_);
+}
+
+void CalendarScene::clearSelectionAndModes() {
+    exitCropMode();
+    clearSmartGuides();
+    clearGeometryHud();
+    clearHoverOverlay();
+    rebuilding_ = true;
+    clearSelection();
+    selectedObjectId_.clear();
+    rebuilding_ = false;
+    clearSelectionOverlay();
+    emit objectSelected(QString());
+}
+
+void CalendarScene::clearHoverOverlay() {
+    hoveredObjectId_.clear();
+    if (hoverBox_) {
+        removeItem(hoverBox_);
+        delete hoverBox_;
+        hoverBox_ = nullptr;
+    }
+}
+
+void CalendarScene::updateHoverOverlay(const QString& objectId) {
+    if (objectId.isEmpty() || selectedObjectIds().contains(objectId) || objectId == cropEditingId_) {
+        clearHoverOverlay();
+        return;
+    }
+    QGraphicsItem* target = findItemById(objectId);
+    if (!target) {
+        clearHoverOverlay();
+        return;
+    }
+    hoveredObjectId_ = objectId;
+    QRectF r = target->sceneBoundingRect();
+    if (!hoverBox_) {
+        QPen hp(QColor("#38bdf8"), 1.2, Qt::DashLine);
+        hp.setCosmetic(true);
+        hoverBox_ = addRect(r, hp, Qt::NoBrush);
+        hoverBox_->setZValue(390);
+    } else {
+        hoverBox_->setRect(r);
+    }
+}
+
+void CalendarScene::enterCropMode(const QString& objectId) {
+    if (!imageHasAsset_.value(objectId, false)) return;
+    cropEditingId_ = objectId;
+    auto c = imageCrops_.value(objectId, {0, 0, 0, 0});
+    cropStartL_ = cropCurL_ = c[0];
+    cropStartT_ = cropCurT_ = c[1];
+    cropStartR_ = cropCurR_ = c[2];
+    cropStartB_ = cropCurB_ = c[3];
+    clearHoverOverlay();
+    clearSelectionOverlay();
+    updateCropOverlay();
+}
+
+void CalendarScene::exitCropMode() {
+    cropEditingId_.clear();
+    cropDragging_ = false;
+    clearCropOverlay();
+    clearGeometryHud();
+    updateSelectionOverlay();
+}
+
+void CalendarScene::clearCropOverlay() {
+    if (cropBox_) {
+        removeItem(cropBox_);
+        delete cropBox_;
+        cropBox_ = nullptr;
+    }
+}
+
+void CalendarScene::updateCropOverlay() {
+    clearCropOverlay();
+    QGraphicsItem* target = findItemById(cropEditingId_);
+    if (!target) return;
+    QRectF r = target->sceneBoundingRect();
+    QPen cp(QColor("#f59e0b"), 2.0, Qt::DashLine);
+    cp.setCosmetic(true);
+    cropBox_ = addRect(r, cp, QBrush(QColor(245, 158, 11, 20)));
+    cropBox_->setZValue(420);
+    showGeometryHud(r.topLeft() + QPointF(0, -34.0 / currentViewScale()),
+                    QString("Crop/Pan: drag to shift · Esc to finish  (L%1 T%2 R%3 B%4%)")
+                        .arg(cropCurL_).arg(cropCurT_).arg(cropCurR_).arg(cropCurB_));
 }
 
 void CalendarScene::clearSmartGuides() {
@@ -750,6 +933,7 @@ void CalendarScene::showSmartGuides(const QVector<QLineF>& lines, const QVector<
         bool center = (i < isCenter.size()) && isCenter[i];
         QPen pen(center ? QColor("#ec4899") : QColor("#06b6d4"), 1.0,
                  center ? Qt::DashDotLine : Qt::DashLine);
+        pen.setCosmetic(true);
         auto* li = addLine(lines[i], pen);
         li->setZValue(480);
         smartGuideLines_.push_back(li);
@@ -757,40 +941,44 @@ void CalendarScene::showSmartGuides(const QVector<QLineF>& lines, const QVector<
 }
 
 void CalendarScene::clearGeometryHud() {
-    if (hudBg_) { removeItem(hudBg_); delete hudBg_; hudBg_ = nullptr; }
-    if (hudText_) { removeItem(hudText_); delete hudText_; hudText_ = nullptr; }
+    if (hudBg_) { removeItem(hudBg_); delete hudBg_; hudBg_ = nullptr; hudText_ = nullptr; }
+    else if (hudText_) { removeItem(hudText_); delete hudText_; hudText_ = nullptr; }
 }
 
 void CalendarScene::showGeometryHud(const QPointF& anchorScene, const QString& label) {
-    if (!hudText_) {
-        hudBg_ = addRect(QRectF(), QPen(QColor(59, 130, 246, 200), 0.9), QBrush(QColor(15, 23, 42, 230)));
+    if (!hudBg_) {
+        QPen hp(QColor(59, 130, 246, 220), 1.0);
+        hp.setCosmetic(true);
+        hudBg_ = addRect(QRectF(), hp, QBrush(QColor(15, 23, 42, 235)));
+        hudBg_->setFlag(QGraphicsItem::ItemIgnoresTransformations, true);
         hudBg_->setZValue(520);
-        hudText_ = addSimpleText(label);
+        hudText_ = new QGraphicsSimpleTextItem(label, hudBg_);
         hudText_->setBrush(QColor("#f8fafc"));
         QFont f("Monospace");
         f.setStyleHint(QFont::TypeWriter);
         f.setPixelSize(11);
         f.setBold(true);
         hudText_->setFont(f);
-        hudText_->setZValue(521);
     } else {
         hudText_->setText(label);
     }
     QRectF tb = hudText_->boundingRect();
     double padX = 7.0, padY = 4.0;
-    QPointF pos = anchorScene + QPointF(14.0, 14.0);
-    hudText_->setPos(pos);
-    hudBg_->setRect(pos.x() - padX, pos.y() - padY, tb.width() + padX * 2.0, tb.height() + padY * 2.0);
+    hudText_->setPos(14.0 + padX, 14.0 + padY);
+    hudBg_->setRect(14.0, 14.0, tb.width() + padX * 2.0, tb.height() + padY * 2.0);
+    hudBg_->setPos(anchorScene);
 }
 
 QPointF CalendarScene::computeSmartMoveSnap(const QString& movingId, const QRectF& cand, bool disableSnap) {
     QPointF out = cand.topLeft();
+    QString cloneTag = altCloning_ ? "  [clone]" : "";
     if (disableSnap) {
         clearSmartGuides();
         showGeometryHud(cand.bottomRight(),
-                        QString("X %1 · Y %2 mm")
+                        QString("X %1 · Y %2 mm%3")
                             .arg(out.x() / kPxPerMm, 0, 'f', 1)
-                            .arg(out.y() / kPxPerMm, 0, 'f', 1));
+                            .arg(out.y() / kPxPerMm, 0, 'f', 1)
+                            .arg(cloneTag));
         return out;
     }
 
@@ -852,9 +1040,10 @@ QPointF CalendarScene::computeSmartMoveSnap(const QString& movingId, const QRect
     else showSmartGuides(lines, centers);
 
     showGeometryHud(QPointF(out.x() + cand.width(), out.y() + cand.height()),
-                    QString("X %1 · Y %2 mm")
+                    QString("X %1 · Y %2 mm%3")
                         .arg(out.x() / kPxPerMm, 0, 'f', 1)
-                        .arg(out.y() / kPxPerMm, 0, 'f', 1));
+                        .arg(out.y() / kPxPerMm, 0, 'f', 1)
+                        .arg(cloneTag));
     return out;
 }
 
@@ -913,9 +1102,15 @@ void CalendarScene::syncHandlesToRect(const QRectF& r) {
         {r.right(), r.center().y()}, {r.right(), r.bottom()},
         {r.center().x(), r.bottom()}, {r.left(), r.bottom()}, {r.left(), r.center().y()}
     };
-    double hs = kHandleSize;
     for (int i = 0; i < 8; ++i) {
-        handles_[i]->setRect(pts[i].x() - hs / 2.0, pts[i].y() - hs / 2.0, hs, hs);
+        handles_[i]->setPos(pts[i]);
+    }
+    if (rotStem_ && rotHandle_) {
+        double rotOffsetScene = 24.0 / currentViewScale();
+        QPointF topMid(r.center().x(), r.top());
+        QPointF rotPt(r.center().x(), r.top() - rotOffsetScene);
+        rotStem_->setLine(QLineF(topMid, rotPt));
+        rotHandle_->setPos(rotPt);
     }
 }
 
@@ -927,6 +1122,16 @@ void CalendarScene::clearSelectionOverlay() {
         delete selBox_;
         selBox_ = nullptr;
     }
+    if (rotStem_) {
+        removeItem(rotStem_);
+        delete rotStem_;
+        rotStem_ = nullptr;
+    }
+    if (rotHandle_) {
+        removeItem(rotHandle_);
+        delete rotHandle_;
+        rotHandle_ = nullptr;
+    }
     for (auto* h : handles_) {
         removeItem(h);
         delete h;
@@ -936,40 +1141,73 @@ void CalendarScene::clearSelectionOverlay() {
 
 void CalendarScene::updateSelectionOverlay() {
     clearSelectionOverlay();
-    if (selectedObjectId_.isEmpty()) return;
+    if (!cropEditingId_.isEmpty()) return;
 
-    QGraphicsItem* target = nullptr;
-    for (auto* item : items()) {
-        if (item->data(kObjIdRole).toString() == selectedObjectId_) {
-            target = item;
-            break;
-        }
+    QStringList ids = selectedObjectIds();
+    if (ids.isEmpty()) return;
+
+    QRectF unionRect;
+    int movableCount = 0;
+    QGraphicsItem* singleTarget = nullptr;
+    for (const auto& id : ids) {
+        auto* item = findItemById(id);
+        if (!item || !(item->flags() & QGraphicsItem::ItemIsMovable)) continue;
+        QRectF ir = item->sceneBoundingRect();
+        unionRect = (movableCount == 0) ? ir : unionRect.united(ir);
+        singleTarget = item;
+        ++movableCount;
     }
-    if (!target || !(target->flags() & QGraphicsItem::ItemIsMovable)) return;
+    if (movableCount == 0) return;
 
-    QRectF r = target->sceneBoundingRect();
-    selBox_ = addRect(r, QPen(QColor("#3b82f6"), 1.6), Qt::NoBrush);
+    QPen boxPen(QColor("#3b82f6"), 1.5);
+    boxPen.setCosmetic(true);
+    selBox_ = addRect(unionRect, boxPen, Qt::NoBrush);
     selBox_->setZValue(400);
 
-    const Qt::CursorShape cursors[8] = {
-        Qt::SizeFDiagCursor, Qt::SizeVerCursor, Qt::SizeBDiagCursor,
-        Qt::SizeHorCursor, Qt::SizeFDiagCursor, Qt::SizeVerCursor,
-        Qt::SizeBDiagCursor, Qt::SizeHorCursor
-    };
+    // Show resize & rotate handles for single selection; shared bounding frame for multi-select
+    if (movableCount == 1 && singleTarget) {
+        const Qt::CursorShape cursors[8] = {
+            Qt::SizeFDiagCursor, Qt::SizeVerCursor, Qt::SizeBDiagCursor,
+            Qt::SizeHorCursor, Qt::SizeFDiagCursor, Qt::SizeVerCursor,
+            Qt::SizeBDiagCursor, Qt::SizeHorCursor
+        };
+        double hs = kHandleSize;
+        QPen hPen(QColor("#2563eb"), 1.5);
+        hPen.setCosmetic(true);
+        for (int i = 0; i < 8; ++i) {
+            auto* h = addRect(-hs / 2.0, -hs / 2.0, hs, hs, hPen, QBrush(Qt::white));
+            h->setFlag(QGraphicsItem::ItemIgnoresTransformations, true);
+            h->setZValue(401);
+            h->setCursor(QCursor(cursors[i]));
+            handles_.push_back(h);
+        }
 
-    for (int i = 0; i < 8; ++i) {
-        auto* h = addRect(0, 0, kHandleSize, kHandleSize,
-                          QPen(QColor("#2563eb"), 1.4), QBrush(Qt::white));
-        h->setZValue(401);
-        h->setCursor(QCursor(cursors[i]));
-        handles_.push_back(h);
+        // Rotation stem + circular handle above top-center
+        QPen stemPen(QColor("#2563eb"), 1.2);
+        stemPen.setCosmetic(true);
+        rotStem_ = addLine(QLineF(), stemPen);
+        rotStem_->setZValue(400);
+
+        double rs = 10.0;
+        rotHandle_ = addEllipse(-rs / 2.0, -rs / 2.0, rs, rs, hPen, QBrush(QColor("#dbeafe")));
+        rotHandle_->setFlag(QGraphicsItem::ItemIgnoresTransformations, true);
+        rotHandle_->setZValue(402);
+        rotHandle_->setCursor(QCursor(Qt::CrossCursor));
+        syncHandlesToRect(unionRect);
     }
-    syncHandlesToRect(r);
 }
 
 CalendarScene::HandleId CalendarScene::hitTestHandle(const QPointF& scenePos) const {
+    double hitRad = 8.0 / currentViewScale();
+    if (rotHandle_) {
+        QPointF d = scenePos - rotHandle_->pos();
+        if (std::hypot(d.x(), d.y()) <= hitRad * 1.15) {
+            return HandleId::Rotate;
+        }
+    }
     for (int i = 0; i < handles_.size(); ++i) {
-        if (handles_[i]->sceneBoundingRect().adjusted(-4, -4, 4, 4).contains(scenePos)) {
+        QPointF d = scenePos - handles_[i]->pos();
+        if (std::abs(d.x()) <= hitRad && std::abs(d.y()) <= hitRad) {
             return static_cast<HandleId>(i);
         }
     }
@@ -993,13 +1231,45 @@ void CalendarScene::renderMonthPreview(const document::PageBoxes& boxes,
 }
 
 void CalendarScene::mousePressEvent(QGraphicsSceneMouseEvent* event) {
+    // Handle direct on-canvas image crop/pan mode
+    if (!cropEditingId_.isEmpty() && event->button() == Qt::LeftButton) {
+        QGraphicsItem* cropTarget = findItemById(cropEditingId_);
+        if (cropTarget && cropTarget->sceneBoundingRect().contains(event->scenePos())) {
+            cropDragging_ = true;
+            cropDragStartScene_ = event->scenePos();
+            auto c = imageCrops_.value(cropEditingId_, {0, 0, 0, 0});
+            cropStartL_ = cropCurL_ = c[0];
+            cropStartT_ = cropCurT_ = c[1];
+            cropStartR_ = cropCurR_ = c[2];
+            cropStartB_ = cropCurB_ = c[3];
+            event->accept();
+            return;
+        } else {
+            exitCropMode();
+        }
+    }
+
     if (event->button() == Qt::LeftButton && activeTool_ == CanvasTool::Select && !selectedObjectId_.isEmpty()) {
         HandleId h = hitTestHandle(event->scenePos());
+        if (h == HandleId::Rotate && selBox_) {
+            rotating_ = true;
+            activeHandle_ = h;
+            resizeTarget_ = findItemById(selectedObjectId_);
+            resizeStartRect_ = selBox_->rect();
+            resizeStartRotDeg_ = objectRotations_.value(selectedObjectId_, 0.0);
+            currentRotAngleDeg_ = resizeStartRotDeg_;
+            dragStartScene_ = event->scenePos();
+            clearHoverOverlay();
+            event->accept();
+            return;
+        }
         if (h != HandleId::None && selBox_) {
             resizing_ = true;
             activeHandle_ = h;
+            resizeTarget_ = findItemById(selectedObjectId_);
             resizeStartRect_ = selBox_->rect();
             dragStartScene_ = event->scenePos();
+            clearHoverOverlay();
             event->accept();
             return;
         }
@@ -1009,17 +1279,88 @@ void CalendarScene::mousePressEvent(QGraphicsSceneMouseEvent* event) {
         draggingCreate_ = true;
         dragStartScene_ = event->scenePos();
         if (!rubberBand_) {
+            QPen rp(QColor("#3b82f6"), 1.2, Qt::DashLine);
+            rp.setCosmetic(true);
             rubberBand_ = addRect(QRectF(dragStartScene_, QSizeF(1, 1)),
-                                  QPen(QColor("#3b82f6"), 1.2, Qt::DashLine),
-                                  QBrush(QColor(59, 130, 246, 40)));
+                                  rp, QBrush(QColor(59, 130, 246, 40)));
             rubberBand_->setZValue(500);
         }
         return;
     }
+
     QGraphicsScene::mousePressEvent(event);
+
+    // Record start positions for multi-select drag, Shift axis-lock, and Alt clone-drag
+    if (event->button() == Qt::LeftButton && activeTool_ == CanvasTool::Select) {
+        QStringList ids = selectedObjectIds();
+        if (!ids.isEmpty()) {
+            moveTracking_ = true;
+            moveDragStartScene_ = event->scenePos();
+            moveStartPositions_.clear();
+            for (const auto& id : ids) {
+                if (auto* it = findItemById(id)) {
+                    moveStartPositions_.insert(id, it->pos());
+                    if (auto* mv = dynamic_cast<MovableDocItem*>(it)) {
+                        mv->setDragOrigin(it->pos());
+                    }
+                }
+            }
+            if ((event->modifiers() & Qt::AltModifier) && ids.size() == 1) {
+                if (auto* it = findItemById(ids.first())) {
+                    if (it->sceneBoundingRect().contains(event->scenePos())) {
+                        altCloning_ = true;
+                        altCloneSrcId_ = ids.first();
+                        altCloneStartPos_ = it->pos();
+                    }
+                }
+            }
+        }
+    }
 }
 
 void CalendarScene::mouseMoveEvent(QGraphicsSceneMouseEvent* event) {
+    if (cropDragging_ && !cropEditingId_.isEmpty()) {
+        QGraphicsItem* cropTarget = findItemById(cropEditingId_);
+        if (cropTarget) {
+            QRectF br = cropTarget->sceneBoundingRect();
+            QPointF delta = event->scenePos() - cropDragStartScene_;
+            double pctX = (br.width() > 4.0) ? (delta.x() / br.width()) * 60.0 : 0.0;
+            double pctY = (br.height() > 4.0) ? (delta.y() / br.height()) * 60.0 : 0.0;
+            cropCurL_ = std::clamp(static_cast<int>(std::round(cropStartL_ - pctX)), 0, 45);
+            cropCurR_ = std::clamp(static_cast<int>(std::round(cropStartR_ + pctX)), 0, 45);
+            cropCurT_ = std::clamp(static_cast<int>(std::round(cropStartT_ - pctY)), 0, 45);
+            cropCurB_ = std::clamp(static_cast<int>(std::round(cropStartB_ + pctY)), 0, 45);
+            showGeometryHud(br.topLeft() + QPointF(0, -34.0 / currentViewScale()),
+                            QString("Crop/Pan: drag to shift · Esc to finish  (L%1 T%2 R%3 B%4%)")
+                                .arg(cropCurL_).arg(cropCurT_).arg(cropCurR_).arg(cropCurB_));
+        }
+        event->accept();
+        return;
+    }
+
+    if (rotating_ && selBox_ && resizeTarget_) {
+        QPointF center = resizeStartRect_.center();
+        QPointF vStart = dragStartScene_ - center;
+        QPointF vCur = event->scenePos() - center;
+        constexpr double kRadToDeg = 180.0 / 3.14159265358979323846;
+        double a0 = std::atan2(vStart.y(), vStart.x()) * kRadToDeg;
+        double a1 = std::atan2(vCur.y(), vCur.x()) * kRadToDeg;
+        double angle = resizeStartRotDeg_ + (a1 - a0);
+        while (angle > 180.0) angle -= 360.0;
+        while (angle < -180.0) angle += 360.0;
+        bool snapRot = (event->modifiers() & Qt::ShiftModifier) != 0;
+        if (snapRot) angle = std::round(angle / 15.0) * 15.0;
+        currentRotAngleDeg_ = angle;
+        resizeTarget_->setRotation(angle);
+        QRectF r = resizeTarget_->sceneBoundingRect();
+        selBox_->setRect(r);
+        syncHandlesToRect(r);
+        showGeometryHud(event->scenePos(),
+                        QString("R %1°%2").arg(angle, 0, 'f', 1).arg(snapRot ? "  [15°]" : ""));
+        event->accept();
+        return;
+    }
+
     if (resizing_ && selBox_) {
         bool disableSnap = (event->modifiers() & Qt::AltModifier) != 0;
         bool lockAspect = (event->modifiers() & Qt::ShiftModifier) != 0;
@@ -1053,6 +1394,17 @@ void CalendarScene::mouseMoveEvent(QGraphicsSceneMouseEvent* event) {
         r = computeSmartResizeSnap(selectedObjectId_, r, activeHandle_, disableSnap);
         selBox_->setRect(r);
         syncHandlesToRect(r);
+
+        // Live visual transform preview on the actual QGraphicsItem while dragging
+        if (resizeTarget_ && resizeStartRect_.width() > 1.0 && resizeStartRect_.height() > 1.0) {
+            if (auto* mv = dynamic_cast<MovableDocItem*>(resizeTarget_)) mv->setSuppressSnap(true);
+            double sx = r.width() / resizeStartRect_.width();
+            double sy = r.height() / resizeStartRect_.height();
+            resizeTarget_->setPos(r.topLeft());
+            resizeTarget_->setTransform(QTransform::fromScale(sx, sy));
+            if (auto* mv = dynamic_cast<MovableDocItem*>(resizeTarget_)) mv->setSuppressSnap(false);
+        }
+
         showGeometryHud(r.bottomRight(),
                         QString("W %1 × H %2 mm%3")
                             .arg(r.width() / kPxPerMm, 0, 'f', 1)
@@ -1074,10 +1426,39 @@ void CalendarScene::mouseMoveEvent(QGraphicsSceneMouseEvent* event) {
 }
 
 void CalendarScene::mouseReleaseEvent(QGraphicsSceneMouseEvent* event) {
+    if (cropDragging_) {
+        cropDragging_ = false;
+        if (cropCurL_ != cropStartL_ || cropCurT_ != cropStartT_ ||
+            cropCurR_ != cropStartR_ || cropCurB_ != cropStartB_) {
+            imageCrops_.insert(cropEditingId_, {cropCurL_, cropCurT_, cropCurR_, cropCurB_});
+            emit imageCropChanged(cropEditingId_, cropCurL_, cropCurT_, cropCurR_, cropCurB_);
+        }
+        event->accept();
+        return;
+    }
+
+    if (rotating_) {
+        rotating_ = false;
+        activeHandle_ = HandleId::None;
+        resizeTarget_ = nullptr;
+        clearSmartGuides();
+        clearGeometryHud();
+        if (!selectedObjectId_.isEmpty() && std::abs(currentRotAngleDeg_ - resizeStartRotDeg_) > 0.05) {
+            objectRotations_.insert(selectedObjectId_, currentRotAngleDeg_);
+            emit objectRotated(selectedObjectId_, currentRotAngleDeg_);
+        }
+        event->accept();
+        return;
+    }
+
     if (resizing_ && selBox_) {
         QRectF r = selBox_->rect().normalized();
         resizing_ = false;
         activeHandle_ = HandleId::None;
+        if (resizeTarget_) {
+            resizeTarget_->setTransform(QTransform());
+            resizeTarget_ = nullptr;
+        }
         clearSmartGuides();
         clearGeometryHud();
         if (!selectedObjectId_.isEmpty()) {
@@ -1111,9 +1492,62 @@ void CalendarScene::mouseReleaseEvent(QGraphicsSceneMouseEvent* event) {
         emit createObjectRequested(static_cast<int>(activeTool_), xUm, yUm, wUm, hUm);
         return;
     }
+
     QGraphicsScene::mouseReleaseEvent(event);
-    clearSmartGuides();
-    clearGeometryHud();
+
+    if (moveTracking_) {
+        moveTracking_ = false;
+        for (auto it = moveStartPositions_.begin(); it != moveStartPositions_.end(); ++it) {
+            if (auto* mv = dynamic_cast<MovableDocItem*>(findItemById(it.key()))) {
+                mv->clearDragOrigin();
+            }
+        }
+
+        if (altCloning_ && !altCloneSrcId_.isEmpty()) {
+            altCloning_ = false;
+            auto* item = findItemById(altCloneSrcId_);
+            if (item && std::hypot(item->pos().x() - altCloneStartPos_.x(),
+                                   item->pos().y() - altCloneStartPos_.y()) > 1.5) {
+                QPointF dropPos = item->pos();
+                if (auto* mv = dynamic_cast<MovableDocItem*>(item)) mv->setSuppressSnap(true);
+                item->setPos(altCloneStartPos_);
+                if (auto* mv = dynamic_cast<MovableDocItem*>(item)) mv->setSuppressSnap(false);
+                clearSmartGuides();
+                clearGeometryHud();
+                emit objectClonedTo(altCloneSrcId_,
+                                    document::mmToUm(dropPos.x() / kPxPerMm),
+                                    document::mmToUm(dropPos.y() / kPxPerMm));
+                return;
+            }
+        }
+        altCloning_ = false;
+
+        QStringList movedIds;
+        QList<QPointF> movedMm;
+        for (auto it = moveStartPositions_.begin(); it != moveStartPositions_.end(); ++it) {
+            if (auto* item = findItemById(it.key())) {
+                if (std::hypot(item->pos().x() - it.value().x(),
+                               item->pos().y() - it.value().y()) > 0.25) {
+                    movedIds.push_back(it.key());
+                    movedMm.push_back(QPointF(item->pos().x() / kPxPerMm, item->pos().y() / kPxPerMm));
+                }
+            }
+        }
+        moveStartPositions_.clear();
+        clearSmartGuides();
+        clearGeometryHud();
+
+        if (movedIds.size() > 1) {
+            emit objectsMoved(movedIds, movedMm);
+        } else if (movedIds.size() == 1) {
+            emit objectMoved(movedIds.first(),
+                             document::mmToUm(movedMm.first().x()),
+                             document::mmToUm(movedMm.first().y()));
+        }
+    } else {
+        clearSmartGuides();
+        clearGeometryHud();
+    }
     updateSelectionOverlay();
 }
 

@@ -18,6 +18,10 @@ signals:
     void nudgeRequested(int dxMm, int dyMm);
     void deleteRequested();
     void duplicateRequested();
+    void toolHotkeyRequested(int tool);
+    void zoomFitRequested();
+    void zoomActualRequested();
+    void escapeRequested();
 
 protected:
     void wheelEvent(QWheelEvent* event) override;
