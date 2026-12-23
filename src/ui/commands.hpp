@@ -7,13 +7,49 @@
 
 namespace omega::ui {
 
+// Lightweight layout snapshot that omits heavy immutable asset/CSV blobs from undo history.
+struct DocumentLayoutSnapshot {
+    std::string title;
+    int revision = 1;
+    std::string holidayDatasetHash;
+    std::string thabanDatasetHash;
+    std::vector<document::Page> masterPages;
+    std::vector<document::Page> pages;
+    std::map<std::string, std::map<std::string, std::string>> dateStyleOverrides;
+    document::ApprovalRecord approval;
+
+    static DocumentLayoutSnapshot capture(const document::Document& doc) {
+        return {
+            doc.title,
+            doc.revision,
+            doc.holidayDatasetHash,
+            doc.thabanDatasetHash,
+            doc.masterPages,
+            doc.pages,
+            doc.dateStyleOverrides,
+            doc.approval
+        };
+    }
+
+    void restoreInto(document::Document& doc) const {
+        doc.title = title;
+        doc.revision = revision;
+        doc.holidayDatasetHash = holidayDatasetHash;
+        doc.thabanDatasetHash = thabanDatasetHash;
+        doc.masterPages = masterPages;
+        doc.pages = pages;
+        doc.dateStyleOverrides = dateStyleOverrides;
+        doc.approval = approval;
+    }
+};
+
 class MutateDocumentCommand : public QUndoCommand {
 public:
     MutateDocumentCommand(
         const QString& text,
         document::Document* doc,
-        document::Document beforeState,
-        document::Document afterState,
+        DocumentLayoutSnapshot beforeState,
+        DocumentLayoutSnapshot afterState,
         std::function<void()> onApplied
     )
         : QUndoCommand(text),
@@ -24,21 +60,27 @@ public:
 
     void undo() override {
         if (!doc_) return;
-        *doc_ = before_;
+        before_.restoreInto(*doc_);
         if (onApplied_) onApplied_();
     }
 
     void redo() override {
         if (!doc_) return;
-        *doc_ = after_;
+        // Skip redundant work on initial QUndoStack::push() since caller already mutated *doc_
+        if (firstRedo_) {
+            firstRedo_ = false;
+            return;
+        }
+        after_.restoreInto(*doc_);
         if (onApplied_) onApplied_();
     }
 
 private:
     document::Document* doc_ = nullptr;
-    document::Document before_;
-    document::Document after_;
+    DocumentLayoutSnapshot before_;
+    DocumentLayoutSnapshot after_;
     std::function<void()> onApplied_;
+    bool firstRedo_ = true;
 };
 
 } // namespace omega::ui

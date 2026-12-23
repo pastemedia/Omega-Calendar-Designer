@@ -294,95 +294,112 @@ void CalendarScene::renderPage(
                 auto it = doc.assets.find(obj->assetPath);
                 bool drewImg = false;
                 if (!obj->assetPath.empty() && it != doc.assets.end()) {
-                    QImage img;
-                    img.loadFromData(reinterpret_cast<const uchar*>(it->second.data()),
-                                     static_cast<int>(it->second.size()));
-                    if (!img.isNull()) {
-                        // 1. Non-destructive crop (%)
-                        double cL = std::clamp(metaDouble("cropLeft", 0.0), 0.0, 45.0) / 100.0;
-                        double cT = std::clamp(metaDouble("cropTop", 0.0), 0.0, 45.0) / 100.0;
-                        double cR = std::clamp(metaDouble("cropRight", 0.0), 0.0, 45.0) / 100.0;
-                        double cB = std::clamp(metaDouble("cropBottom", 0.0), 0.0, 45.0) / 100.0;
-                        int sx = static_cast<int>(img.width() * cL);
-                        int sy = static_cast<int>(img.height() * cT);
-                        int sw = std::max(1, static_cast<int>(img.width() * (1.0 - cL - cR)));
-                        int sh = std::max(1, static_cast<int>(img.height() * (1.0 - cT - cB)));
-                        img = img.copy(sx, sy, sw, sh);
+                    double cL = std::clamp(metaDouble("cropLeft", 0.0), 0.0, 45.0);
+                    double cT = std::clamp(metaDouble("cropTop", 0.0), 0.0, 45.0);
+                    double cR = std::clamp(metaDouble("cropRight", 0.0), 0.0, 45.0);
+                    double cB = std::clamp(metaDouble("cropBottom", 0.0), 0.0, 45.0);
+                    double rawBright = std::clamp(metaDouble("brightness", 0.0), -100.0, 100.0);
+                    double contrast = std::clamp(metaDouble("contrast", 0.0), -100.0, 100.0);
+                    bool gray = (metaStr("grayscale", "0") == "1");
+                    std::string gMode = metaStr("gradientMask", "none");
+                    double gStr = std::clamp(metaDouble("gradientStrength", 100.0), 0.0, 100.0);
 
-                        // 2. Scale to fit target box
-                        img = img.scaled(std::max(1, static_cast<int>(ow)), std::max(1, static_cast<int>(oh)),
-                                         Qt::KeepAspectRatioByExpanding, Qt::SmoothTransformation)
-                                  .convertToFormat(QImage::Format_ARGB32);
+                    int tw = std::max(1, static_cast<int>(ow));
+                    int th = std::max(1, static_cast<int>(oh));
+                    QString cacheKey = QString("%1|%2x%3|%4,%5,%6,%7|%8,%9,%10|%11:%12")
+                        .arg(QString::fromStdString(obj->assetPath)).arg(tw).arg(th)
+                        .arg(cL).arg(cT).arg(cR).arg(cB)
+                        .arg(rawBright).arg(contrast).arg(gray ? 1 : 0)
+                        .arg(QString::fromStdString(gMode)).arg(gStr);
 
-                        // Center-crop overflow so exact box bounds match
-                        if (img.width() > static_cast<int>(ow) || img.height() > static_cast<int>(oh)) {
-                            int oxCrop = std::max(0, (img.width() - static_cast<int>(ow)) / 2);
-                            int oyCrop = std::max(0, (img.height() - static_cast<int>(oh)) / 2);
-                            img = img.copy(oxCrop, oyCrop,
-                                           std::min(img.width(), std::max(1, static_cast<int>(ow))),
-                                           std::min(img.height(), std::max(1, static_cast<int>(oh))));
-                        }
-
-                        // 3. Brightness, Contrast, Grayscale
-                        double bright = std::clamp(metaDouble("brightness", 0.0), -100.0, 100.0) * 2.55;
-                        double contrast = std::clamp(metaDouble("contrast", 0.0), -100.0, 100.0);
-                        double cFactor = (259.0 * (contrast + 255.0)) / (255.0 * (259.0 - contrast));
-                        bool gray = (metaStr("grayscale", "0") == "1");
-                        if (std::abs(bright) > 0.5 || std::abs(contrast) > 0.5 || gray) {
-                            for (int py = 0; py < img.height(); ++py) {
-                                QRgb* line = reinterpret_cast<QRgb*>(img.scanLine(py));
-                                for (int px = 0; px < img.width(); ++px) {
-                                    int r = static_cast<int>(cFactor * (qRed(line[px]) + bright - 128.0) + 128.0);
-                                    int g = static_cast<int>(cFactor * (qGreen(line[px]) + bright - 128.0) + 128.0);
-                                    int b = static_cast<int>(cFactor * (qBlue(line[px]) + bright - 128.0) + 128.0);
-                                    r = std::clamp(r, 0, 255);
-                                    g = std::clamp(g, 0, 255);
-                                    b = std::clamp(b, 0, 255);
-                                    if (gray) {
-                                        int luma = static_cast<int>(0.299 * r + 0.587 * g + 0.114 * b);
-                                        r = g = b = luma;
-                                    }
-                                    line[px] = qRgba(r, g, b, qAlpha(line[px]));
-                                }
-                            }
-                        }
-
-                        // 4. Gradient opacity mask (alpha fade)
-                        std::string gMode = metaStr("gradientMask", "none");
-                        double gStr = std::clamp(metaDouble("gradientStrength", 100.0), 0.0, 100.0) / 100.0;
-                        if (gMode != "none" && gStr > 0.01) {
-                            QPainter mp(&img);
-                            mp.setCompositionMode(QPainter::CompositionMode_DestinationIn);
-                            QColor opaque(255, 255, 255, 255);
-                            QColor faded(255, 255, 255, static_cast<int>((1.0 - gStr) * 255.0));
-                            if (gMode == "top-to-bottom") {
-                                QLinearGradient lg(0, 0, 0, img.height());
-                                lg.setColorAt(0.0, opaque); lg.setColorAt(1.0, faded);
-                                mp.fillRect(img.rect(), lg);
-                            } else if (gMode == "bottom-to-top") {
-                                QLinearGradient lg(0, 0, 0, img.height());
-                                lg.setColorAt(0.0, faded); lg.setColorAt(1.0, opaque);
-                                mp.fillRect(img.rect(), lg);
-                            } else if (gMode == "left-to-right") {
-                                QLinearGradient lg(0, 0, img.width(), 0);
-                                lg.setColorAt(0.0, opaque); lg.setColorAt(1.0, faded);
-                                mp.fillRect(img.rect(), lg);
-                            } else if (gMode == "right-to-left") {
-                                QLinearGradient lg(0, 0, img.width(), 0);
-                                lg.setColorAt(0.0, faded); lg.setColorAt(1.0, opaque);
-                                mp.fillRect(img.rect(), lg);
-                            } else if (gMode == "radial-vignette") {
-                                QRadialGradient rg(img.width() / 2.0, img.height() / 2.0,
-                                                   std::max(img.width(), img.height()) * 0.58);
-                                rg.setColorAt(0.0, opaque); rg.setColorAt(1.0, faded);
-                                mp.fillRect(img.rect(), rg);
-                            }
-                            mp.end();
-                        }
-
-                        auto* pix = new QGraphicsPixmapItem(QPixmap::fromImage(img), wrap);
+                    auto cached = imageCache_.find(cacheKey);
+                    if (cached != imageCache_.end()) {
+                        auto* pix = new QGraphicsPixmapItem(cached.value(), wrap);
                         pix->setPos(0, 0);
                         drewImg = true;
+                    } else {
+                        QImage img;
+                        img.loadFromData(reinterpret_cast<const uchar*>(it->second.data()),
+                                         static_cast<int>(it->second.size()));
+                        if (!img.isNull()) {
+                            // 1. Non-destructive crop (%)
+                            int sx = static_cast<int>(img.width() * (cL / 100.0));
+                            int sy = static_cast<int>(img.height() * (cT / 100.0));
+                            int sw = std::max(1, static_cast<int>(img.width() * (1.0 - (cL + cR) / 100.0)));
+                            int sh = std::max(1, static_cast<int>(img.height() * (1.0 - (cT + cB) / 100.0)));
+                            img = img.copy(sx, sy, sw, sh);
+
+                            // 2. Scale to fit target box
+                            img = img.scaled(tw, th, Qt::KeepAspectRatioByExpanding, Qt::SmoothTransformation)
+                                      .convertToFormat(QImage::Format_ARGB32);
+
+                            if (img.width() > tw || img.height() > th) {
+                                int oxCrop = std::max(0, (img.width() - tw) / 2);
+                                int oyCrop = std::max(0, (img.height() - th) / 2);
+                                img = img.copy(oxCrop, oyCrop, std::min(img.width(), tw), std::min(img.height(), th));
+                            }
+
+                            // 3. Brightness, Contrast, Grayscale
+                            double bright = rawBright * 2.55;
+                            double cFactor = (259.0 * (contrast + 255.0)) / (255.0 * (259.0 - contrast));
+                            if (std::abs(bright) > 0.5 || std::abs(contrast) > 0.5 || gray) {
+                                for (int py = 0; py < img.height(); ++py) {
+                                    QRgb* line = reinterpret_cast<QRgb*>(img.scanLine(py));
+                                    for (int px = 0; px < img.width(); ++px) {
+                                        int r = static_cast<int>(cFactor * (qRed(line[px]) + bright - 128.0) + 128.0);
+                                        int g = static_cast<int>(cFactor * (qGreen(line[px]) + bright - 128.0) + 128.0);
+                                        int b = static_cast<int>(cFactor * (qBlue(line[px]) + bright - 128.0) + 128.0);
+                                        r = std::clamp(r, 0, 255);
+                                        g = std::clamp(g, 0, 255);
+                                        b = std::clamp(b, 0, 255);
+                                        if (gray) {
+                                            int luma = static_cast<int>(0.299 * r + 0.587 * g + 0.114 * b);
+                                            r = g = b = luma;
+                                        }
+                                        line[px] = qRgba(r, g, b, qAlpha(line[px]));
+                                    }
+                                }
+                            }
+
+                            // 4. Gradient opacity mask (alpha fade)
+                            double gFrac = gStr / 100.0;
+                            if (gMode != "none" && gFrac > 0.01) {
+                                QPainter mp(&img);
+                                mp.setCompositionMode(QPainter::CompositionMode_DestinationIn);
+                                QColor opaque(255, 255, 255, 255);
+                                QColor faded(255, 255, 255, static_cast<int>((1.0 - gFrac) * 255.0));
+                                if (gMode == "top-to-bottom") {
+                                    QLinearGradient lg(0, 0, 0, img.height());
+                                    lg.setColorAt(0.0, opaque); lg.setColorAt(1.0, faded);
+                                    mp.fillRect(img.rect(), lg);
+                                } else if (gMode == "bottom-to-top") {
+                                    QLinearGradient lg(0, 0, 0, img.height());
+                                    lg.setColorAt(0.0, faded); lg.setColorAt(1.0, opaque);
+                                    mp.fillRect(img.rect(), lg);
+                                } else if (gMode == "left-to-right") {
+                                    QLinearGradient lg(0, 0, img.width(), 0);
+                                    lg.setColorAt(0.0, opaque); lg.setColorAt(1.0, faded);
+                                    mp.fillRect(img.rect(), lg);
+                                } else if (gMode == "right-to-left") {
+                                    QLinearGradient lg(0, 0, img.width(), 0);
+                                    lg.setColorAt(0.0, faded); lg.setColorAt(1.0, opaque);
+                                    mp.fillRect(img.rect(), lg);
+                                } else if (gMode == "radial-vignette") {
+                                    QRadialGradient rg(img.width() / 2.0, img.height() / 2.0,
+                                                       std::max(img.width(), img.height()) * 0.58);
+                                    rg.setColorAt(0.0, opaque); rg.setColorAt(1.0, faded);
+                                    mp.fillRect(img.rect(), rg);
+                                }
+                                mp.end();
+                            }
+
+                            QPixmap pm = QPixmap::fromImage(img);
+                            if (imageCache_.size() >= 64) imageCache_.clear();
+                            imageCache_.insert(cacheKey, pm);
+                            auto* pix = new QGraphicsPixmapItem(pm, wrap);
+                            pix->setPos(0, 0);
+                            drewImg = true;
+                        }
                     }
                 }
                 if (!drewImg) {

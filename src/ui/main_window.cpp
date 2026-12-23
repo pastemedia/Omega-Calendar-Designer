@@ -305,8 +305,9 @@ void MainWindow::setupToolbar() {
     auto* grp = new QActionGroup(this);
     grp->setExclusive(true);
 
-    auto addTool = [&](const char* label, canvas::CanvasTool tool, bool checked = false) {
+    auto addTool = [&](const char* label, const char* tip, canvas::CanvasTool tool, bool checked = false) {
         auto* a = tools->addAction(label);
+        a->setToolTip(tip);
         a->setCheckable(true);
         a->setChecked(checked);
         grp->addAction(a);
@@ -318,13 +319,13 @@ void MainWindow::setupToolbar() {
         });
     };
 
-    addTool("Select", canvas::CanvasTool::Select, true);
-    addTool("Rect", canvas::CanvasTool::Rect);
-    addTool("Ellipse", canvas::CanvasTool::Ellipse);
-    addTool("Text", canvas::CanvasTool::Text);
-    addTool("Image", canvas::CanvasTool::Image);
-    addTool("Grid", canvas::CanvasTool::CalendarGrid);
-    addTool("Hand", canvas::CanvasTool::Hand);
+    addTool("Select", "Select, move, resize (8 handles), arrow-key nudge (1mm / Shift 5mm)", canvas::CanvasTool::Select, true);
+    addTool("Rect", "Drag to draw a rectangle", canvas::CanvasTool::Rect);
+    addTool("Ellipse", "Drag to draw an ellipse / badge", canvas::CanvasTool::Ellipse);
+    addTool("Text", "Drag to create a text box (double-click to edit inline)", canvas::CanvasTool::Text);
+    addTool("Image", "Drag to place an image (or drop PNG/JPG/WebP/SVG directly onto canvas)", canvas::CanvasTool::Image);
+    addTool("Grid", "Drag to insert a semantic Calendar Grid", canvas::CanvasTool::CalendarGrid);
+    addTool("Hand", "Pan canvas (or hold Space + drag / middle-click drag)", canvas::CanvasTool::Hand);
 
     // Top quick-action bar
     auto* topBar = addToolBar("Quick Actions");
@@ -338,7 +339,10 @@ void MainWindow::setupToolbar() {
     topBar->addAction("Batch Clients", this, &MainWindow::openBatchDialog);
     topBar->addSeparator();
     topBar->addAction("Print Studio / PDF", this, &MainWindow::openPrintStudio);
-    topBar->addAction("Fit", this, [this]() { view_->fitInView(scene_->sceneRect(), Qt::KeepAspectRatio); });
+    topBar->addSeparator();
+    topBar->addAction("−", this, [this]() { view_->scale(1.0 / 1.2, 1.0 / 1.2); if (hRuler_) hRuler_->update(); if (vRuler_) vRuler_->update(); updateStatusBar(); });
+    topBar->addAction("Fit", this, [this]() { fitPage(); updateStatusBar(); });
+    topBar->addAction("+", this, [this]() { view_->scale(1.2, 1.2); if (hRuler_) hRuler_->update(); if (vRuler_) vRuler_->update(); updateStatusBar(); });
 }
 
 void MainWindow::setupDocks() {
@@ -684,6 +688,16 @@ void MainWindow::refreshCanvas() {
 
 void MainWindow::refreshPagesList() {
     if (!pagesList_) return;
+    bool same = (pagesList_->count() == static_cast<int>(doc_.pages.size()));
+    if (same) {
+        for (int i = 0; i < pagesList_->count(); ++i) {
+            if (pagesList_->item(i)->text().toStdString() != doc_.pages[static_cast<size_t>(i)].name) {
+                same = false;
+                break;
+            }
+        }
+    }
+    if (same) return;
     pagesList_->blockSignals(true);
     pagesList_->clear();
     for (const auto& p : doc_.pages) {
@@ -783,8 +797,11 @@ void MainWindow::regenerateCalendarFromInspector() {
 }
 
 void MainWindow::pushDocMutation(const QString& label, document::Document beforeState) {
+    undoStack_.setUndoLimit(100);
     undoStack_.push(new MutateDocumentCommand(
-        label, &doc_, std::move(beforeState), doc_,
+        label, &doc_,
+        DocumentLayoutSnapshot::capture(beforeState),
+        DocumentLayoutSnapshot::capture(doc_),
         [this]() { refreshPagesList(); refreshCanvas(); updateStatusBar(); }
     ));
 }
@@ -992,6 +1009,7 @@ void MainWindow::exportCurrentSvg(const QString& path) {
     std::string err;
     export_engine::SvgExportOptions opts;
     opts.numeralScript = numeralScript_;
+    opts.thabanScript = thabanScript_;
     opts.primaryDict = dict_;
     opts.showHolidays = showHolidays_;
     opts.showThaban = showThaban_;
@@ -1006,8 +1024,9 @@ void MainWindow::toggleDarkTheme() {
 void MainWindow::updateStatusBar() {
     if (currentPageIndex_ >= doc_.pages.size()) return;
     const auto& p = doc_.pages[currentPageIndex_];
+    int zoomPct = view_ ? static_cast<int>(std::round(view_->transform().m11() * 100.0)) : 100;
     statusBar()->showMessage(
-        QString("%1  •  Page %2/%3 (%4)  •  Trim: %5 × %6 mm  •  Bleed: %7 mm  •  Holidays: %8  •  Thaban: %9")
+        QString("%1  •  Page %2/%3 (%4)  •  Trim: %5 × %6 mm  •  Bleed: %7 mm  •  Zoom: %8%  •  Holidays: %9  •  Thaban: %10")
             .arg(QString::fromStdString(doc_.title))
             .arg(currentPageIndex_ + 1)
             .arg(doc_.pages.size())
@@ -1015,6 +1034,7 @@ void MainWindow::updateStatusBar() {
             .arg(document::umToMm(p.boxes.trimBox.w), 0, 'f', 1)
             .arg(document::umToMm(p.boxes.trimBox.h), 0, 'f', 1)
             .arg(document::umToMm(p.boxes.bleedUm), 0, 'f', 1)
+            .arg(zoomPct)
             .arg(holidays_.size())
             .arg(thaban_.size())
     );

@@ -5,6 +5,8 @@
 #include "localization/locale.hpp"
 
 #include <QGraphicsScene>
+#include <QHash>
+#include <QPixmap>
 #include <QPointF>
 #include <QString>
 
@@ -98,6 +100,7 @@ private:
 
     double snapPx_ = 0.0;
     bool rebuilding_ = false;
+    QHash<QString, QPixmap> imageCache_;
 };
 
 } // namespace omega::canvas
