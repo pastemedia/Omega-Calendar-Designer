@@ -9,6 +9,7 @@
 #include "preflight/preflight_service.hpp"
 #include "ui/commands.hpp"
 #include "ui/dialogs.hpp"
+#include "ui/icons.hpp"
 #include "ui/theme.hpp"
 
 #include <QAction>
@@ -320,16 +321,19 @@ void MainWindow::setupMenus() {
 }
 
 void MainWindow::setupToolbar() {
+    QColor ic = darkTheme_ ? QColor("#e2e8f0") : QColor("#1e293b");
     auto* tools = addToolBar("Tools");
     tools->setMovable(false);
     tools->setOrientation(Qt::Vertical);
+    tools->setIconSize(QSize(22, 22));
+    tools->setToolButtonStyle(Qt::ToolButtonTextUnderIcon);
     addToolBar(Qt::LeftToolBarArea, tools);
 
     auto* grp = new QActionGroup(this);
     grp->setExclusive(true);
 
-    auto addTool = [&](const char* label, const char* tip, canvas::CanvasTool tool, bool checked = false) {
-        auto* a = tools->addAction(label);
+    auto addTool = [&](const char* iconName, const char* label, const char* tip, canvas::CanvasTool tool, bool checked = false) {
+        auto* a = tools->addAction(makeIcon(iconName, ic, 22), label);
         a->setToolTip(tip);
         a->setCheckable(true);
         a->setChecked(checked);
@@ -338,45 +342,62 @@ void MainWindow::setupToolbar() {
             scene_->setActiveTool(tool);
             view_->setDragMode(tool == canvas::CanvasTool::Hand
                                    ? QGraphicsView::ScrollHandDrag
-                                   : QGraphicsView::NoDrag);
+                                   : (tool == canvas::CanvasTool::Select
+                                          ? QGraphicsView::RubberBandDrag
+                                          : QGraphicsView::NoDrag));
         });
     };
 
-    addTool("Select", "Select, move, resize (8 handles), arrow-key nudge (1mm / Shift 5mm)", canvas::CanvasTool::Select, true);
-    addTool("Rect", "Drag to draw a rectangle", canvas::CanvasTool::Rect);
-    addTool("Ellipse", "Drag to draw an ellipse / badge", canvas::CanvasTool::Ellipse);
-    addTool("Text", "Drag to create a text box (double-click to edit inline)", canvas::CanvasTool::Text);
-    addTool("Image", "Drag to place an image (or drop PNG/JPG/WebP/SVG directly onto canvas)", canvas::CanvasTool::Image);
-    addTool("Grid", "Drag to insert a semantic Calendar Grid", canvas::CanvasTool::CalendarGrid);
-    addTool("Hand", "Pan canvas (or hold Space + drag / middle-click drag)", canvas::CanvasTool::Hand);
+    addTool("select",  "Select",  "Select, move, marquee multi-select, resize (8 handles)", canvas::CanvasTool::Select, true);
+    addTool("rect",    "Rect",    "Drag to draw a rectangle", canvas::CanvasTool::Rect);
+    addTool("ellipse", "Ellipse", "Drag to draw an ellipse / badge", canvas::CanvasTool::Ellipse);
+    addTool("text",    "Text",    "Drag to create a text box (double-click to edit inline)", canvas::CanvasTool::Text);
+    addTool("image",   "Image",   "Drag to place an image (or drop PNG/JPG/WebP/SVG onto canvas)", canvas::CanvasTool::Image);
+    addTool("grid",    "Grid",    "Drag to insert a semantic Calendar Grid", canvas::CanvasTool::CalendarGrid);
+    addTool("hand",    "Hand",    "Pan canvas (or hold Space + drag / middle-click drag)", canvas::CanvasTool::Hand);
 
     // Top quick-action bar
     auto* topBar = addToolBar("Quick Actions");
     topBar->setMovable(false);
-    topBar->addAction("New", this, &MainWindow::openNewProjectDialog);
-    topBar->addAction("Open", this, [this]() { loadOcal(); });
-    topBar->addAction("Save", this, [this]() { saveOcal(currentFilePath_); });
+    topBar->setIconSize(QSize(18, 18));
+    topBar->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+
+    auto addTop = [&](const char* iconName, const char* text, const char* tip, auto slot) {
+        auto* a = topBar->addAction(makeIcon(iconName, ic, 18), text, this, slot);
+        a->setToolTip(tip);
+        return a;
+    };
+    auto addTopIcon = [&](const char* iconName, const char* tip, auto slot) {
+        auto* a = topBar->addAction(makeIcon(iconName, ic, 18), "", this, slot);
+        a->setToolTip(tip);
+        return a;
+    };
+
+    addTop("new",      "New",      "New calendar project (Ctrl+N)", &MainWindow::openNewProjectDialog);
+    addTop("open",     "Open",     "Open .ocal project", [this]() { loadOcal(); });
+    addTop("save",     "Save",     "Save .ocal project", [this]() { saveOcal(currentFilePath_); });
     topBar->addSeparator();
-    topBar->addAction("Holidays CSV", this, [this]() { openDatasetManager(datasets::DatasetKind::Holiday); });
-    topBar->addAction("Thaban CSV", this, [this]() { openDatasetManager(datasets::DatasetKind::Thaban); });
-    topBar->addAction("Batch Clients", this, &MainWindow::openBatchDialog);
+    addTop("holidays", "Holidays", "Import Holidays CSV", [this]() { openDatasetManager(datasets::DatasetKind::Holiday); });
+    addTop("thaban",   "Thaban",   "Import Manipuri Thaban Lunar CSV", [this]() { openDatasetManager(datasets::DatasetKind::Thaban); });
+    addTop("batch",    "Batch",    "Bulk Client Branding PDF export", &MainWindow::openBatchDialog);
     topBar->addSeparator();
-    topBar->addAction("Print Studio / PDF", this, &MainWindow::openPrintStudio);
+    addTop("print",    "Print Studio", "Preflight, CMYK Prepress PDF & Imposition (Ctrl+P)", &MainWindow::openPrintStudio);
     topBar->addSeparator();
-    topBar->addAction("−", this, [this]() { view_->scale(1.0 / 1.2, 1.0 / 1.2); if (hRuler_) hRuler_->update(); if (vRuler_) vRuler_->update(); updateStatusBar(); });
-    topBar->addAction("Fit", this, [this]() { fitPage(); updateStatusBar(); });
-    topBar->addAction("+", this, [this]() { view_->scale(1.2, 1.2); if (hRuler_) hRuler_->update(); if (vRuler_) vRuler_->update(); updateStatusBar(); });
+    addTopIcon("zoom_out", "Zoom Out", [this]() { view_->scale(1.0 / 1.2, 1.0 / 1.2); if (hRuler_) hRuler_->update(); if (vRuler_) vRuler_->update(); updateStatusBar(); });
+    addTopIcon("fit",      "Fit Page", [this]() { fitPage(); updateStatusBar(); });
+    addTopIcon("zoom_in",  "Zoom In",  [this]() { view_->scale(1.2, 1.2); if (hRuler_) hRuler_->update(); if (vRuler_) vRuler_->update(); updateStatusBar(); });
     topBar->addSeparator();
-    topBar->addAction("Align L", this, [this]() { alignSelected(0); });
-    topBar->addAction("Center H", this, [this]() { alignSelected(1); });
-    topBar->addAction("Align R", this, [this]() { alignSelected(2); });
-    topBar->addAction("Align T", this, [this]() { alignSelected(3); });
-    topBar->addAction("Center V", this, [this]() { alignSelected(4); });
-    topBar->addAction("Align B", this, [this]() { alignSelected(5); });
-    topBar->addAction("Dist H", this, [this]() { distributeSelected(true); });
-    topBar->addAction("Dist V", this, [this]() { distributeSelected(false); });
-    topBar->addAction("Front", this, [this]() { reorderSelected(true); });
-    topBar->addAction("Back", this, [this]() { reorderSelected(false); });
+    addTopIcon("align_l",  "Align Left",            [this]() { alignSelected(0); });
+    addTopIcon("center_h", "Center Horizontally",   [this]() { alignSelected(1); });
+    addTopIcon("align_r",  "Align Right",           [this]() { alignSelected(2); });
+    addTopIcon("align_t",  "Align Top",             [this]() { alignSelected(3); });
+    addTopIcon("center_v", "Center Vertically",     [this]() { alignSelected(4); });
+    addTopIcon("align_b",  "Align Bottom",          [this]() { alignSelected(5); });
+    addTopIcon("dist_h",   "Distribute Horizontally (3+ selected)", [this]() { distributeSelected(true); });
+    addTopIcon("dist_v",   "Distribute Vertically (3+ selected)",   [this]() { distributeSelected(false); });
+    topBar->addSeparator();
+    addTopIcon("front",    "Bring to Front", [this]() { reorderSelected(true); });
+    addTopIcon("back",     "Send to Back",   [this]() { reorderSelected(false); });
 }
 
 void MainWindow::setupDocks() {
@@ -686,16 +707,30 @@ void MainWindow::setupDocks() {
     gForm->addRow("", gdBleed);
     tabs->addTab(gdWidget, "Guides");
 
+    tabs->setIconSize(QSize(15, 15));
+    const char* tabIcons[6] = {"tab_props", "tab_layers", "tab_cal", "tab_swatches", "tab_modules", "tab_guides"};
+    QColor tic = darkTheme_ ? QColor("#cbd5e1") : QColor("#334155");
+    for (int i = 0; i < tabs->count() && i < 6; ++i) {
+        tabs->setTabIcon(i, makeIcon(tabIcons[i], tic, 16));
+    }
     rightDock->setWidget(tabs);
     addDockWidget(Qt::RightDockWidgetArea, rightDock);
 
-    // Bottom Page Navigator
+    // Bottom Page Navigator (Live Thumbnail Filmstrip)
     auto* pagesDock = new QDockWidget("Pages", this);
     auto* pContainer = new QWidget(pagesDock);
     auto* pLay = new QHBoxLayout(pContainer);
+    pLay->setContentsMargins(6, 4, 6, 4);
     pagesList_ = new QListWidget(pContainer);
+    pagesList_->setViewMode(QListView::IconMode);
     pagesList_->setFlow(QListView::LeftToRight);
-    pagesList_->setMaximumHeight(64);
+    pagesList_->setWrapping(false);
+    pagesList_->setMovement(QListView::Static);
+    pagesList_->setResizeMode(QListView::Adjust);
+    pagesList_->setIconSize(QSize(78, 62));
+    pagesList_->setGridSize(QSize(98, 90));
+    pagesList_->setSpacing(4);
+    pagesList_->setFixedHeight(102);
     connect(pagesList_, &QListWidget::currentRowChanged, this, [this](int row) {
         if (row >= 0 && static_cast<size_t>(row) < doc_.pages.size()) {
             currentPageIndex_ = static_cast<size_t>(row);
@@ -706,7 +741,8 @@ void MainWindow::setupDocks() {
     });
     pLay->addWidget(pagesList_, 1);
 
-    auto* dupBtn = new QPushButton("+ Duplicate", pContainer);
+    auto* dupBtn = new QPushButton("Duplicate", pContainer);
+    dupBtn->setIcon(makeIcon("duplicate", QColor("#e2e8f0"), 16));
     dupBtn->setObjectName("secondaryBtn");
     connect(dupBtn, &QPushButton::clicked, this, [this]() {
         if (currentPageIndex_ >= doc_.pages.size()) return;
@@ -756,6 +792,10 @@ void MainWindow::refreshCanvas() {
     opts.primaryDict = dict_;
     scene_->renderPage(doc_, currentPageIndex_, month, opts);
     refreshLayersList();
+    if (pagesList_ && currentPageIndex_ < static_cast<size_t>(pagesList_->count())) {
+        pagesList_->item(static_cast<int>(currentPageIndex_))
+            ->setIcon(QIcon(renderPageThumbnail(doc_, currentPageIndex_, 78, 62)));
+    }
 }
 
 void MainWindow::refreshPagesList() {
@@ -763,17 +803,31 @@ void MainWindow::refreshPagesList() {
     bool same = (pagesList_->count() == static_cast<int>(doc_.pages.size()));
     if (same) {
         for (int i = 0; i < pagesList_->count(); ++i) {
-            if (pagesList_->item(i)->text().toStdString() != doc_.pages[static_cast<size_t>(i)].name) {
+            if (pagesList_->item(i)->data(Qt::UserRole).toString().toStdString() !=
+                doc_.pages[static_cast<size_t>(i)].id) {
                 same = false;
                 break;
             }
         }
     }
-    if (same) return;
+    if (same) {
+        for (int i = 0; i < pagesList_->count(); ++i) {
+            pagesList_->item(i)->setIcon(QIcon(renderPageThumbnail(doc_, static_cast<size_t>(i), 78, 62)));
+        }
+        return;
+    }
     pagesList_->blockSignals(true);
     pagesList_->clear();
-    for (const auto& p : doc_.pages) {
-        pagesList_->addItem(QString::fromStdString(p.name));
+    for (size_t i = 0; i < doc_.pages.size(); ++i) {
+        const auto& p = doc_.pages[i];
+        QString label = QString::fromStdString(p.name);
+        if (label.size() > 13) label = label.left(12) + "…";
+        auto* item = new QListWidgetItem(
+            QIcon(renderPageThumbnail(doc_, i, 78, 62)), label);
+        item->setData(Qt::UserRole, QString::fromStdString(p.id));
+        item->setToolTip(QString::fromStdString(p.name));
+        item->setTextAlignment(Qt::AlignHCenter | Qt::AlignBottom);
+        pagesList_->addItem(item);
     }
     if (currentPageIndex_ < doc_.pages.size()) {
         pagesList_->setCurrentRow(static_cast<int>(currentPageIndex_));
@@ -783,13 +837,14 @@ void MainWindow::refreshPagesList() {
 
 void MainWindow::refreshLayersList() {
     if (!layersList_ || currentPageIndex_ >= doc_.pages.size()) return;
+    layersList_->setIconSize(QSize(16, 16));
     layersList_->clear();
     for (const auto& o : doc_.pages[currentPageIndex_].objects) {
         if (o.kind == document::ObjectKind::DateCell) continue;
-        QString label = QString("[%1] %2")
-                            .arg(QString::fromStdString(document::toString(o.kind)))
-                            .arg(QString::fromStdString(o.name.empty() ? o.id : o.name));
-        layersList_->addItem(label);
+        QString label = QString::fromStdString(o.name.empty() ? o.id : o.name);
+        auto* item = new QListWidgetItem(layerKindIcon(o.kind), label);
+        item->setToolTip(QString::fromStdString(document::toString(o.kind)));
+        layersList_->addItem(item);
     }
 }
 

@@ -42,15 +42,15 @@ inline QString darkThemeQss() {
         QToolBar {
             background-color: #111319;
             border: 1px solid #202530;
-            spacing: 5px;
-            padding: 5px;
+            spacing: 3px;
+            padding: 4px;
         }
         QToolButton {
             background-color: transparent;
             color: #cbd5e1;
             border: 1px solid transparent;
             border-radius: 6px;
-            padding: 6px 10px;
+            padding: 5px 7px;
             font-size: 11px;
             font-weight: 600;
         }

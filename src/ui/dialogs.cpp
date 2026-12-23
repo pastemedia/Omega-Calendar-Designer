@@ -6,6 +6,7 @@
 #include "export/pdf_exporter.hpp"
 #include "imposition/imposition_service.hpp"
 #include "preflight/preflight_service.hpp"
+#include "ui/icons.hpp"
 
 #include <QCheckBox>
 #include <QComboBox>
@@ -44,8 +45,17 @@ NewProjectDialog::NewProjectDialog(QWidget* parent) : QDialog(parent) {
     auto* left = new QVBoxLayout();
     left->addWidget(new QLabel("<b>Choose a Template</b>", this));
     templateList_ = new QListWidget(this);
+    templateList_->setIconSize(QSize(72, 56));
+    templateList_->setSpacing(4);
     for (const auto& t : templates_) {
-        templateList_->addItem(QString::fromStdString(t.name));
+        QString dim = QString("%1 × %2 mm")
+                          .arg(document::umToMm(t.trimWidthUm), 0, 'f', 0)
+                          .arg(document::umToMm(t.trimHeightUm), 0, 'f', 0);
+        auto* item = new QListWidgetItem(
+            QIcon(renderTemplateThumbnail(t, 72, 56)),
+            QString("%1\n%2  •  %3 mo").arg(QString::fromStdString(t.name), dim).arg(t.defaultMonths)
+        );
+        templateList_->addItem(item);
     }
     templateList_->setCurrentRow(0);
     left->addWidget(templateList_, 1);

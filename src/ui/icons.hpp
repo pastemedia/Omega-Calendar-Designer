@@ -1,0 +1,420 @@
+#pragma once
+
+#include "document/document_model.hpp"
+#include "document/template_factory.hpp"
+#include "export/svg_exporter.hpp"
+
+#include <QColor>
+#include <QFont>
+#include <QIcon>
+#include <QImage>
+#include <QPainter>
+#include <QPainterPath>
+#include <QPixmap>
+#include <QPolygonF>
+#include <QString>
+#include <algorithm>
+#include <cmath>
+
+namespace omega::ui {
+
+inline QIcon makeIcon(const QString& name, const QColor& stroke = QColor("#e2e8f0"), int size = 24) {
+    const int dpr = 2;
+    QPixmap pm(size * dpr, size * dpr);
+    pm.setDevicePixelRatio(dpr);
+    pm.fill(Qt::transparent);
+
+    QPainter p(&pm);
+    p.setRenderHint(QPainter::Antialiasing, true);
+    double s = static_cast<double>(size);
+    double u = s / 24.0;
+
+    QPen pen(stroke, 1.75 * u, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin);
+    p.setPen(pen);
+    p.setBrush(Qt::NoBrush);
+
+    auto r = [&](double x, double y, double w, double h) {
+        return QRectF(x * u, y * u, w * u, h * u);
+    };
+    auto ln = [&](double x1, double y1, double x2, double y2) {
+        p.drawLine(QPointF(x1 * u, y1 * u), QPointF(x2 * u, y2 * u));
+    };
+
+    if (name == "select") {
+        QPolygonF poly;
+        poly << QPointF(6 * u, 3.5 * u) << QPointF(6 * u, 19.5 * u)
+             << QPointF(10.5 * u, 15.2 * u) << QPointF(14.0 * u, 21.0 * u)
+             << QPointF(16.3 * u, 19.7 * u) << QPointF(12.8 * u, 14.0 * u)
+             << QPointF(18.5 * u, 14.0 * u);
+        p.setBrush(stroke);
+        p.setPen(QPen(stroke, 1.0 * u, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+        p.drawPolygon(poly);
+    } else if (name == "rect" || name == "layer_rect") {
+        p.drawRoundedRect(r(4, 5.5, 16, 13), 2 * u, 2 * u);
+    } else if (name == "ellipse" || name == "layer_ellipse") {
+        p.drawEllipse(r(4, 5.5, 16, 13));
+    } else if (name == "text" || name == "layer_text") {
+        ln(5, 6, 19, 6);
+        ln(12, 6, 12, 19);
+        ln(9, 19, 15, 19);
+    } else if (name == "image" || name == "layer_image") {
+        p.drawRoundedRect(r(3.5, 4.5, 17, 15), 2 * u, 2 * u);
+        p.setBrush(stroke);
+        p.drawEllipse(r(7.5, 8.2, 2.8, 2.8));
+        p.setBrush(Qt::NoBrush);
+        QPainterPath mt;
+        mt.moveTo(4.2 * u, 17.5 * u);
+        mt.lineTo(9.5 * u, 12.2 * u);
+        mt.lineTo(13.2 * u, 15.6 * u);
+        mt.lineTo(16.0 * u, 13.0 * u);
+        mt.lineTo(19.8 * u, 17.5 * u);
+        p.drawPath(mt);
+    } else if (name == "grid" || name == "layer_grid" || name == "tab_cal") {
+        p.drawRoundedRect(r(3.5, 4.5, 17, 16), 2 * u, 2 * u);
+        ln(3.5, 9.5, 20.5, 9.5);
+        ln(9.2, 9.5, 9.2, 20.5);
+        ln(14.8, 9.5, 14.8, 20.5);
+        ln(3.5, 15.0, 20.5, 15.0);
+        ln(8, 2.5, 8, 6);
+        ln(16, 2.5, 16, 6);
+    } else if (name == "hand") {
+        p.drawRoundedRect(r(6.5, 10, 11, 10.5), 4 * u, 4 * u);
+        ln(9, 10, 9, 5.2);
+        ln(12, 10, 12, 4.0);
+        ln(15, 10, 15, 5.2);
+        ln(17.5, 12, 19.5, 9.5);
+    } else if (name == "new") {
+        QPainterPath doc;
+        doc.moveTo(6 * u, 3 * u); doc.lineTo(14 * u, 3 * u);
+        doc.lineTo(18 * u, 7 * u); doc.lineTo(18 * u, 21 * u);
+        doc.lineTo(6 * u, 21 * u); doc.closeSubpath();
+        p.drawPath(doc);
+        ln(12, 11, 12, 17);
+        ln(9, 14, 15, 14);
+    } else if (name == "open") {
+        QPainterPath fld;
+        fld.moveTo(3 * u, 6.5 * u); fld.lineTo(9.5 * u, 6.5 * u);
+        fld.lineTo(11.5 * u, 8.8 * u); fld.lineTo(21 * u, 8.8 * u);
+        fld.lineTo(21 * u, 19 * u); fld.lineTo(3 * u, 19 * u); fld.closeSubpath();
+        p.drawPath(fld);
+    } else if (name == "save") {
+        p.drawRoundedRect(r(4, 4, 16, 16), 2 * u, 2 * u);
+        p.drawRect(r(7.5, 4, 9, 5.5));
+        p.drawRect(r(7.5, 13.5, 9, 6.5));
+    } else if (name == "holidays") {
+        p.drawRoundedRect(r(3.5, 4.5, 17, 16), 2 * u, 2 * u);
+        ln(3.5, 9.5, 20.5, 9.5);
+        p.setBrush(QColor("#ef4444"));
+        p.setPen(Qt::NoPen);
+        p.drawEllipse(r(10.0, 12.6, 4.2, 4.2));
+    } else if (name == "thaban") {
+        QPainterPath moon;
+        moon.arcMoveTo(r(5, 4, 14, 16), 60);
+        moon.arcTo(r(5, 4, 14, 16), 60, 240);
+        moon.arcTo(r(9.5, 4, 12, 16), 300, -240);
+        moon.closeSubpath();
+        p.setBrush(QColor("#f59e0b"));
+        p.setPen(QPen(QColor("#fbbf24"), 1.2 * u));
+        p.drawPath(moon);
+    } else if (name == "batch") {
+        p.drawRoundedRect(r(7, 4, 13, 13), 1.8 * u, 1.8 * u);
+        p.drawRoundedRect(r(4, 7.5, 13, 13), 1.8 * u, 1.8 * u);
+    } else if (name == "print") {
+        p.drawRect(r(7, 3.5, 10, 5.5));
+        p.drawRoundedRect(r(3.5, 9, 17, 8), 2 * u, 2 * u);
+        p.setBrush(stroke);
+        p.drawRect(r(7.2, 14, 9.6, 6.5));
+    } else if (name == "zoom_in") {
+        p.drawEllipse(r(4, 4, 12, 12));
+        ln(14.5, 14.5, 20, 20);
+        ln(10, 7.2, 10, 12.8);
+        ln(7.2, 10, 12.8, 10);
+    } else if (name == "zoom_out") {
+        p.drawEllipse(r(4, 4, 12, 12));
+        ln(14.5, 14.5, 20, 20);
+        ln(7.2, 10, 12.8, 10);
+    } else if (name == "fit") {
+        ln(4, 9, 4, 4); ln(4, 4, 9, 4);
+        ln(15, 4, 20, 4); ln(20, 4, 20, 9);
+        ln(4, 15, 4, 20); ln(4, 20, 9, 20);
+        ln(15, 20, 20, 20); ln(20, 20, 20, 15);
+    } else if (name == "align_l") {
+        ln(4, 3.5, 4, 20.5);
+        p.setBrush(stroke); p.drawRect(r(7, 6, 13, 4)); p.drawRect(r(7, 13.5, 8.5, 4));
+    } else if (name == "center_h") {
+        ln(12, 3.5, 12, 20.5);
+        p.setBrush(stroke); p.drawRect(r(5.5, 6, 13, 4)); p.drawRect(r(7.8, 13.5, 8.4, 4));
+    } else if (name == "align_r") {
+        ln(20, 3.5, 20, 20.5);
+        p.setBrush(stroke); p.drawRect(r(4, 6, 13, 4)); p.drawRect(r(8.5, 13.5, 8.5, 4));
+    } else if (name == "align_t") {
+        ln(3.5, 4, 20.5, 4);
+        p.setBrush(stroke); p.drawRect(r(6, 7, 4, 13)); p.drawRect(r(13.5, 7, 4, 8.5));
+    } else if (name == "center_v") {
+        ln(3.5, 12, 20.5, 12);
+        p.setBrush(stroke); p.drawRect(r(6, 5.5, 4, 13)); p.drawRect(r(13.5, 7.8, 4, 8.4));
+    } else if (name == "align_b") {
+        ln(3.5, 20, 20.5, 20);
+        p.setBrush(stroke); p.drawRect(r(6, 4, 4, 13)); p.drawRect(r(13.5, 8.5, 4, 8.5));
+    } else if (name == "dist_h") {
+        ln(4, 4, 4, 20); ln(20, 4, 20, 20);
+        p.setBrush(stroke); p.drawRect(r(9.5, 7, 5, 10));
+    } else if (name == "dist_v") {
+        ln(4, 4, 20, 4); ln(4, 20, 20, 20);
+        p.setBrush(stroke); p.drawRect(r(7, 9.5, 10, 5));
+    } else if (name == "front") {
+        p.drawRect(r(9.5, 9.5, 10.5, 10.5));
+        p.setBrush(stroke); p.drawRect(r(4, 4, 10.5, 10.5));
+    } else if (name == "back") {
+        p.drawRect(r(4, 4, 10.5, 10.5));
+        p.setBrush(stroke); p.drawRect(r(9.5, 9.5, 10.5, 10.5));
+    } else if (name == "duplicate") {
+        p.drawRoundedRect(r(8.5, 4, 11.5, 11.5), 1.5 * u, 1.5 * u);
+        p.drawRoundedRect(r(4, 8.5, 11.5, 11.5), 1.5 * u, 1.5 * u);
+    } else if (name == "tab_props") {
+        ln(4, 7, 20, 7); ln(4, 12, 20, 12); ln(4, 17, 20, 17);
+        p.setBrush(stroke);
+        p.drawEllipse(r(7, 5.2, 3.6, 3.6));
+        p.drawEllipse(r(13.5, 10.2, 3.6, 3.6));
+        p.drawEllipse(r(9, 15.2, 3.6, 3.6));
+    } else if (name == "tab_layers") {
+        QPolygonF top;
+        top << QPointF(12 * u, 4 * u) << QPointF(20.5 * u, 8.5 * u)
+            << QPointF(12 * u, 13 * u) << QPointF(3.5 * u, 8.5 * u);
+        p.drawPolygon(top);
+        ln(3.5, 12.5, 12, 17); ln(12, 17, 20.5, 12.5);
+        ln(3.5, 16.5, 12, 21); ln(12, 21, 20.5, 16.5);
+    } else if (name == "tab_swatches") {
+        p.setPen(Qt::NoPen);
+        p.setBrush(QColor("#0ea5e9")); p.drawRoundedRect(r(4, 4, 7, 7), 1.5 * u, 1.5 * u);
+        p.setBrush(QColor("#ec4899")); p.drawRoundedRect(r(13, 4, 7, 7), 1.5 * u, 1.5 * u);
+        p.setBrush(QColor("#eab308")); p.drawRoundedRect(r(4, 13, 7, 7), 1.5 * u, 1.5 * u);
+        p.setBrush(QColor("#64748b")); p.drawRoundedRect(r(13, 13, 7, 7), 1.5 * u, 1.5 * u);
+    } else if (name == "tab_guides") {
+        ln(8.5, 3.5, 8.5, 20.5); ln(15.5, 3.5, 15.5, 20.5);
+        ln(3.5, 8.5, 20.5, 8.5); ln(3.5, 15.5, 20.5, 15.5);
+    } else if (name == "tab_modules") {
+        p.drawRoundedRect(r(4, 4, 7, 7), 1.2 * u, 1.2 * u);
+        p.drawRoundedRect(r(13, 4, 7, 7), 1.2 * u, 1.2 * u);
+        p.drawRoundedRect(r(4, 13, 7, 7), 1.2 * u, 1.2 * u);
+        p.drawRoundedRect(r(13, 13, 7, 7), 1.2 * u, 1.2 * u);
+    } else if (name == "layer_legend") {
+        p.drawRoundedRect(r(4, 5, 16, 14), 1.8 * u, 1.8 * u);
+        ln(8, 9.5, 17, 9.5); ln(8, 12.5, 17, 12.5); ln(8, 15.5, 14, 15.5);
+    } else if (name == "layer_mark") {
+        p.drawEllipse(r(6, 6, 12, 12));
+        ln(12, 3, 12, 21); ln(3, 12, 21, 12);
+    }
+
+    p.end();
+    return QIcon(pm);
+}
+
+inline QIcon layerKindIcon(document::ObjectKind kind) {
+    switch (kind) {
+        case document::ObjectKind::Image:         return makeIcon("layer_image", QColor("#38bdf8"), 16);
+        case document::ObjectKind::Text:          return makeIcon("layer_text", QColor("#a78bfa"), 16);
+        case document::ObjectKind::VariableText:  return makeIcon("layer_text", QColor("#f472b6"), 16);
+        case document::ObjectKind::CalendarGrid:  return makeIcon("layer_grid", QColor("#34d399"), 16);
+        case document::ObjectKind::Rect:          return makeIcon("layer_rect", QColor("#fbbf24"), 16);
+        case document::ObjectKind::Ellipse:       return makeIcon("layer_ellipse", QColor("#fb923c"), 16);
+        case document::ObjectKind::Legend:        return makeIcon("layer_legend", QColor("#f87171"), 16);
+        case document::ObjectKind::FinishingMark: return makeIcon("layer_mark", QColor("#94a3b8"), 16);
+        default:                                  return makeIcon("layer_rect", QColor("#94a3b8"), 16);
+    }
+}
+
+inline QPixmap renderPageThumbnail(const document::Document& doc, size_t pageIndex, int maxW = 78, int maxH = 62) {
+    const int dpr = 2;
+    QPixmap pm(maxW * dpr, maxH * dpr);
+    pm.setDevicePixelRatio(dpr);
+    pm.fill(Qt::transparent);
+    if (pageIndex >= doc.pages.size()) return pm;
+
+    const auto& page = doc.pages[pageIndex];
+    double trimW = std::max(1.0, document::umToMm(page.boxes.trimBox.w));
+    double trimH = std::max(1.0, document::umToMm(page.boxes.trimBox.h));
+
+    double scale = std::min((maxW - 8.0) / trimW, (maxH - 8.0) / trimH);
+    double drawW = trimW * scale;
+    double drawH = trimH * scale;
+    double ox = (maxW - drawW) * 0.5;
+    double oy = (maxH - drawH) * 0.5;
+
+    QPainter p(&pm);
+    p.setRenderHint(QPainter::Antialiasing, true);
+
+    // Subtle paper drop shadow
+    p.setPen(Qt::NoPen);
+    p.setBrush(QColor(0, 0, 0, 110));
+    p.drawRoundedRect(QRectF(ox + 1.5, oy + 2.0, drawW, drawH), 2.0, 2.0);
+
+    // White sheet
+    p.setBrush(Qt::white);
+    p.setPen(QPen(QColor("#475569"), 0.8));
+    p.drawRect(QRectF(ox, oy, drawW, drawH));
+
+    // Render sorted objects
+    std::vector<const document::DocObject*> sorted;
+    for (const auto& o : page.objects) {
+        if (o.visible && o.kind != document::ObjectKind::DateCell) sorted.push_back(&o);
+    }
+    std::sort(sorted.begin(), sorted.end(), [](const document::DocObject* a, const document::DocObject* b) {
+        return a->zOrder < b->zOrder;
+    });
+
+    for (const auto* o : sorted) {
+        QRectF rr(ox + document::umToMm(o->bounds.x) * scale,
+                  oy + document::umToMm(o->bounds.y) * scale,
+                  std::max(1.5, document::umToMm(o->bounds.w) * scale),
+                  std::max(1.2, document::umToMm(o->bounds.h) * scale));
+        QColor fill(QString::fromStdString(export_engine::SvgExporter::colorToCssHex(o->fill)));
+        switch (o->kind) {
+            case document::ObjectKind::Rect:
+                p.setPen(Qt::NoPen);
+                p.setBrush(fill);
+                p.drawRect(rr);
+                break;
+            case document::ObjectKind::Ellipse:
+                p.setPen(Qt::NoPen);
+                p.setBrush(fill);
+                p.drawEllipse(rr);
+                break;
+            case document::ObjectKind::Image: {
+                bool drew = false;
+                auto it = doc.assets.find(o->assetPath);
+                if (!o->assetPath.empty() && it != doc.assets.end()) {
+                    QImage img;
+                    if (img.loadFromData(reinterpret_cast<const uchar*>(it->second.data()),
+                                         static_cast<int>(it->second.size()))) {
+                        p.drawImage(rr, img);
+                        drew = true;
+                    }
+                }
+                if (!drew) {
+                    p.setPen(QPen(QColor("#94a3b8"), 0.5));
+                    p.setBrush(QColor("#cbd5e1"));
+                    p.drawRect(rr);
+                }
+                break;
+            }
+            case document::ObjectKind::CalendarGrid: {
+                double hdrH = std::max(2.5, rr.height() * 0.17);
+                p.setPen(Qt::NoPen);
+                p.setBrush(fill);
+                p.drawRect(QRectF(rr.left(), rr.top(), rr.width(), hdrH));
+                p.setBrush(QColor("#f8fafc"));
+                p.setPen(QPen(QColor("#cbd5e1"), 0.4));
+                p.drawRect(QRectF(rr.left(), rr.top() + hdrH, rr.width(), rr.height() - hdrH));
+                double cw = rr.width() / 7.0;
+                double ch = (rr.height() - hdrH) / 5.0;
+                for (int c = 1; c < 7; ++c) p.drawLine(QPointF(rr.left() + c * cw, rr.top() + hdrH), QPointF(rr.left() + c * cw, rr.bottom()));
+                for (int r = 1; r < 5; ++r) p.drawLine(QPointF(rr.left(), rr.top() + hdrH + r * ch), QPointF(rr.right(), rr.top() + hdrH + r * ch));
+                break;
+            }
+            case document::ObjectKind::Legend:
+                p.setPen(QPen(QColor("#cbd5e1"), 0.4));
+                p.setBrush(QColor("#eef2ff"));
+                p.drawRect(rr);
+                break;
+            case document::ObjectKind::Text:
+            case document::ObjectKind::VariableText:
+                p.setPen(Qt::NoPen);
+                p.setBrush(fill);
+                p.drawRect(QRectF(rr.left(), rr.top() + rr.height() * 0.35, std::min(rr.width(), drawW * 0.7), std::max(1.2, rr.height() * 0.3)));
+                break;
+            case document::ObjectKind::FinishingMark:
+                p.setPen(Qt::NoPen);
+                p.setBrush(QColor("#64748b"));
+                p.drawEllipse(rr);
+                break;
+            default:
+                break;
+        }
+    }
+
+    // Role pill badge for cover/planner/back pages
+    if (page.role == "cover" || page.role == "planner" || page.role == "back") {
+        QString badge = (page.role == "cover") ? "COV" : (page.role == "planner" ? "PLN" : "BCK");
+        QColor bc = (page.role == "cover") ? QColor("#2563eb") : (page.role == "planner" ? QColor("#059669") : QColor("#64748b"));
+        QRectF br(ox + 2, oy + 2, 22, 10);
+        p.setPen(Qt::NoPen);
+        p.setBrush(bc);
+        p.drawRoundedRect(br, 2, 2);
+        QFont f; f.setPixelSize(7); f.setBold(true);
+        p.setFont(f);
+        p.setPen(Qt::white);
+        p.drawText(br, Qt::AlignCenter, badge);
+    }
+
+    p.end();
+    return pm;
+}
+
+inline QPixmap renderTemplateThumbnail(const document::TemplateInfo& tpl, int maxW = 72, int maxH = 56) {
+    const int dpr = 2;
+    QPixmap pm(maxW * dpr, maxH * dpr);
+    pm.setDevicePixelRatio(dpr);
+    pm.fill(Qt::transparent);
+
+    double wMm = std::max(1.0, document::umToMm(tpl.trimWidthUm));
+    double hMm = std::max(1.0, document::umToMm(tpl.trimHeightUm));
+    double scale = std::min((maxW - 8.0) / wMm, (maxH - 8.0) / hMm);
+    double dw = wMm * scale;
+    double dh = hMm * scale;
+    double ox = (maxW - dw) * 0.5;
+    double oy = (maxH - dh) * 0.5;
+
+    QPainter p(&pm);
+    p.setRenderHint(QPainter::Antialiasing, true);
+
+    p.setPen(Qt::NoPen);
+    p.setBrush(QColor(0, 0, 0, 100));
+    p.drawRoundedRect(QRectF(ox + 1.5, oy + 2.0, dw, dh), 2, 2);
+    p.setBrush(Qt::white);
+    p.setPen(QPen(QColor("#64748b"), 0.8));
+    p.drawRect(QRectF(ox, oy, dw, dh));
+
+    // Authentic template accent color
+    QColor accent(tpl.accentHex.empty()
+                      ? ((tpl.type == document::ProductType::Desk)   ? "#0f766e"
+                         : (tpl.type == document::ProductType::Annual) ? "#7c3aed"
+                                                                       : "#1e3a8a")
+                      : QString::fromStdString(tpl.accentHex));
+    if (!accent.isValid()) accent = QColor("#1e3a8a");
+    // Top header band
+    double hdrH = std::max(3.5, dh * 0.14);
+    p.setPen(Qt::NoPen);
+    p.setBrush(accent);
+    p.drawRect(QRectF(ox, oy, dw, hdrH));
+
+    // Wire-O dots for desk or eyelet for wall
+    p.setBrush(QColor("#cbd5e1"));
+    if (tpl.type == document::ProductType::Desk) {
+        for (int i = 1; i <= 7; ++i) {
+            p.drawEllipse(QPointF(ox + dw * i / 8.0, oy + hdrH * 0.45), 1.0, 1.0);
+        }
+    } else {
+        p.drawEllipse(QPointF(ox + dw * 0.5, oy + hdrH * 0.5), 1.3, 1.3);
+    }
+
+    // Hero area
+    double heroY = oy + hdrH + 2.0;
+    double heroH = dh * 0.36;
+    p.setBrush(QColor("#dbeafe"));
+    p.drawRect(QRectF(ox + 2.0, heroY, dw - 4.0, heroH));
+
+    // Mini grid area
+    double gy = heroY + heroH + 2.0;
+    double gh = std::max(6.0, oy + dh - gy - 2.5);
+    p.setBrush(accent);
+    p.drawRect(QRectF(ox + 2.0, gy, dw - 4.0, std::max(2.5, gh * 0.2)));
+    p.setPen(QPen(QColor("#94a3b8"), 0.4));
+    p.setBrush(QColor("#f8fafc"));
+    p.drawRect(QRectF(ox + 2.0, gy + gh * 0.2, dw - 4.0, gh * 0.8));
+
+    p.end();
+    return pm;
+}
+
+} // namespace omega::ui
