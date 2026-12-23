@@ -25,6 +25,11 @@ struct CanvasRenderOptions {
     bool showSafe = true;
     bool showBinding = true;
     bool showGrid = false;
+    double gridStepMm = 10.0;
+    int guideColumns = 0;
+    int guideRows = 0;
+    double guideGutterMm = 4.0;
+    bool showCenterGuides = false;
     bool showHolidays = true;
     bool showThaban = true;
     bool showIsoWeeks = false;

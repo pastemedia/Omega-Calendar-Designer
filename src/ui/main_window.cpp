@@ -344,7 +344,7 @@ void MainWindow::setupToolbar() {
 void MainWindow::setupDocks() {
     // Right tabbed dock: Properties / Layers / Calendar / Swatches
     auto* rightDock = new QDockWidget("Inspector", this);
-    rightDock->setMinimumWidth(360);
+    rightDock->setMinimumWidth(400);
     auto* tabs = new QTabWidget(rightDock);
     tabs->setUsesScrollButtons(false);
 
@@ -394,6 +394,35 @@ void MainWindow::setupDocks() {
     pForm->addRow("", fillBtn);
     pForm->addRow("", delBtn);
 
+    // Image Editing section (non-destructive metadata)
+    imgGradMode_ = new QComboBox(propsWidget);
+    imgGradMode_->addItem("None", "none");
+    imgGradMode_->addItem("Fade Top → Bottom", "top-to-bottom");
+    imgGradMode_->addItem("Fade Bottom → Top", "bottom-to-top");
+    imgGradMode_->addItem("Fade Left → Right", "left-to-right");
+    imgGradMode_->addItem("Fade Right → Left", "right-to-left");
+    imgGradMode_->addItem("Radial Vignette", "radial-vignette");
+    imgGradStrength_ = new QSpinBox(propsWidget); imgGradStrength_->setRange(0, 100); imgGradStrength_->setValue(80); imgGradStrength_->setSuffix("%");
+    imgCropL_ = new QSpinBox(propsWidget); imgCropL_->setRange(0, 45); imgCropL_->setSuffix("%");
+    imgCropT_ = new QSpinBox(propsWidget); imgCropT_->setRange(0, 45); imgCropT_->setSuffix("%");
+    imgCropR_ = new QSpinBox(propsWidget); imgCropR_->setRange(0, 45); imgCropR_->setSuffix("%");
+    imgCropB_ = new QSpinBox(propsWidget); imgCropB_->setRange(0, 45); imgCropB_->setSuffix("%");
+    imgBright_ = new QSpinBox(propsWidget); imgBright_->setRange(-100, 100);
+    imgContrast_ = new QSpinBox(propsWidget); imgContrast_->setRange(-100, 100);
+    imgGray_ = new QCheckBox("Grayscale (B&W)", propsWidget);
+
+    auto* cropRow = new QHBoxLayout();
+    cropRow->addWidget(imgCropL_); cropRow->addWidget(imgCropT_);
+    cropRow->addWidget(imgCropR_); cropRow->addWidget(imgCropB_);
+    auto* bcRow = new QHBoxLayout();
+    bcRow->addWidget(imgBright_); bcRow->addWidget(imgContrast_);
+
+    pForm->addRow("Gradient Fade:", imgGradMode_);
+    pForm->addRow("Fade Strength:", imgGradStrength_);
+    pForm->addRow("Crop L/T/R/B:", cropRow);
+    pForm->addRow("Bright / Cont:", bcRow);
+    pForm->addRow("", imgGray_);
+
     auto applyProp = [this]() {
         if (updatingProps_) return;
         auto* obj = findSelectedObject();
@@ -406,6 +435,15 @@ void MainWindow::setupDocks() {
         obj->text = propText_->text().toStdString();
         obj->opacity = propOpacity_->value();
         obj->locked = propLock_->isChecked();
+        obj->metadata["gradientMask"] = imgGradMode_->currentData().toString().toStdString();
+        obj->metadata["gradientStrength"] = std::to_string(imgGradStrength_->value());
+        obj->metadata["cropLeft"] = std::to_string(imgCropL_->value());
+        obj->metadata["cropTop"] = std::to_string(imgCropT_->value());
+        obj->metadata["cropRight"] = std::to_string(imgCropR_->value());
+        obj->metadata["cropBottom"] = std::to_string(imgCropB_->value());
+        obj->metadata["brightness"] = std::to_string(imgBright_->value());
+        obj->metadata["contrast"] = std::to_string(imgContrast_->value());
+        obj->metadata["grayscale"] = imgGray_->isChecked() ? "1" : "0";
         pushDocMutation("Edit Properties", before);
         refreshCanvas();
     };
@@ -416,8 +454,17 @@ void MainWindow::setupDocks() {
     connect(propText_, &QLineEdit::editingFinished, this, applyProp);
     connect(propOpacity_, &QDoubleSpinBox::editingFinished, this, applyProp);
     connect(propLock_, &QCheckBox::toggled, this, applyProp);
+    connect(imgGradMode_, QOverload<int>::of(&QComboBox::currentIndexChanged), this, applyProp);
+    connect(imgGradStrength_, &QSpinBox::editingFinished, this, applyProp);
+    connect(imgCropL_, &QSpinBox::editingFinished, this, applyProp);
+    connect(imgCropT_, &QSpinBox::editingFinished, this, applyProp);
+    connect(imgCropR_, &QSpinBox::editingFinished, this, applyProp);
+    connect(imgCropB_, &QSpinBox::editingFinished, this, applyProp);
+    connect(imgBright_, &QSpinBox::editingFinished, this, applyProp);
+    connect(imgContrast_, &QSpinBox::editingFinished, this, applyProp);
+    connect(imgGray_, &QCheckBox::toggled, this, applyProp);
 
-    tabs->addTab(propsWidget, "Properties");
+    tabs->addTab(propsWidget, "Props");
 
     // Tab 2: Layers
     auto* layersWidget = new QWidget(tabs);
@@ -494,6 +541,77 @@ void MainWindow::setupDocks() {
     sLay->addStretch(1);
     tabs->addTab(swWidget, "Swatches");
 
+    // Tab 5: Modules (one-click calendar building blocks)
+    auto* modWidget = new QWidget(tabs);
+    modWidget->setObjectName("dockBody");
+    auto* mLay = new QVBoxLayout(modWidget);
+    mLay->addWidget(new QLabel("Click to insert module onto current page:", modWidget));
+    struct ModDef { const char* id; const char* label; };
+    static constexpr ModDef kModules[] = {
+        {"header", "+ Header Band & Title"},
+        {"footer", "+ Footer Contact Bar"},
+        {"calendar-month", "+ Calendar Month Grid"},
+        {"hero-image", "+ Hero Image (with Fade Ready)"},
+        {"photo-collage", "+ Photo Collage (3 Slots)"},
+        {"holiday-legend", "+ Holiday Legend Box"},
+        {"branding-block", "+ Company Branding Block"},
+        {"dept-strip", "+ Department / Services Strip"},
+        {"notes-box", "+ Ruled Notes / Planner Box"}
+    };
+    for (const auto& md : kModules) {
+        auto* btn = new QPushButton(md.label, modWidget);
+        btn->setObjectName("secondaryBtn");
+        btn->setStyleSheet("text-align: left; padding: 7px 10px;");
+        QString id = md.id;
+        connect(btn, &QPushButton::clicked, this, [this, id]() { insertModule(id); });
+        mLay->addWidget(btn);
+    }
+    mLay->addStretch(1);
+    tabs->addTab(modWidget, "Modules");
+
+    // Tab 6: Grid & Layout Guides
+    auto* gdWidget = new QWidget(tabs);
+    gdWidget->setObjectName("dockBody");
+    auto* gForm = new QFormLayout(gdWidget);
+    auto* gdGridChk = new QCheckBox("Show mm Snap Grid", gdWidget); gdGridChk->setChecked(showGrid_);
+    auto* gdStep = new QDoubleSpinBox(gdWidget); gdStep->setRange(2.0, 100.0); gdStep->setValue(gridStepMm_); gdStep->setSuffix(" mm");
+    auto* gdCols = new QSpinBox(gdWidget); gdCols->setRange(0, 12); gdCols->setValue(guideColumns_);
+    auto* gdRows = new QSpinBox(gdWidget); gdRows->setRange(0, 12); gdRows->setValue(guideRows_);
+    auto* gdGutter = new QDoubleSpinBox(gdWidget); gdGutter->setRange(0.0, 30.0); gdGutter->setValue(guideGutterMm_); gdGutter->setSuffix(" mm");
+    auto* gdCenter = new QCheckBox("Show Center Crosshair Guides", gdWidget); gdCenter->setChecked(showCenterGuides_);
+    auto* gdSafe = new QCheckBox("Show Safe Margin Box", gdWidget); gdSafe->setChecked(showSafe_);
+    auto* gdBleed = new QCheckBox("Show Bleed Box", gdWidget); gdBleed->setChecked(showBleed_);
+
+    auto applyGuides = [this, gdGridChk, gdStep, gdCols, gdRows, gdGutter, gdCenter, gdSafe, gdBleed]() {
+        showGrid_ = gdGridChk->isChecked();
+        gridStepMm_ = gdStep->value();
+        guideColumns_ = gdCols->value();
+        guideRows_ = gdRows->value();
+        guideGutterMm_ = gdGutter->value();
+        showCenterGuides_ = gdCenter->isChecked();
+        showSafe_ = gdSafe->isChecked();
+        showBleed_ = gdBleed->isChecked();
+        refreshCanvas();
+    };
+    connect(gdGridChk, &QCheckBox::toggled, this, applyGuides);
+    connect(gdStep, &QDoubleSpinBox::editingFinished, this, applyGuides);
+    connect(gdCols, QOverload<int>::of(&QSpinBox::valueChanged), this, applyGuides);
+    connect(gdRows, QOverload<int>::of(&QSpinBox::valueChanged), this, applyGuides);
+    connect(gdGutter, &QDoubleSpinBox::editingFinished, this, applyGuides);
+    connect(gdCenter, &QCheckBox::toggled, this, applyGuides);
+    connect(gdSafe, &QCheckBox::toggled, this, applyGuides);
+    connect(gdBleed, &QCheckBox::toggled, this, applyGuides);
+
+    gForm->addRow("", gdGridChk);
+    gForm->addRow("Grid Step:", gdStep);
+    gForm->addRow("Columns:", gdCols);
+    gForm->addRow("Rows:", gdRows);
+    gForm->addRow("Gutter:", gdGutter);
+    gForm->addRow("", gdCenter);
+    gForm->addRow("", gdSafe);
+    gForm->addRow("", gdBleed);
+    tabs->addTab(gdWidget, "Guides");
+
     rightDock->setWidget(tabs);
     addDockWidget(Qt::RightDockWidgetArea, rightDock);
 
@@ -549,6 +667,11 @@ void MainWindow::refreshCanvas() {
     opts.showSafe = showSafe_;
     opts.showBinding = showBinding_;
     opts.showGrid = showGrid_;
+    opts.gridStepMm = gridStepMm_;
+    opts.guideColumns = guideColumns_;
+    opts.guideRows = guideRows_;
+    opts.guideGutterMm = guideGutterMm_;
+    opts.showCenterGuides = showCenterGuides_;
     opts.showHolidays = showHolidays_;
     opts.showThaban = showThaban_;
     opts.showIsoWeeks = showIsoWeeks_;
@@ -603,6 +726,11 @@ void MainWindow::syncPropertiesPanel(const QString& /*objectId*/) {
         updatingProps_ = false;
         return;
     }
+    auto metaInt = [&](const std::string& k, int def) {
+        auto it = obj->metadata.find(k);
+        if (it == obj->metadata.end() || it->second.empty()) return def;
+        try { return std::stoi(it->second); } catch (...) { return def; }
+    };
     selLabel_->setText(QString::fromStdString(obj->name.empty() ? obj->id : obj->name));
     propX_->setValue(document::umToMm(obj->bounds.x));
     propY_->setValue(document::umToMm(obj->bounds.y));
@@ -611,6 +739,20 @@ void MainWindow::syncPropertiesPanel(const QString& /*objectId*/) {
     propText_->setText(QString::fromStdString(obj->text));
     propOpacity_->setValue(obj->opacity);
     propLock_->setChecked(obj->locked);
+    if (imgGradMode_) {
+        std::string gm = "none";
+        if (auto it = obj->metadata.find("gradientMask"); it != obj->metadata.end()) gm = it->second;
+        int idx = imgGradMode_->findData(QString::fromStdString(gm));
+        imgGradMode_->setCurrentIndex(idx >= 0 ? idx : 0);
+        imgGradStrength_->setValue(metaInt("gradientStrength", 80));
+        imgCropL_->setValue(metaInt("cropLeft", 0));
+        imgCropT_->setValue(metaInt("cropTop", 0));
+        imgCropR_->setValue(metaInt("cropRight", 0));
+        imgCropB_->setValue(metaInt("cropBottom", 0));
+        imgBright_->setValue(metaInt("brightness", 0));
+        imgContrast_->setValue(metaInt("contrast", 0));
+        imgGray_->setChecked(metaInt("grayscale", 0) != 0);
+    }
     updatingProps_ = false;
 }
 
@@ -916,6 +1058,123 @@ void MainWindow::loadBundledManipur2027Datasets() {
 
     calendar::CalendarService::attachDatasets(calendar_, holidays_, "manipur-hol-2027", doc_.holidayDatasetHash,
                                               thaban_, "manipur-thaban-2027", doc_.thabanDatasetHash);
+}
+
+void MainWindow::insertModule(const QString& moduleId) {
+    if (currentPageIndex_ >= doc_.pages.size()) return;
+    auto& page = doc_.pages[currentPageIndex_];
+    double wMm = document::umToMm(page.boxes.trimBox.w);
+    double hMm = document::umToMm(page.boxes.trimBox.h);
+    double safeMm = document::umToMm(page.boxes.safeUm);
+    double innerW = wMm - 2 * safeMm;
+    std::string suffix = "-" + std::to_string(page.objects.size() + 1) + "-" + std::to_string(doc_.revision);
+
+    auto before = doc_;
+    document::Color accent{document::ColorSpace::RGB, 0, 0, 0, 0, "", 30, 58, 138, 1.0};
+    document::Color white{document::ColorSpace::RGB, 0, 0, 0, 0, "", 255, 255, 255, 1.0};
+    document::Color slate{document::ColorSpace::RGB, 0, 0, 0, 0, "", 71, 85, 105, 1.0};
+
+    if (moduleId == "header") {
+        document::DocObject band;
+        band.id = "mod-hdr-band" + suffix; band.kind = document::ObjectKind::Rect;
+        band.name = "Header Band"; band.bounds = {0, 0, page.boxes.trimBox.w, document::mmToUm(24.0)};
+        band.fill = accent; band.zOrder = 2;
+        page.objects.push_back(band);
+        document::DocObject txt;
+        txt.id = "mod-hdr-txt" + suffix; txt.kind = document::ObjectKind::VariableText;
+        txt.variableKey = "company_name"; txt.name = "Header Title"; txt.text = "Organization / Brand Header";
+        txt.bounds = {document::mmToUm(safeMm + 2), document::mmToUm(7.0), document::mmToUm(innerW - 4), document::mmToUm(10.0)};
+        txt.fill = white; txt.zOrder = 12;
+        page.objects.push_back(txt);
+    } else if (moduleId == "footer") {
+        document::DocObject band;
+        band.id = "mod-ftr-band" + suffix; band.kind = document::ObjectKind::Rect;
+        band.name = "Footer Strip"; band.bounds = {0, document::mmToUm(hMm - 14.0), page.boxes.trimBox.w, document::mmToUm(14.0)};
+        band.fill = accent; band.zOrder = 2;
+        page.objects.push_back(band);
+        document::DocObject txt;
+        txt.id = "mod-ftr-txt" + suffix; txt.kind = document::ObjectKind::VariableText;
+        txt.variableKey = "contact_line"; txt.name = "Footer Contact"; txt.text = "Address • Phone • Website";
+        txt.bounds = {document::mmToUm(safeMm), document::mmToUm(hMm - 10.5), document::mmToUm(innerW), document::mmToUm(7.0)};
+        txt.fill = white; txt.zOrder = 12;
+        page.objects.push_back(txt);
+    } else if (moduleId == "calendar-month") {
+        document::DocObject g;
+        g.id = "mod-cal" + suffix; g.kind = document::ObjectKind::CalendarGrid;
+        g.name = "Calendar Month Module"; g.bounds = {document::mmToUm(safeMm), document::mmToUm(hMm * 0.45), document::mmToUm(innerW), document::mmToUm(hMm * 0.36)};
+        g.fill = accent; g.zOrder = 10;
+        page.objects.push_back(g);
+    } else if (moduleId == "hero-image") {
+        document::DocObject img;
+        img.id = "mod-hero" + suffix; img.kind = document::ObjectKind::Image;
+        img.name = "Hero Image Slot"; img.bounds = {document::mmToUm(safeMm), document::mmToUm(28.0), document::mmToUm(innerW), document::mmToUm(hMm * 0.30)};
+        img.metadata["gradientMask"] = "top-to-bottom";
+        img.metadata["gradientStrength"] = "40";
+        img.zOrder = 5;
+        page.objects.push_back(img);
+    } else if (moduleId == "photo-collage") {
+        double gap = 3.0;
+        double cw = (innerW - 2 * gap) / 3.0;
+        double ch = hMm * 0.18;
+        for (int i = 0; i < 3; ++i) {
+            document::DocObject img;
+            img.id = "mod-collage-" + std::to_string(i) + suffix; img.kind = document::ObjectKind::Image;
+            img.name = "Collage Slot " + std::to_string(i + 1);
+            img.bounds = {document::mmToUm(safeMm + i * (cw + gap)), document::mmToUm(30.0), document::mmToUm(cw), document::mmToUm(ch)};
+            img.zOrder = 5;
+            page.objects.push_back(img);
+        }
+    } else if (moduleId == "holiday-legend") {
+        document::DocObject leg;
+        leg.id = "mod-legend" + suffix; leg.kind = document::ObjectKind::Legend;
+        leg.name = "Holiday Legend Module";
+        leg.bounds = {document::mmToUm(safeMm), document::mmToUm(hMm * 0.80), document::mmToUm(innerW * 0.65), document::mmToUm(34.0)};
+        leg.zOrder = 8;
+        page.objects.push_back(leg);
+    } else if (moduleId == "branding-block") {
+        document::DocObject logo;
+        logo.id = "mod-logo" + suffix; logo.kind = document::ObjectKind::Image;
+        logo.name = "Logo Slot"; logo.bounds = {document::mmToUm(safeMm), document::mmToUm(32.0), document::mmToUm(36.0), document::mmToUm(28.0)};
+        logo.zOrder = 8;
+        page.objects.push_back(logo);
+        document::DocObject name;
+        name.id = "mod-brand-name" + suffix; name.kind = document::ObjectKind::VariableText;
+        name.variableKey = "company_name"; name.name = "Company Name"; name.text = "Omega Offset Printers";
+        name.bounds = {document::mmToUm(safeMm + 40.0), document::mmToUm(34.0), document::mmToUm(innerW - 40.0), document::mmToUm(10.0)};
+        name.fill = accent; name.zOrder = 10;
+        page.objects.push_back(name);
+        document::DocObject contact;
+        contact.id = "mod-brand-contact" + suffix; contact.kind = document::ObjectKind::VariableText;
+        contact.variableKey = "contact_line"; contact.name = "Contact Details"; contact.text = "Paona Bazar, Imphal • Call: 0000-000000";
+        contact.bounds = {document::mmToUm(safeMm + 40.0), document::mmToUm(46.0), document::mmToUm(innerW - 40.0), document::mmToUm(7.0)};
+        contact.fill = slate; contact.zOrder = 10;
+        page.objects.push_back(contact);
+    } else if (moduleId == "dept-strip") {
+        document::DocObject bar;
+        bar.id = "mod-dept" + suffix; bar.kind = document::ObjectKind::Rect;
+        bar.name = "Department / Services Strip";
+        bar.bounds = {document::mmToUm(safeMm), document::mmToUm(hMm * 0.28), document::mmToUm(innerW), document::mmToUm(20.0)};
+        bar.fill = {document::ColorSpace::RGB, 0, 0, 0, 0, "", 241, 245, 249, 1.0};
+        bar.stroke = accent; bar.strokeWidthUm = document::mmToUm(0.35); bar.zOrder = 4;
+        page.objects.push_back(bar);
+    } else if (moduleId == "notes-box") {
+        document::DocObject box;
+        box.id = "mod-notes" + suffix; box.kind = document::ObjectKind::Rect;
+        box.name = "Notes Box";
+        box.bounds = {document::mmToUm(safeMm), document::mmToUm(hMm * 0.72), document::mmToUm(innerW), document::mmToUm(46.0)};
+        box.fill = white; box.stroke = {document::ColorSpace::RGB, 0, 0, 0, 0, "", 203, 213, 225, 1.0};
+        box.strokeWidthUm = document::mmToUm(0.3); box.zOrder = 4;
+        page.objects.push_back(box);
+        document::DocObject lbl;
+        lbl.id = "mod-notes-lbl" + suffix; lbl.kind = document::ObjectKind::Text;
+        lbl.name = "Notes Header"; lbl.text = "NOTES & REMINDERS";
+        lbl.bounds = {document::mmToUm(safeMm + 3), document::mmToUm(hMm * 0.72 + 2), document::mmToUm(innerW - 6), document::mmToUm(6.0)};
+        lbl.fill = accent; lbl.zOrder = 10;
+        page.objects.push_back(lbl);
+    }
+
+    pushDocMutation("Insert Module: " + moduleId, before);
+    refreshCanvas();
 }
 
 void MainWindow::fitPage() {

@@ -389,13 +389,42 @@ std::string SvgExporter::exportPage(
                     << xmlEscape(obj->text) << "</text>\n";
                 break;
             }
-            case document::ObjectKind::Image:
+            case document::ObjectKind::Image: {
+                std::string gMode = "none";
+                if (auto it = obj->metadata.find("gradientMask"); it != obj->metadata.end()) gMode = it->second;
+                double gStr = 1.0;
+                if (auto it = obj->metadata.find("gradientStrength"); it != obj->metadata.end() && !it->second.empty()) {
+                    try { gStr = std::clamp(std::stod(it->second), 0.0, 100.0) / 100.0; } catch (...) {}
+                }
                 oss << "    <rect x=\"" << x << "\" y=\"" << y << "\" width=\"" << w << "\" height=\"" << h
-                    << "\" fill=\"#E2E8F0\" stroke=\"#94A3B8\" stroke-width=\"0.3\" stroke-dasharray=\"2,2\"/>\n";
+                    << "\" fill=\"#E2E8F0\" opacity=\"" << obj->opacity
+                    << "\" stroke=\"#94A3B8\" stroke-width=\"0.3\" stroke-dasharray=\"2,2\"/>\n";
+                if (gMode != "none" && gStr > 0.01) {
+                    std::string gid = "grad-" + xmlEscape(obj->id);
+                    if (gMode == "radial-vignette") {
+                        oss << "    <defs><radialGradient id=\"" << gid << "\">"
+                            << "<stop offset=\"0%\" stop-color=\"#FFFFFF\" stop-opacity=\"0\"/>"
+                            << "<stop offset=\"100%\" stop-color=\"#FFFFFF\" stop-opacity=\"" << gStr << "\"/>"
+                            << "</radialGradient></defs>\n";
+                    } else {
+                        double x1 = 0, y1 = 0, x2 = 0, y2 = 1;
+                        if (gMode == "bottom-to-top") { y1 = 1; y2 = 0; }
+                        else if (gMode == "left-to-right") { x2 = 1; y2 = 0; }
+                        else if (gMode == "right-to-left") { x1 = 1; y2 = 0; }
+                        oss << "    <defs><linearGradient id=\"" << gid << "\" x1=\"" << x1 << "\" y1=\"" << y1
+                            << "\" x2=\"" << x2 << "\" y2=\"" << y2 << "\">"
+                            << "<stop offset=\"0%\" stop-color=\"#FFFFFF\" stop-opacity=\"0\"/>"
+                            << "<stop offset=\"100%\" stop-color=\"#FFFFFF\" stop-opacity=\"" << gStr << "\"/>"
+                            << "</linearGradient></defs>\n";
+                    }
+                    oss << "    <rect x=\"" << x << "\" y=\"" << y << "\" width=\"" << w << "\" height=\"" << h
+                        << "\" fill=\"url(#" << gid << ")\"/>\n";
+                }
                 oss << "    <text x=\"" << (x + w / 2.0) << "\" y=\"" << (y + h / 2.0)
                     << "\" text-anchor=\"middle\" font-family=\"sans-serif\" font-size=\"" << std::min(7.0, h * 0.08)
                     << "\" fill=\"#64748B\">" << xmlEscape(obj->name.empty() ? "Image Placeholder" : obj->name) << "</text>\n";
                 break;
+            }
             case document::ObjectKind::CalendarGrid: {
                 auto mpIt = obj->metadata.find("monthsPerPage");
                 int mpp = (mpIt != obj->metadata.end()) ? std::stoi(mpIt->second) : 1;

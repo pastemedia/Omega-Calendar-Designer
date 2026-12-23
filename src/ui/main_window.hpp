@@ -62,6 +62,7 @@ private:
     void insertImagePath(const QString& path, int64_t xUm, int64_t yUm, int64_t wUm, int64_t hUm);
     void duplicateSelectedObject();
     void deleteSelectedObject();
+    void insertModule(const QString& moduleId);
     void updateStatusBar();
 
     document::DocObject* findSelectedObject();
@@ -86,11 +87,16 @@ private:
     QWidget* hRuler_ = nullptr;
     QWidget* vRuler_ = nullptr;
 
-    // View toggles
+    // View & guide toggles
     bool showBleed_ = true;
     bool showSafe_ = true;
     bool showBinding_ = true;
-    bool showGrid_ = false;
+    bool showGrid_ = true;
+    double gridStepMm_ = 10.0;
+    int guideColumns_ = 3;
+    int guideRows_ = 0;
+    double guideGutterMm_ = 4.0;
+    bool showCenterGuides_ = true;
     bool showHolidays_ = true;
     bool showThaban_ = true;
     bool showIsoWeeks_ = false;
@@ -106,6 +112,17 @@ private:
     QLineEdit* propText_ = nullptr;
     QDoubleSpinBox* propOpacity_ = nullptr;
     QCheckBox* propLock_ = nullptr;
+
+    // Image editing controls
+    QComboBox* imgGradMode_ = nullptr;
+    QSpinBox* imgGradStrength_ = nullptr;
+    QSpinBox* imgCropL_ = nullptr;
+    QSpinBox* imgCropT_ = nullptr;
+    QSpinBox* imgCropR_ = nullptr;
+    QSpinBox* imgCropB_ = nullptr;
+    QSpinBox* imgBright_ = nullptr;
+    QSpinBox* imgContrast_ = nullptr;
+    QCheckBox* imgGray_ = nullptr;
 
     // Calendar inspector
     QSpinBox* calYear_ = nullptr;
