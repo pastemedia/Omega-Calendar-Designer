@@ -36,6 +36,7 @@ add_library(omega_core STATIC
     src/document/template_factory.cpp
     src/document/ocal_archive.cpp
     src/export/svg_exporter.cpp
+    src/export/cmyk_pdf_writer.cpp
     src/preflight/preflight_service.cpp
     src/imposition/imposition_service.cpp
     src/batch/batch_service.cpp

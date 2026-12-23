@@ -1,6 +1,8 @@
 #pragma once
 
+#include "calendar/civil_date.hpp"
 #include "document/document_model.hpp"
+#include "export/svg_exporter.hpp"
 
 #include <map>
 #include <string>
@@ -22,6 +24,8 @@ struct ClientVariant {
 struct VariantOutcome {
     std::string clientId;
     std::string outputFilename;
+    std::string outputPath;
+    std::string sha256;
     bool success = false;
     std::string error;
 };
@@ -30,7 +34,11 @@ struct BatchReport {
     int total = 0;
     int succeeded = 0;
     int failed = 0;
+    std::string outputDir;
+    std::string manifestPath;
     std::vector<VariantOutcome> outcomes;
+
+    std::string toJson() const;
 };
 
 std::string sanitizeOutputFilename(std::string_view rawName);
@@ -44,6 +52,24 @@ public:
         const document::Document& templateDoc,
         const std::vector<ClientVariant>& clients,
         const std::map<std::string, bool>& existingLogos = {}
+    );
+
+    // Applies VariableText replacements and logo asset binding for one client variant.
+    static document::Document instantiateVariant(
+        const document::Document& templateDoc,
+        const ClientVariant& client,
+        const std::string& logoBaseDir,
+        std::string& errorOut
+    );
+
+    // Exports branded per-client SVG files and writes batch_manifest.json with SHA-256 hashes.
+    static BatchReport exportBatchToDirectory(
+        const document::Document& templateDoc,
+        const calendar::CalendarModel& calendar,
+        const std::vector<ClientVariant>& clients,
+        const std::string& outputDir,
+        const std::string& logoBaseDir = "",
+        const export_engine::SvgExportOptions& svgOpts = {}
     );
 };
 

@@ -1,8 +1,12 @@
 #include "batch/batch_service.hpp"
 #include "calendar/civil_date.hpp"
+#include "document/template_factory.hpp"
 #include "imposition/imposition_service.hpp"
 #include "preflight/preflight_service.hpp"
 #include "test_harness.hpp"
+#include "workers/worker_runner.hpp"
+
+#include <filesystem>
 
 using namespace omega;
 
@@ -45,3 +49,53 @@ OMEGA_TEST(PRINT_imposition_duplex_demy) {
     CHECK(man.sheetsRequired >= 1);
     CHECK(man.placements.size() == 14);
 }
+
+OMEGA_TEST(BATCH_02_real_export_writes_pdfs_and_manifest) {
+    auto doc = document::TemplateFactory::createDocument("desk-8x6-tent", "Batch Desk 2027", 2027, 1, 2);
+    auto cal = calendar::CalendarService::generate({2027, 1, 2}, {});
+    std::filesystem::path tmpDir = std::filesystem::temp_directory_path() / "omega_batch_export_test";
+    std::filesystem::remove_all(tmpDir);
+
+    batch::ClientVariant c1;
+    c1.clientId = "A01";
+    c1.companyName = "Imphal Printers";
+    c1.phone = "+91-9876543210";
+
+    batch::ClientVariant c2;
+    c2.clientId = "A02";
+    c2.companyName = "Missing Logo Corp";
+    c2.logoPath = "nonexistent_logo_xyz.png";
+
+    batch::ClientVariant c3;
+    c3.clientId = "A03";
+    c3.companyName = "Loktak Tourism";
+    c3.website = "https://loktak.example";
+
+    auto rep = batch::BatchService::exportBatchToDirectory(
+        doc, cal, {c1, c2, c3}, tmpDir.string(), tmpDir.string());
+    CHECK(rep.total == 3);
+    CHECK(rep.succeeded == 2);
+    CHECK(rep.failed == 1);
+    CHECK(std::filesystem::exists(rep.manifestPath));
+    CHECK(std::filesystem::exists(tmpDir / "A01_Imphal_Printers.pdf"));
+    CHECK(std::filesystem::exists(tmpDir / "A03_Loktak_Tourism.pdf"));
+    CHECK(!rep.outcomes[0].sha256.empty());
+    CHECK(rep.outcomes[1].error.find("Missing logo asset") != std::string::npos);
+    std::filesystem::remove_all(tmpDir);
+}
+
+OMEGA_TEST(WORKER_runs_subprocess_and_captures_stdout) {
+#if defined(__unix__) || defined(__APPLE__)
+    workers::WorkerSpec spec{"echo-probe", "/bin/echo", 5000};
+    auto res = workers::WorkerRunner::run(spec, {"omega-worker-ok"});
+    CHECK(res.launched);
+    CHECK(!res.timedOut);
+    CHECK(res.exitCode == 0);
+    CHECK(res.stdoutLog.find("omega-worker-ok") != std::string::npos);
+#endif
+    workers::WorkerSpec missing{"missing", "/nonexistent/omega_worker_bin", 1000};
+    auto missRes = workers::WorkerRunner::run(missing, {});
+    CHECK(!missRes.launched);
+    CHECK(missRes.exitCode == -1);
+}
+

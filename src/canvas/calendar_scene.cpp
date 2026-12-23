@@ -5,6 +5,7 @@
 #include <QCursor>
 #include <QGraphicsEllipseItem>
 #include <QGraphicsItem>
+#include <QGraphicsPathItem>
 #include <QGraphicsPixmapItem>
 #include <QGraphicsRectItem>
 #include <QGraphicsSceneContextMenuEvent>
@@ -13,6 +14,7 @@
 #include <QImage>
 #include <QKeyEvent>
 #include <QPainter>
+#include <QPainterPath>
 #include <QPen>
 #include <QPixmap>
 #include <QSvgRenderer>
@@ -420,7 +422,8 @@ void CalendarScene::renderPage(
                 if (!month) break;
                 QColor accent = toQColor(obj->fill);
                 double headerH = std::max(18.0, oh * 0.14);
-                double dowH = std::max(14.0, oh * 0.09);
+                double dowH = std::max(opts.bilingualWeekdays ? 20.0 : 14.0,
+                                       oh * (opts.bilingualWeekdays ? 0.12 : 0.09));
                 double bodyY = headerH + dowH;
                 double bodyH = oh - bodyY;
                 double weekColW = opts.showIsoWeeks ? ow * 0.08 : 0.0;
@@ -451,17 +454,39 @@ void CalendarScene::renderPage(
                 dBar->setPen(Qt::NoPen);
 
                 static constexpr const char* kWNames[7] = {"SUN","MON","TUE","WED","THU","FRI","SAT"};
+                static constexpr const char* kBengDow[7] = {
+                    "নোংমাইজিং", "নিংথৌকাবা", "লৈপাকপোকপা", "য়ুমশকৈশা", "শগোলশেল", "ইরাই", "থাংজ"
+                };
+                static constexpr const char* kMteiDow[7] = {
+                    "ꯅꯣꯡꯃꯥꯏꯖꯤꯡ", "ꯅꯤꯡꯊꯧꯀꯥꯕ", "ꯂꯩꯄꯥꯛꯄꯣꯛꯄ", "ꯌꯨꯝꯁꯀꯩꯁ", "ꯁꯒꯣꯜꯁꯦꯜ", "ꯏꯔꯥꯏ", "ꯊꯥꯡꯖ"
+                };
                 int startDow = static_cast<int>(month->firstWeekday);
                 for (int c = 0; c < 7; ++c) {
                     int wd = (startDow + c) % 7;
                     std::string wk = "weekday." + std::to_string(wd) + ".short";
                     auto* wt = new QGraphicsTextItem(
                         QString::fromStdString(opts.primaryDict.lookup(wk, kWNames[wd])), wrap);
-                    QFont wf; wf.setPixelSize(std::max(8, static_cast<int>(dowH * 0.48))); wf.setBold(true);
+                    QFont wf;
+                    wf.setPixelSize(std::max(7, static_cast<int>(dowH * (opts.bilingualWeekdays ? 0.36 : 0.48))));
+                    wf.setBold(true);
                     wt->setFont(wf);
                     wt->setDefaultTextColor(wd == 0 ? QColor("#c00000") : QColor("#1e293b"));
-                    wt->setPos(weekColW + c * cellW + (cellW - wt->boundingRect().width()) / 2.0,
-                               headerH + (dowH - wt->boundingRect().height()) / 2.0);
+                    if (opts.bilingualWeekdays) {
+                        wt->setPos(weekColW + c * cellW + (cellW - wt->boundingRect().width()) / 2.0,
+                                   headerH + 0.5);
+                        bool useMtei = (opts.secondaryWeekdayLocale == localization::LocaleId::MniMtei);
+                        auto* st = new QGraphicsTextItem(
+                            QString::fromUtf8(useMtei ? kMteiDow[wd] : kBengDow[wd]), wrap);
+                        QFont sf(useMtei ? "Noto Sans Meetei Mayek" : "Noto Sans Bengali");
+                        sf.setPixelSize(std::max(6, static_cast<int>(std::min(dowH * 0.28, cellW * 0.14))));
+                        st->setFont(sf);
+                        st->setDefaultTextColor(wd == 0 ? QColor("#b91c1c") : QColor("#334155"));
+                        st->setPos(weekColW + c * cellW + (cellW - st->boundingRect().width()) / 2.0,
+                                   headerH + dowH * 0.45);
+                    } else {
+                        wt->setPos(weekColW + c * cellW + (cellW - wt->boundingRect().width()) / 2.0,
+                                   headerH + (dowH - wt->boundingRect().height()) / 2.0);
+                    }
                 }
 
                 for (const auto& cell : month->cells) {
@@ -508,10 +533,22 @@ void CalendarScene::renderPage(
                         if (!te.phase.empty()) {
                             bool isFull = te.phase.find("Purnima") != std::string::npos || te.phase.find("Full") != std::string::npos;
                             bool isNew = te.phase.find("Thashi") != std::string::npos || te.phase.find("New") != std::string::npos;
+                            bool isEkadashi = te.phase.find("Ekadashi") != std::string::npos;
                             if (isFull || isNew) {
-                                auto* md = new QGraphicsEllipseItem(cx + cellW - 9, cy + 4, 6, 6, wrap);
-                                md->setBrush(isNew ? QColor("#0f172a") : QColor("#f59e0b"));
-                                md->setPen(QPen(QColor("#334155"), 0.5));
+                                auto* md = new QGraphicsEllipseItem(cx + cellW - 9, cy + 4, 6.5, 6.5, wrap);
+                                md->setBrush(isNew ? QColor("#0f172a") : QColor("#ffffff"));
+                                md->setPen(QPen(QColor("#0f172a"), 0.9));
+                            } else if (isEkadashi) {
+                                QPainterPath cp;
+                                double ex = cx + cellW - 7.0;
+                                double ey = cy + 7.5;
+                                cp.moveTo(ex - 4.0, ey);
+                                cp.quadTo(ex, ey - 4.5, ex + 4.0, ey);
+                                cp.quadTo(ex, ey - 1.3, ex - 4.0, ey);
+                                cp.closeSubpath();
+                                auto* ek = new QGraphicsPathItem(cp, wrap);
+                                ek->setBrush(QColor("#0f766e"));
+                                ek->setPen(Qt::NoPen);
                             }
                         }
                     }

@@ -491,6 +491,9 @@ void MainWindow::setupDocks() {
     calThabanScript_ = new QComboBox(calWidget);
     calThabanScript_->addItems({"Meitei Mayek (ꯄꯣꯏꯅꯨ)", "Bengali (পোইনু)", "English (Poinu)"});
     calFixed6_ = new QCheckBox("Fixed 6-row grid", calWidget);
+    calCompact5_ = new QCheckBox("Compact 5-row wrap (24/31)", calWidget);
+    calBilingualDow_ = new QCheckBox("Bilingual weekday headers", calWidget);
+    calBilingualDow_->setChecked(true);
     calIso_ = new QCheckBox("Show ISO week numbers", calWidget);
     calShowHol_ = new QCheckBox("Show holidays", calWidget); calShowHol_->setChecked(true);
     calShowThaban_ = new QCheckBox("Show Thaban lunar labels", calWidget); calShowThaban_->setChecked(true);
@@ -504,6 +507,8 @@ void MainWindow::setupDocks() {
     cForm->addRow("Numerals:", calNumeral_);
     cForm->addRow("Thaban Script:", calThabanScript_);
     cForm->addRow("", calFixed6_);
+    cForm->addRow("", calCompact5_);
+    cForm->addRow("", calBilingualDow_);
     cForm->addRow("", calIso_);
     cForm->addRow("", calShowHol_);
     cForm->addRow("", calShowThaban_);
@@ -679,8 +684,10 @@ void MainWindow::refreshCanvas() {
     opts.showHolidays = showHolidays_;
     opts.showThaban = showThaban_;
     opts.showIsoWeeks = showIsoWeeks_;
+    opts.bilingualWeekdays = bilingualWeekdays_;
     opts.numeralScript = numeralScript_;
     opts.thabanScript = thabanScript_;
+    opts.secondaryWeekdayLocale = secondaryWeekdayLocale_;
     opts.primaryDict = dict_;
     scene_->renderPage(doc_, currentPageIndex_, month, opts);
     refreshLayersList();
@@ -775,6 +782,9 @@ void MainWindow::regenerateCalendarFromInspector() {
     calendar::WeekRules rules;
     rules.firstWeekday = calWeekStart_->currentIndex() == 1 ? calendar::WeekStart::Monday : calendar::WeekStart::Sunday;
     rules.fixedSixRows = calFixed6_->isChecked();
+    rules.compactFiveRowWrap = calCompact5_ && calCompact5_->isChecked();
+    compactFiveRowWrap_ = rules.compactFiveRowWrap;
+    bilingualWeekdays_ = calBilingualDow_ ? calBilingualDow_->isChecked() : true;
     rules.includeIsoWeeks = calIso_->isChecked();
     showIsoWeeks_ = rules.includeIsoWeeks;
     showHolidays_ = calShowHol_->isChecked();
@@ -784,6 +794,7 @@ void MainWindow::regenerateCalendarFromInspector() {
         int ti = calThabanScript_->currentIndex();
         thabanScript_ = (ti == 0) ? localization::LocaleId::MniMtei
                                   : (ti == 1 ? localization::LocaleId::MniBeng : localization::LocaleId::En);
+        secondaryWeekdayLocale_ = (ti == 0) ? localization::LocaleId::MniMtei : localization::LocaleId::MniBeng;
     }
 
     calendar_ = calendar::CalendarService::generate(
@@ -949,13 +960,15 @@ void MainWindow::openPrintStudio() {
     opts.showHolidays = showHolidays_;
     opts.showThaban = showThaban_;
     opts.showIsoWeeks = showIsoWeeks_;
+    opts.bilingualWeekdays = bilingualWeekdays_;
+    opts.secondaryWeekdayLocale = secondaryWeekdayLocale_;
     PrintStudioDialog dlg(&doc_, &calendar_, currentPageIndex_, opts, this);
     dlg.exec();
     updateStatusBar();
 }
 
 void MainWindow::openBatchDialog() {
-    BatchDialog dlg(&doc_, this);
+    BatchDialog dlg(&doc_, &calendar_, this);
     dlg.exec();
 }
 
@@ -1013,6 +1026,9 @@ void MainWindow::exportCurrentSvg(const QString& path) {
     opts.primaryDict = dict_;
     opts.showHolidays = showHolidays_;
     opts.showThaban = showThaban_;
+    opts.showIsoWeeks = showIsoWeeks_;
+    opts.bilingualWeekdays = bilingualWeekdays_;
+    opts.secondaryWeekdayLocale = secondaryWeekdayLocale_;
     export_engine::SvgExporter::exportPageToFile(path.toStdString(), doc_, currentPageIndex_, calendar_, opts, err);
 }
 

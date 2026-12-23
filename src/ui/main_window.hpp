@@ -100,6 +100,9 @@ private:
     bool showHolidays_ = true;
     bool showThaban_ = true;
     bool showIsoWeeks_ = false;
+    bool bilingualWeekdays_ = true;
+    bool compactFiveRowWrap_ = false;
+    localization::LocaleId secondaryWeekdayLocale_ = localization::LocaleId::MniBeng;
 
     // Dock widgets
     QListWidget* pagesList_ = nullptr;
@@ -132,6 +135,8 @@ private:
     QComboBox* calNumeral_ = nullptr;
     QComboBox* calThabanScript_ = nullptr;
     QCheckBox* calFixed6_ = nullptr;
+    QCheckBox* calCompact5_ = nullptr;
+    QCheckBox* calBilingualDow_ = nullptr;
     QCheckBox* calIso_ = nullptr;
     QCheckBox* calShowHol_ = nullptr;
     QCheckBox* calShowThaban_ = nullptr;

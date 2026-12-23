@@ -122,7 +122,8 @@ CalendarModel CalendarService::generate(const DateRange& range, const WeekRules&
         int dim = daysInMonth(y, m);
         int offset = (weekdaySundayZero(first) - weekStartInt + 7) % 7;
         int minRows = (offset + dim + 6) / 7;
-        int rows = rules.fixedSixRows ? 6 : minRows;
+        bool doCompactWrap = rules.compactFiveRowWrap && !rules.fixedSixRows && minRows == 6;
+        int rows = rules.fixedSixRows ? 6 : (doCompactWrap ? 5 : minRows);
         int totalSlots = rows * 7;
 
         MonthGrid grid;
@@ -132,7 +133,24 @@ CalendarModel CalendarService::generate(const DateRange& range, const WeekRules&
         grid.firstWeekday = rules.firstWeekday;
         grid.cells.reserve(static_cast<size_t>(totalSlots));
 
-        if (rules.includeAdjacentContext) {
+        if (doCompactWrap) {
+            for (int day = 1; day <= dim; ++day) {
+                CivilDate dt{y, m, day};
+                int index = offset + day - 1;
+                int r = (index >= 35) ? 0 : (index / 7);
+                int c = (index >= 35) ? (index - 35) : (index % 7);
+                DateCell cell;
+                cell.date = dt;
+                cell.row = r;
+                cell.col = c;
+                cell.isContext = false;
+                cell.dayOfYear = dayOfYear(dt);
+                if (rules.includeIsoWeeks) {
+                    cell.isoWeek = isoWeekNumber(dt);
+                }
+                grid.cells.push_back(std::move(cell));
+            }
+        } else if (rules.includeAdjacentContext) {
             for (int slot = 0; slot < totalSlots; ++slot) {
                 int delta = slot - offset;
                 CivilDate dt = addDays(first, delta);

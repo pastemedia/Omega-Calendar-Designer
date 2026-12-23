@@ -1,6 +1,7 @@
 #include "calendar/civil_date.hpp"
 #include "datasets/dataset_service.hpp"
 #include "document/template_factory.hpp"
+#include "export/cmyk_pdf_writer.hpp"
 #include "export/svg_exporter.hpp"
 #include "localization/locale.hpp"
 #include "preflight/preflight_service.hpp"
@@ -125,3 +126,67 @@ OMEGA_TEST(TPL_page_configs_wall_and_desk_planner_covers) {
     CHECK(deskDoc.pages[2].role == "planner");
     CHECK(deskDoc.pages.back().role == "back");
 }
+
+OMEGA_TEST(CAL_compact_five_row_wrap_jan_2027) {
+    calendar::WeekRules rules;
+    rules.firstWeekday = calendar::WeekStart::Sunday;
+    rules.compactFiveRowWrap = true;
+    auto cal = calendar::CalendarService::generate({2027, 1, 1}, rules);
+    CHECK(cal.months.size() == 1);
+    const auto& jan = cal.months[0];
+    CHECK(jan.rows == 5);
+    int primaryCount = 0;
+    bool foundJan31Wrapped = false;
+    for (const auto& cell : jan.cells) {
+        if (!cell.isContext && cell.date.month == 1) {
+            ++primaryCount;
+            if (cell.date.day == 31 && cell.row == 0 && cell.col == 0) {
+                foundJan31Wrapped = true;
+            }
+        }
+    }
+    CHECK(primaryCount == 31);
+    CHECK(foundJan31Wrapped);
+}
+
+OMEGA_TEST(EXP_svg_bilingual_weekdays_and_ekadashi_crescent) {
+    auto doc = document::TemplateFactory::createDocument("wall-17x24-npcc-13p", "House Style 2027", 2027, 1, 12);
+    auto cal = calendar::CalendarService::generate({2027, 1, 12}, {});
+    calendar::LunarEntry ek;
+    ek.gregorianDate = {2027, 1, 18};
+    ek.rawLabel = "Wakching 11";
+    ek.displayMtei = "ꯋꯥꯛꯆꯤꯡ ꯱꯱";
+    ek.phase = "Ekadashi";
+    calendar::CalendarService::attachDatasets(cal, {}, "", "", {ek}, "t1", "hash1");
+
+    export_engine::SvgExportOptions opts;
+    opts.showThaban = true;
+    opts.bilingualWeekdays = true;
+    opts.secondaryWeekdayLocale = localization::LocaleId::MniBeng;
+    std::string svg = export_engine::SvgExporter::exportPage(doc, 0, cal, opts);
+    CHECK(svg.find("Noto Sans Bengali") != std::string::npos);
+    CHECK(svg.find("নোংমাইজিং") != std::string::npos);
+    CHECK(svg.find("#0F766E") != std::string::npos); // Ekadashi crescent fill
+}
+
+OMEGA_TEST(EXP_cmyk_pdf_writer_emits_boxes_and_device_cmyk) {
+    auto doc = document::TemplateFactory::createDocument("desk-955x650-dmu-13p", "DMU 2027 CMYK", 2027, 1, 12);
+    auto cal = calendar::CalendarService::generate({2027, 1, 12}, {});
+    export_engine::CmykPrepressReport rep;
+    std::string pdf = export_engine::CmykPdfWriter::exportDocumentBytes(doc, cal, {}, rep);
+    CHECK(rep.ok);
+    CHECK(rep.usesDeviceCmyk);
+    CHECK(rep.hasMediaBox);
+    CHECK(rep.hasBleedBox);
+    CHECK(rep.hasTrimBox);
+    CHECK(rep.pageCount == static_cast<int>(doc.pages.size()));
+    CHECK(!rep.sha256.empty());
+    CHECK(pdf.find("%PDF-1.6") == 0);
+    CHECK(pdf.find("/MediaBox") != std::string::npos);
+    CHECK(pdf.find("/BleedBox") != std::string::npos);
+    CHECK(pdf.find("/TrimBox") != std::string::npos);
+    CHECK(pdf.find("1.000 1.000 1.000 1.000 K") != std::string::npos); // registration mark ink
+    std::string json = rep.toJson();
+    CHECK(json.find("\"colorSpace\": \"DeviceCMYK\"") != std::string::npos);
+}
+

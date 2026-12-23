@@ -35,9 +35,11 @@ struct CanvasRenderOptions {
     bool showHolidays = true;
     bool showThaban = true;
     bool showIsoWeeks = false;
+    bool bilingualWeekdays = true;
     double snapMm = 2.0;
     localization::NumeralScript numeralScript = localization::NumeralScript::Latin;
     localization::LocaleId thabanScript = localization::LocaleId::MniMtei;
+    localization::LocaleId secondaryWeekdayLocale = localization::LocaleId::MniBeng;
     localization::Dictionary primaryDict;
 };
 

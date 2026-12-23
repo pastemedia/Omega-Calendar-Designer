@@ -25,6 +25,9 @@ class WorkerRunner {
 public:
     static bool probeExecutable(const std::string& path);
     static WorkerResult describeUnavailable(const WorkerSpec& spec, const std::string& reason);
+
+    // Executes an external prepress worker subprocess with timeout and stdout/stderr capture.
+    static WorkerResult run(const WorkerSpec& spec, const std::vector<std::string>& args);
 };
 
 } // namespace omega::workers

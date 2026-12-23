@@ -2,6 +2,7 @@
 
 #include "batch/batch_service.hpp"
 #include "core/sha256.hpp"
+#include "export/cmyk_pdf_writer.hpp"
 #include "export/pdf_exporter.hpp"
 #include "imposition/imposition_service.hpp"
 #include "preflight/preflight_service.hpp"
@@ -418,6 +419,7 @@ PrintStudioDialog::PrintStudioDialog(
     // Export actions
     auto* expRow = new QHBoxLayout();
     auto* pdfBtn = new QPushButton("Export Print PDF (All Pages)", this);
+    auto* cmykBtn = new QPushButton("Export CMYK Prepress PDF", this);
     auto* impBtn = new QPushButton("Export Imposed Sheet PDF", this);
     auto* svgBtn = new QPushButton("Export Current Page SVG", this);
     auto* pngBtn = new QPushButton("Export PNG Proof", this);
@@ -425,12 +427,14 @@ PrintStudioDialog::PrintStudioDialog(
     closeBtn->setObjectName("secondaryBtn");
 
     connect(pdfBtn, &QPushButton::clicked, this, &PrintStudioDialog::exportPdf);
+    connect(cmykBtn, &QPushButton::clicked, this, &PrintStudioDialog::exportCmykPdf);
     connect(impBtn, &QPushButton::clicked, this, &PrintStudioDialog::exportImposedPdf);
     connect(svgBtn, &QPushButton::clicked, this, &PrintStudioDialog::exportSvg);
     connect(pngBtn, &QPushButton::clicked, this, &PrintStudioDialog::exportPngProof);
     connect(closeBtn, &QPushButton::clicked, this, &QDialog::accept);
 
     expRow->addWidget(pdfBtn);
+    expRow->addWidget(cmykBtn);
     expRow->addWidget(impBtn);
     expRow->addWidget(svgBtn);
     expRow->addWidget(pngBtn);
@@ -478,6 +482,33 @@ void PrintStudioDialog::exportPdf() {
         return;
     }
     QMessageBox::information(this, "Export Complete", "Multi-page vector PDF saved:\n" + path);
+}
+
+void PrintStudioDialog::exportCmykPdf() {
+    QString path = QFileDialog::getSaveFileName(this, "Export CMYK Prepress PDF",
+                                                QString::fromStdString(doc_->documentId) + "-cmyk.pdf",
+                                                "PDF Files (*.pdf)");
+    if (path.isEmpty()) return;
+    export_engine::CmykPdfOptions cmykOpts;
+    cmykOpts.includeBleed = bleedChk_->isChecked();
+    cmykOpts.includeCropMarks = cropChk_->isChecked();
+    cmykOpts.includeRegistrationMarks = regChk_->isChecked();
+    cmykOpts.includeColorBar = colorBarChk_->isChecked();
+    cmykOpts.includeBindingMarks = bindingChk_->isChecked();
+    cmykOpts.showHolidays = baseOpts_.showHolidays;
+    cmykOpts.primaryDict = baseOpts_.primaryDict;
+
+    QString reportPath = path + ".prepress.json";
+    auto rep = export_engine::CmykPdfWriter::exportDocumentToFile(
+        path.toStdString(), *doc_, *calendar_, cmykOpts, reportPath.toStdString());
+    if (!rep.ok) {
+        QMessageBox::warning(this, "CMYK Export Failed", QString::fromStdString(rep.error));
+        return;
+    }
+    QMessageBox::information(
+        this, "CMYK Prepress Export Complete",
+        QString("DeviceCMYK PDF saved (%1 page(s)) with /MediaBox, /BleedBox, /TrimBox:\n%2\n\nReport: %3")
+            .arg(rep.pageCount).arg(path, reportPath));
 }
 
 void PrintStudioDialog::exportImposedPdf() {
@@ -548,18 +579,23 @@ void PrintStudioDialog::lockApproval() {
 
 // ---------- BatchDialog ----------
 
-BatchDialog::BatchDialog(const document::Document* doc, QWidget* parent) : QDialog(parent), doc_(doc) {
+BatchDialog::BatchDialog(const document::Document* doc, const calendar::CalendarModel* calendar, QWidget* parent)
+    : QDialog(parent), doc_(doc), calendar_(calendar) {
     setWindowTitle("Bulk Client Branding — Omega Calendar Studio");
-    resize(740, 460);
+    resize(780, 460);
     auto* lay = new QVBoxLayout(this);
     auto* bar = new QHBoxLayout();
     auto* loadBtn = new QPushButton("Load Client CSV...", this);
-    auto* runBtn = new QPushButton("Run Validation / Merge Manifest", this);
+    auto* runBtn = new QPushButton("Validate Manifest", this);
+    runBtn->setObjectName("secondaryBtn");
+    auto* exportBtn = new QPushButton("Export Batch CMYK PDFs...", this);
     connect(loadBtn, &QPushButton::clicked, this, &BatchDialog::loadClientsCsv);
     connect(runBtn, &QPushButton::clicked, this, &BatchDialog::runDryMerge);
+    connect(exportBtn, &QPushButton::clicked, this, &BatchDialog::exportBatchPdfs);
     bar->addWidget(loadBtn);
     bar->addWidget(runBtn);
-    summaryLabel_ = new QLabel("Expected columns: client_id, company_name, address, phone, website, logo_path", this);
+    bar->addWidget(exportBtn);
+    summaryLabel_ = new QLabel("Expected: client_id, company_name, address, phone, website, logo_path", this);
     bar->addWidget(summaryLabel_, 1);
     lay->addLayout(bar);
 
@@ -609,6 +645,33 @@ void BatchDialog::runDryMerge() {
     }
     summaryLabel_->setText(QString("Total: %1 | Ready: %2 | Isolated Failures: %3")
                                .arg(rep.total).arg(rep.succeeded).arg(rep.failed));
+}
+
+void BatchDialog::exportBatchPdfs() {
+    if (!doc_ || !calendar_ || clients_.empty()) {
+        QMessageBox::information(this, "Batch Export", "Load a client CSV first.");
+        return;
+    }
+    QString outDir = QFileDialog::getExistingDirectory(this, "Select Batch Output Folder");
+    if (outDir.isEmpty()) return;
+    auto rep = batch::BatchService::exportBatchToDirectory(
+        *doc_, *calendar_, clients_, outDir.toStdString(), outDir.toStdString());
+    table_->setRowCount(static_cast<int>(rep.outcomes.size()));
+    for (int i = 0; i < static_cast<int>(rep.outcomes.size()); ++i) {
+        const auto& o = rep.outcomes[static_cast<size_t>(i)];
+        table_->setItem(i, 0, new QTableWidgetItem(QString::fromStdString(o.clientId)));
+        table_->setItem(i, 2, new QTableWidgetItem(QString::fromStdString(o.outputFilename)));
+        table_->setItem(i, 3, new QTableWidgetItem(
+            o.success ? QString("EXPORTED (%1…)").arg(QString::fromStdString(o.sha256.substr(0, 8)))
+                      : QString::fromStdString("FAIL: " + o.error)));
+    }
+    summaryLabel_->setText(QString("Exported: %1/%2 | Failures: %3 | Manifest saved")
+                               .arg(rep.succeeded).arg(rep.total).arg(rep.failed));
+    QMessageBox::information(
+        this, "Batch Export Complete",
+        QString("Exported %1 of %2 branded CMYK PDF(s).\nIsolated failures: %3\nManifest: %4")
+            .arg(rep.succeeded).arg(rep.total).arg(rep.failed)
+            .arg(QString::fromStdString(rep.manifestPath)));
 }
 
 // ---------- LanguageDialog ----------

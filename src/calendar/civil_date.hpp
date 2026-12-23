@@ -67,6 +67,7 @@ struct DateRange {
 struct WeekRules {
     WeekStart firstWeekday = WeekStart::Sunday;
     bool fixedSixRows = false;
+    bool compactFiveRowWrap = false; // Indian wall/desk style: wrap week-6 overflow (e.g. Jan 31) into row 0
     bool includeAdjacentContext = true;
     bool includeIsoWeeks = false;
 };

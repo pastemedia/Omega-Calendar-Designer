@@ -22,7 +22,9 @@ struct SvgExportOptions {
     bool showThaban = true;
     bool showIsoWeeks = false;
     bool showMiniMonths = true;
+    bool bilingualWeekdays = true;
     localization::LocaleId thabanScript = localization::LocaleId::En; // En, MniMtei, or MniBeng
+    localization::LocaleId secondaryWeekdayLocale = localization::LocaleId::MniBeng;
 };
 
 // Pure C++20 print-ready vector SVG exporter (zero Qt dependency).

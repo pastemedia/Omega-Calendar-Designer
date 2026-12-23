@@ -103,6 +103,7 @@ public:
 private:
     void runPreflight();
     void exportPdf();
+    void exportCmykPdf();
     void exportImposedPdf();
     void exportSvg();
     void exportPngProof();
@@ -130,13 +131,15 @@ private:
 class BatchDialog : public QDialog {
     Q_OBJECT
 public:
-    explicit BatchDialog(const document::Document* doc, QWidget* parent = nullptr);
+    BatchDialog(const document::Document* doc, const calendar::CalendarModel* calendar, QWidget* parent = nullptr);
 
 private:
     void loadClientsCsv();
     void runDryMerge();
+    void exportBatchPdfs();
 
     const document::Document* doc_ = nullptr;
+    const calendar::CalendarModel* calendar_ = nullptr;
     std::vector<omega::batch::ClientVariant> clients_;
     QTableWidget* table_ = nullptr;
     QLabel* summaryLabel_ = nullptr;
