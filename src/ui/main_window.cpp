@@ -1202,6 +1202,7 @@ void MainWindow::fitPage() {
         view_->fitInView(scene_->sceneRect(), Qt::KeepAspectRatio);
         if (hRuler_) hRuler_->update();
         if (vRuler_) vRuler_->update();
+        updateStatusBar();
     }
 }
 
