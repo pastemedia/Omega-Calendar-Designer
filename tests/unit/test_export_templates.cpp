@@ -223,4 +223,53 @@ OMEGA_TEST(EXP_svg_bilingual_month_header_and_typography) {
     CHECK(svg.find("text-anchor=\"middle\"") != std::string::npos);
 }
 
+OMEGA_TEST(EXP_cmyk_pdf_embeds_raster_image_and_holiday_table) {
+    document::PageConfig cfg{1, true, false, false};
+    auto doc = document::TemplateFactory::createDocumentWithConfig(
+        "desk-955x650-dmu-13p", "CMYK Embed 2027", 2027, 1, cfg);
+    document::DocObject imgObj;
+    imgObj.id = "hero-embed";
+    imgObj.kind = document::ObjectKind::Image;
+    imgObj.assetPath = "assets/test_patch.raw";
+    imgObj.bounds = {document::mmToUm(10), document::mmToUm(20), document::mmToUm(60), document::mmToUm(40)};
+    doc.pages[0].objects.push_back(imgObj);
+
+    document::DocObject coverTable;
+    coverTable.id = "cover-holidays";
+    coverTable.kind = document::ObjectKind::Legend;
+    coverTable.bounds = {document::mmToUm(80), document::mmToUm(20), document::mmToUm(120), document::mmToUm(90)};
+    doc.pages[0].objects.push_back(coverTable);
+
+    auto cal = calendar::CalendarService::generate({2027, 1, 1}, {});
+    calendar::HolidayEntry h;
+    h.date = {2027, 1, 26};
+    h.nameEn = "Republic Day";
+    h.category = "Public";
+    calendar::LunarEntry ek;
+    ek.gregorianDate = {2027, 1, 18};
+    ek.phase = "Ekadashi";
+    ek.rawLabel = "Wakching 11";
+    calendar::CalendarService::attachDatasets(cal, {h}, "h", "hh", {ek}, "t", "th");
+
+    export_engine::CmykPdfOptions opts;
+    export_engine::EmbeddedRasterImage patch;
+    patch.width = 4;
+    patch.height = 4;
+    patch.components = 4;
+    patch.rawPixels.assign(4 * 4 * 4, static_cast<char>(128));
+    opts.rasterImages["assets/test_patch.raw"] = patch;
+
+    export_engine::CmykPrepressReport rep;
+    std::string pdf = export_engine::CmykPdfWriter::exportDocumentBytes(doc, cal, opts, rep);
+    CHECK(rep.ok);
+    CHECK(rep.embeddedImageCount == 1);
+    CHECK(pdf.find("/Subtype /Image") != std::string::npos);
+    CHECK(pdf.find("/Filter /FlateDecode") != std::string::npos);
+    CHECK(pdf.find("/Im1 Do") != std::string::npos);
+    CHECK(pdf.find("PUBLIC HOLIDAYS & FESTIVALS") != std::string::npos);
+    CHECK(pdf.find("Republic Day") != std::string::npos);
+    CHECK(pdf.find("0.870 0.150 0.520 0.350 k") != std::string::npos); // Ekadashi crescent teal CMYK
+}
+
+
 

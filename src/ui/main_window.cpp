@@ -370,7 +370,11 @@ void MainWindow::setupToolbar() {
     topBar->addAction("Align L", this, [this]() { alignSelected(0); });
     topBar->addAction("Center H", this, [this]() { alignSelected(1); });
     topBar->addAction("Align R", this, [this]() { alignSelected(2); });
+    topBar->addAction("Align T", this, [this]() { alignSelected(3); });
     topBar->addAction("Center V", this, [this]() { alignSelected(4); });
+    topBar->addAction("Align B", this, [this]() { alignSelected(5); });
+    topBar->addAction("Dist H", this, [this]() { distributeSelected(true); });
+    topBar->addAction("Dist V", this, [this]() { distributeSelected(false); });
     topBar->addAction("Front", this, [this]() { reorderSelected(true); });
     topBar->addAction("Back", this, [this]() { reorderSelected(false); });
 }
@@ -813,7 +817,12 @@ void MainWindow::syncPropertiesPanel(const QString& /*objectId*/) {
         if (it == obj->metadata.end() || it->second.empty()) return def;
         try { return std::stoi(it->second); } catch (...) { return def; }
     };
-    selLabel_->setText(QString::fromStdString(obj->name.empty() ? obj->id : obj->name));
+    QStringList selIds = scene_ ? scene_->selectedObjectIds() : QStringList{};
+    if (selIds.size() > 1) {
+        selLabel_->setText(QString("%1 objects selected").arg(selIds.size()));
+    } else {
+        selLabel_->setText(QString::fromStdString(obj->name.empty() ? obj->id : obj->name));
+    }
     propX_->setValue(document::umToMm(obj->bounds.x));
     propY_->setValue(document::umToMm(obj->bounds.y));
     propW_->setValue(document::umToMm(obj->bounds.w));
@@ -980,26 +989,94 @@ void MainWindow::deleteSelectedObject() {
 }
 
 void MainWindow::alignSelected(int mode) {
-    auto* obj = findSelectedObject();
-    if (!obj || currentPageIndex_ >= doc_.pages.size()) return;
+    if (!scene_ || currentPageIndex_ >= doc_.pages.size()) return;
+    QStringList ids = scene_->selectedObjectIds();
+    if (ids.isEmpty()) return;
+
+    auto& pageObjs = doc_.pages[currentPageIndex_].objects;
+    std::vector<document::DocObject*> targets;
+    for (auto& o : pageObjs) {
+        if (ids.contains(QString::fromStdString(o.id)) && !o.locked) targets.push_back(&o);
+    }
+    if (targets.empty()) return;
+
     const auto& boxes = doc_.pages[currentPageIndex_].boxes;
-    int64_t trimW = boxes.trimBox.w;
-    int64_t trimH = boxes.trimBox.h;
-    int64_t safe = boxes.safeUm;
+    int64_t refLeft = boxes.safeUm;
+    int64_t refRight = boxes.trimBox.w - boxes.safeUm;
+    int64_t refTop = boxes.safeUm;
+    int64_t refBottom = boxes.trimBox.h - boxes.safeUm;
+
+    if (targets.size() >= 2) {
+        refLeft = targets[0]->bounds.x;
+        refRight = targets[0]->bounds.x + targets[0]->bounds.w;
+        refTop = targets[0]->bounds.y;
+        refBottom = targets[0]->bounds.y + targets[0]->bounds.h;
+        for (const auto* t : targets) {
+            refLeft = std::min(refLeft, t->bounds.x);
+            refRight = std::max(refRight, t->bounds.x + t->bounds.w);
+            refTop = std::min(refTop, t->bounds.y);
+            refBottom = std::max(refBottom, t->bounds.y + t->bounds.h);
+        }
+    }
+    int64_t refMidX = (refLeft + refRight) / 2;
+    int64_t refMidY = (refTop + refBottom) / 2;
+
     auto before = doc_;
-    switch (mode) {
-        case 0: obj->bounds.x = safe; break;                                   // Align Left (safe margin)
-        case 1: obj->bounds.x = (trimW - obj->bounds.w) / 2; break;            // Center Horizontally
-        case 2: obj->bounds.x = trimW - safe - obj->bounds.w; break;           // Align Right (safe margin)
-        case 3: obj->bounds.y = safe; break;                                   // Align Top
-        case 4: obj->bounds.y = (trimH - obj->bounds.h) / 2; break;            // Center Vertically
-        case 5: obj->bounds.y = trimH - safe - obj->bounds.h; break;           // Align Bottom
-        default: break;
+    for (auto* obj : targets) {
+        switch (mode) {
+            case 0: obj->bounds.x = refLeft; break;
+            case 1: obj->bounds.x = refMidX - obj->bounds.w / 2; break;
+            case 2: obj->bounds.x = refRight - obj->bounds.w; break;
+            case 3: obj->bounds.y = refTop; break;
+            case 4: obj->bounds.y = refMidY - obj->bounds.h / 2; break;
+            case 5: obj->bounds.y = refBottom - obj->bounds.h; break;
+            default: break;
+        }
     }
     doc_.invalidateApproval();
-    pushDocMutation("Align Object", before);
+    pushDocMutation(targets.size() > 1 ? "Align Selection" : "Align Object", before);
     refreshCanvas();
-    syncPropertiesPanel(QString::fromStdString(obj->id));
+    syncPropertiesPanel(QString::fromStdString(targets.front()->id));
+}
+
+void MainWindow::distributeSelected(bool horizontal) {
+    if (!scene_ || currentPageIndex_ >= doc_.pages.size()) return;
+    QStringList ids = scene_->selectedObjectIds();
+    if (ids.size() < 3) return;
+
+    auto& pageObjs = doc_.pages[currentPageIndex_].objects;
+    std::vector<document::DocObject*> targets;
+    for (auto& o : pageObjs) {
+        if (ids.contains(QString::fromStdString(o.id)) && !o.locked) targets.push_back(&o);
+    }
+    if (targets.size() < 3) return;
+
+    std::sort(targets.begin(), targets.end(), [&](const document::DocObject* a, const document::DocObject* b) {
+        return horizontal ? (a->bounds.x < b->bounds.x) : (a->bounds.y < b->bounds.y);
+    });
+
+    int64_t start = horizontal ? targets.front()->bounds.x : targets.front()->bounds.y;
+    int64_t end = horizontal ? (targets.back()->bounds.x + targets.back()->bounds.w)
+                             : (targets.back()->bounds.y + targets.back()->bounds.h);
+    int64_t totalSize = 0;
+    for (const auto* t : targets) totalSize += horizontal ? t->bounds.w : t->bounds.h;
+    int64_t gap = (end - start - totalSize) / static_cast<int64_t>(targets.size() - 1);
+
+    auto before = doc_;
+    int64_t cursor = start;
+    for (auto* t : targets) {
+        if (horizontal) {
+            t->bounds.x = cursor;
+            cursor += t->bounds.w + gap;
+        } else {
+            t->bounds.y = cursor;
+            cursor += t->bounds.h + gap;
+        }
+    }
+    doc_.invalidateApproval();
+    pushDocMutation(horizontal ? "Distribute Horizontally" : "Distribute Vertically", before);
+    refreshCanvas();
+    syncPropertiesPanel(QString::fromStdString(targets.front()->id));
 }
 
 void MainWindow::reorderSelected(bool toFront) {

@@ -64,6 +64,7 @@ public:
     void renderMonthPreview(const document::PageBoxes& boxes, const calendar::MonthGrid& month);
 
     QString selectedObjectId() const { return selectedObjectId_; }
+    QStringList selectedObjectIds() const;
     void selectObjectById(const QString& id) { selectedObjectId_ = id; updateSelectionOverlay(); }
 
 signals:

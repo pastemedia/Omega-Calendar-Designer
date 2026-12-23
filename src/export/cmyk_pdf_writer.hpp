@@ -4,10 +4,20 @@
 #include "document/document_model.hpp"
 #include "localization/locale.hpp"
 
+#include <map>
 #include <string>
 #include <vector>
 
 namespace omega::export_engine {
+
+// Optional pre-decoded raster pixels (8-bit per channel) for PNG/WEBP/SVG/edited images.
+// JPEGs stored directly in Document::assets are embedded natively via /DCTDecode automatically.
+struct EmbeddedRasterImage {
+    int width = 0;
+    int height = 0;
+    int components = 3; // 3 = DeviceRGB, 4 = DeviceCMYK
+    std::string rawPixels;
+};
 
 struct CmykPdfOptions {
     bool includeBleed = true;
@@ -17,7 +27,9 @@ struct CmykPdfOptions {
     bool includeFoldLines = true;
     bool includeBindingMarks = true;
     bool showHolidays = true;
+    bool showThaban = true;
     localization::Dictionary primaryDict;
+    std::map<std::string, EmbeddedRasterImage> rasterImages;
 };
 
 struct CmykTuple {
@@ -37,6 +49,7 @@ struct CmykPageBoxesPt {
 struct CmykPrepressReport {
     bool ok = false;
     int pageCount = 0;
+    int embeddedImageCount = 0;
     bool usesDeviceCmyk = false;
     bool hasMediaBox = false;
     bool hasBleedBox = false;

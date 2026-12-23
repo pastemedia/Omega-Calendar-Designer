@@ -496,7 +496,46 @@ void PrintStudioDialog::exportCmykPdf() {
     cmykOpts.includeColorBar = colorBarChk_->isChecked();
     cmykOpts.includeBindingMarks = bindingChk_->isChecked();
     cmykOpts.showHolidays = baseOpts_.showHolidays;
+    cmykOpts.showThaban = baseOpts_.showThaban;
     cmykOpts.primaryDict = baseOpts_.primaryDict;
+
+    // Decode any embedded assets (PNG/WEBP/BMP/SVG/etc.) into 4-channel DeviceCMYK pixels
+    // so non-JPEG artwork embeds directly inside the CMYK PDF without losing fidelity.
+    for (const auto& [assetKey, bytes] : doc_->assets) {
+        if (bytes.size() >= 2 && static_cast<unsigned char>(bytes[0]) == 0xFF &&
+            static_cast<unsigned char>(bytes[1]) == 0xD8) {
+            continue; // Native JPEG pass-through via /DCTDecode
+        }
+        QImage img;
+        if (!img.loadFromData(reinterpret_cast<const uchar*>(bytes.data()), static_cast<int>(bytes.size()))) {
+            continue;
+        }
+        if (img.width() > 2400 || img.height() > 2400) {
+            img = img.scaled(2400, 2400, Qt::KeepAspectRatio, Qt::SmoothTransformation);
+        }
+        img = img.convertToFormat(QImage::Format_RGB888);
+        export_engine::EmbeddedRasterImage enc;
+        enc.width = img.width();
+        enc.height = img.height();
+        enc.components = 4;
+        enc.rawPixels.reserve(static_cast<size_t>(enc.width) * static_cast<size_t>(enc.height) * 4);
+        for (int py = 0; py < img.height(); ++py) {
+            const uchar* row = img.constScanLine(py);
+            for (int px = 0; px < img.width(); ++px) {
+                document::Color c;
+                c.space = document::ColorSpace::RGB;
+                c.r = row[px * 3];
+                c.g = row[px * 3 + 1];
+                c.b = row[px * 3 + 2];
+                auto k = export_engine::CmykPdfWriter::toCmyk(c);
+                enc.rawPixels.push_back(static_cast<char>(std::lround(k.c * 255.0)));
+                enc.rawPixels.push_back(static_cast<char>(std::lround(k.m * 255.0)));
+                enc.rawPixels.push_back(static_cast<char>(std::lround(k.y * 255.0)));
+                enc.rawPixels.push_back(static_cast<char>(std::lround(k.k * 255.0)));
+            }
+        }
+        cmykOpts.rasterImages[assetKey] = std::move(enc);
+    }
 
     QString reportPath = path + ".prepress.json";
     auto rep = export_engine::CmykPdfWriter::exportDocumentToFile(
@@ -507,8 +546,8 @@ void PrintStudioDialog::exportCmykPdf() {
     }
     QMessageBox::information(
         this, "CMYK Prepress Export Complete",
-        QString("DeviceCMYK PDF saved (%1 page(s)) with /MediaBox, /BleedBox, /TrimBox:\n%2\n\nReport: %3")
-            .arg(rep.pageCount).arg(path, reportPath));
+        QString("DeviceCMYK PDF saved (%1 page(s), %2 embedded image(s)) with /MediaBox, /BleedBox, /TrimBox:\n%3\n\nReport: %4")
+            .arg(rep.pageCount).arg(rep.embeddedImageCount).arg(path, reportPath));
 }
 
 void PrintStudioDialog::exportImposedPdf() {

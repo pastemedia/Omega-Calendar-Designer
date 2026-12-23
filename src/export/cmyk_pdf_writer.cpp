@@ -5,9 +5,11 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
 #include <fstream>
 #include <iomanip>
 #include <sstream>
+#include <zlib.h>
 
 namespace omega::export_engine {
 namespace {
@@ -46,6 +48,46 @@ std::string weekdayShortEn(int wdSun0) {
     return kNames[wdSun0 % 7];
 }
 
+// Parse JPEG SOF0/SOF1/SOF2 dimensions and component count without external decoder.
+bool tryParseJpeg(const std::string& bytes, int& widthOut, int& heightOut, int& compOut) {
+    if (bytes.size() < 4) return false;
+    const auto* d = reinterpret_cast<const uint8_t*>(bytes.data());
+    if (d[0] != 0xFF || d[1] != 0xD8) return false;
+    size_t i = 2;
+    while (i + 3 < bytes.size()) {
+        if (d[i] != 0xFF) { ++i; continue; }
+        while (i < bytes.size() && d[i] == 0xFF) ++i;
+        if (i >= bytes.size()) break;
+        uint8_t marker = d[i++];
+        if (marker == 0xD8 || marker == 0xD9 || marker == 0x01 || (marker >= 0xD0 && marker <= 0xD7)) {
+            continue;
+        }
+        if (i + 1 >= bytes.size()) break;
+        uint16_t segLen = static_cast<uint16_t>((d[i] << 8) | d[i + 1]);
+        if (segLen < 2 || i + segLen > bytes.size()) break;
+        if ((marker == 0xC0 || marker == 0xC1 || marker == 0xC2) && segLen >= 8) {
+            heightOut = static_cast<int>((d[i + 3] << 8) | d[i + 4]);
+            widthOut = static_cast<int>((d[i + 5] << 8) | d[i + 6]);
+            compOut = static_cast<int>(d[i + 7]);
+            return widthOut > 0 && heightOut > 0 && (compOut == 1 || compOut == 3 || compOut == 4);
+        }
+        i += segLen;
+    }
+    return false;
+}
+
+std::string zlibDeflate(const std::string& input) {
+    uLongf destLen = compressBound(static_cast<uLong>(input.size()));
+    std::string out(destLen, '\0');
+    if (compress2(reinterpret_cast<Bytef*>(out.data()), &destLen,
+                  reinterpret_cast<const Bytef*>(input.data()),
+                  static_cast<uLong>(input.size()), Z_DEFAULT_COMPRESSION) != Z_OK) {
+        return "";
+    }
+    out.resize(destLen);
+    return out;
+}
+
 const calendar::MonthGrid* findMonthForPage(const document::Page& page,
                                             const calendar::CalendarModel& calendar) {
     for (const auto& m : calendar.months) {
@@ -74,7 +116,6 @@ void drawText(std::ostringstream& s, const char* fontName, double sizePt, double
 }
 
 void drawCircle(std::ostringstream& s, double cx, double cy, double r, bool fill, bool stroke) {
-    // 4-segment cubic Bezier circle approximation
     constexpr double kKappa = 0.5522847498;
     double d = r * kKappa;
     s << (cx + r) << ' ' << cy << " m\n"
@@ -101,10 +142,22 @@ void drawEllipse(std::ostringstream& s, double cx, double cy, double rx, double 
     else if (stroke) s << "S\n";
 }
 
-// Convert top-down mm coordinate inside trim to PDF bottom-up pt inside MediaBox
+void drawEkadashiCrescent(std::ostringstream& s, double cx, double cy, double wPt) {
+    // Stylized upward crescent matching SVG & Canvas Ekadashi indicator (teal CMYK)
+    setFillCmyk(s, 0.87, 0.15, 0.52, 0.35);
+    double hPt = wPt * 0.58;
+    s << (cx - wPt) << ' ' << cy << " m\n"
+      << (cx - wPt * 0.35) << ' ' << (cy + hPt * 1.45) << ' '
+      << (cx + wPt * 0.35) << ' ' << (cy + hPt * 1.45) << ' '
+      << (cx + wPt) << ' ' << cy << " c\n"
+      << (cx + wPt * 0.35) << ' ' << (cy + hPt * 0.42) << ' '
+      << (cx - wPt * 0.35) << ' ' << (cy + hPt * 0.42) << ' '
+      << (cx - wPt) << ' ' << cy << " c\nf\n";
+}
+
 struct Coord {
     double trimX0;
-    double trimY1; // top edge of trim box in PDF coords
+    double trimY1;
     double x(double mm) const { return trimX0 + mmToPt(mm); }
     double yTop(double mm) const { return trimY1 - mmToPt(mm); }
     double yRect(double topMm, double hMm) const { return trimY1 - mmToPt(topMm + hMm); }
@@ -168,16 +221,19 @@ void drawCalendarGridPdf(std::ostringstream& s, const Coord& co,
                  co.x(cx + cellW * 0.12), co.yTop(cy + cellH * 0.44),
                  std::to_string(cell.date.day));
 
-        if (!cell.isContext && !cell.thaban.empty() && !cell.thaban[0].phase.empty()) {
+        if (opts.showThaban && !cell.isContext && !cell.thaban.empty() && !cell.thaban[0].phase.empty()) {
             const auto& phase = cell.thaban[0].phase;
             bool isFull = phase.find("Purnima") != std::string::npos || phase.find("Full") != std::string::npos;
             bool isNew = phase.find("Thashi") != std::string::npos || phase.find("New") != std::string::npos;
+            bool isEkadashi = phase.find("Ekadashi") != std::string::npos;
             if (isFull || isNew) {
                 setStrokeCmyk(s, 0.0, 0.0, 0.0, 0.95);
                 if (isNew) setFillCmyk(s, 0.0, 0.0, 0.0, 0.95);
                 else setFillCmyk(s, 0.0, 0.0, 0.0, 0.0);
                 s << "0.5 w\n";
                 drawCircle(s, co.x(cx + cellW - 2.6), co.yTop(cy + 2.6), mmToPt(1.2), true, true);
+            } else if (isEkadashi) {
+                drawEkadashiCrescent(s, co.x(cx + cellW - 3.0), co.yTop(cy + 3.0), mmToPt(1.6));
             }
         }
         if (hasHol) {
@@ -190,9 +246,80 @@ void drawCalendarGridPdf(std::ostringstream& s, const Coord& co,
     }
 }
 
+void drawLegendPdf(std::ostringstream& s, const Coord& co,
+                   double x, double y, double w, double h,
+                   bool isCoverTable,
+                   const calendar::CalendarModel& calendar,
+                   const calendar::MonthGrid* month) {
+    setFillCmyk(s, 0.03, 0.01, 0.0, 0.02);
+    setStrokeCmyk(s, 0.10, 0.05, 0.0, 0.16);
+    s << "0.5 w\n" << co.x(x) << ' ' << co.yRect(y, h) << ' ' << mmToPt(w) << ' ' << mmToPt(h) << " re B\n";
+
+    if (isCoverTable) {
+        setFillCmyk(s, 0.88, 0.65, 0.0, 0.25);
+        s << co.x(x) << ' ' << co.yRect(y, 6.0) << ' ' << mmToPt(w) << ' ' << mmToPt(6.0) << " re f\n";
+        setFillCmyk(s, 0.0, 0.0, 0.0, 0.0);
+        drawText(s, "F2", mmToPt(2.8), co.x(x + 3.0), co.yTop(y + 4.1), "PUBLIC HOLIDAYS & FESTIVALS");
+
+        double ly = y + 9.2;
+        setFillCmyk(s, 0.20, 0.12, 0.0, 0.72);
+        drawText(s, "F2", mmToPt(2.0), co.x(x + 2.5), co.yTop(ly), "#");
+        drawText(s, "F2", mmToPt(2.0), co.x(x + 10.0), co.yTop(ly), "Holiday");
+        drawText(s, "F2", mmToPt(2.0), co.x(x + w * 0.64), co.yTop(ly), "Date");
+        drawText(s, "F2", mmToPt(2.0), co.x(x + w * 0.82), co.yTop(ly), "Type");
+        ly += 3.8;
+        int sl = 1;
+        for (const auto& m : calendar.months) {
+            for (const auto& cell : m.cells) {
+                if (cell.isContext || cell.holidays.empty()) continue;
+                for (const auto& hEntry : cell.holidays) {
+                    if (ly > y + h - 2.0) break;
+                    if (sl % 2 == 0) {
+                        setFillCmyk(s, 0.06, 0.04, 0.0, 0.0);
+                        s << co.x(x + 1.0) << ' ' << co.yRect(ly - 2.3, 3.2) << ' ' << mmToPt(w - 2.0) << ' ' << mmToPt(3.2) << " re f\n";
+                    }
+                    std::string hn = hEntry.nameEn;
+                    if (hn.size() > 30) hn = hn.substr(0, 29) + ".";
+                    std::string ds = std::to_string(cell.date.day) + " " + monthNameEn(m.month).substr(0, 3);
+                    std::string cat = hEntry.category.empty() ? "Holiday" : hEntry.category;
+                    if (cat.size() > 10) cat = cat.substr(0, 10);
+                    setFillCmyk(s, 0.0, 0.0, 0.0, 0.85);
+                    drawText(s, "F1", mmToPt(1.9), co.x(x + 2.5), co.yTop(ly), std::to_string(sl));
+                    drawText(s, "F1", mmToPt(1.9), co.x(x + 10.0), co.yTop(ly), hn);
+                    setFillCmyk(s, 0.0, 0.92, 0.85, 0.15);
+                    drawText(s, "F2", mmToPt(1.9), co.x(x + w * 0.64), co.yTop(ly), ds);
+                    setFillCmyk(s, 0.0, 0.0, 0.0, 0.65);
+                    drawText(s, "F1", mmToPt(1.8), co.x(x + w * 0.82), co.yTop(ly), cat);
+                    ly += 3.2;
+                    ++sl;
+                }
+            }
+        }
+    } else {
+        setFillCmyk(s, 0.20, 0.12, 0.0, 0.72);
+        drawText(s, "F2", mmToPt(2.8), co.x(x + 2.5), co.yTop(y + 4.4), "HOLIDAYS & EVENTS");
+        if (!month) return;
+        double ly = y + 8.4;
+        int shown = 0;
+        for (const auto& cell : month->cells) {
+            if (cell.isContext || cell.holidays.empty()) continue;
+            for (const auto& hEntry : cell.holidays) {
+                if (ly > y + h - 2.0 || shown >= 8) break;
+                setFillCmyk(s, 0.0, 0.92, 0.85, 0.15);
+                drawCircle(s, co.x(x + 3.5), co.yTop(ly - 0.8), mmToPt(0.8), true, false);
+                setFillCmyk(s, 0.0, 0.0, 0.0, 0.88);
+                std::string label = std::to_string(cell.date.day) + " - " + hEntry.nameEn;
+                if (label.size() > 36) label = label.substr(0, 35) + ".";
+                drawText(s, "F1", mmToPt(2.2), co.x(x + 5.8), co.yTop(ly), label);
+                ly += 3.7;
+                ++shown;
+            }
+        }
+    }
+}
+
 void drawMarks(std::ostringstream& s, const CmykPageBoxesPt& b, double bleedPt,
                bool crop, bool reg, bool colorBar) {
-    // 400% registration ink for crop & registration marks
     setStrokeCmyk(s, 1.0, 1.0, 1.0, 1.0);
     setFillCmyk(s, 1.0, 1.0, 1.0, 1.0);
     s << "0.5 w\n";
@@ -203,16 +330,12 @@ void drawMarks(std::ostringstream& s, const CmykPageBoxesPt& b, double bleedPt,
         auto line = [&](double x1, double y1, double x2, double y2) {
             s << x1 << ' ' << y1 << " m " << x2 << ' ' << y2 << " l S\n";
         };
-        // Bottom-left
         line(b.trimX0 - gap - len, b.trimY0, b.trimX0 - gap, b.trimY0);
         line(b.trimX0, b.trimY0 - gap - len, b.trimX0, b.trimY0 - gap);
-        // Bottom-right
         line(b.trimX1 + gap, b.trimY0, b.trimX1 + gap + len, b.trimY0);
         line(b.trimX1, b.trimY0 - gap - len, b.trimX1, b.trimY0 - gap);
-        // Top-left
         line(b.trimX0 - gap - len, b.trimY1, b.trimX0 - gap, b.trimY1);
         line(b.trimX0, b.trimY1 + gap, b.trimX0, b.trimY1 + gap + len);
-        // Top-right
         line(b.trimX1 + gap, b.trimY1, b.trimX1 + gap + len, b.trimY1);
         line(b.trimX1, b.trimY1 + gap, b.trimX1, b.trimY1 + gap + len);
     }
@@ -271,6 +394,7 @@ std::string CmykPrepressReport::toJson() const {
     core::JsonValue root(core::JsonValue::Object{});
     root["ok"] = ok;
     root["pageCount"] = pageCount;
+    root["embeddedImageCount"] = embeddedImageCount;
     root["colorSpace"] = std::string("DeviceCMYK");
     root["usesDeviceCmyk"] = usesDeviceCmyk;
     root["hasMediaBox"] = hasMediaBox;
@@ -309,14 +433,62 @@ std::string CmykPdfWriter::exportDocumentBytes(
         return "";
     }
 
-    // Object numbering:
-    // 1: Catalog
-    // 2: Pages
-    // 3: Font F1 (Helvetica)
-    // 4: Font F2 (Helvetica-Bold)
-    // Then 2 objects per page: content stream, page dictionary
+    // 1: Catalog, 2: Pages, 3: F1 Helvetica, 4: F2 Helvetica-Bold, 5: F3 Helvetica-Oblique, 6: F4 Helvetica-BoldOblique
     std::vector<std::string> objects;
-    objects.resize(4);
+    objects.resize(6);
+
+    // Cache embedded image XObject IDs by assetPath so repeated logos are stored only once.
+    std::map<std::string, int> embeddedXObjIds;
+    auto ensureImageXObject = [&](const std::string& assetPath) -> int {
+        if (assetPath.empty()) return 0;
+        if (auto it = embeddedXObjIds.find(assetPath); it != embeddedXObjIds.end()) return it->second;
+
+        // 1. Pre-decoded raster image (from Qt/caller)
+        if (auto ri = opts.rasterImages.find(assetPath); ri != opts.rasterImages.end()) {
+            const auto& img = ri->second;
+            size_t expected = static_cast<size_t>(std::max(0, img.width)) *
+                              static_cast<size_t>(std::max(0, img.height)) *
+                              static_cast<size_t>(std::max(0, img.components));
+            if (img.width > 0 && img.height > 0 && (img.components == 3 || img.components == 4) &&
+                img.rawPixels.size() == expected) {
+                std::string compressed = zlibDeflate(img.rawPixels);
+                if (!compressed.empty()) {
+                    const char* csName = (img.components == 4) ? "DeviceCMYK" : "DeviceRGB";
+                    std::ostringstream xobj;
+                    xobj << "<< /Type /XObject /Subtype /Image /Width " << img.width
+                         << " /Height " << img.height
+                         << " /ColorSpace /" << csName
+                         << " /BitsPerComponent 8 /Filter /FlateDecode /Length " << compressed.size()
+                         << " >>\nstream\n" << compressed << "\nendstream";
+                    int id = static_cast<int>(objects.size()) + 1;
+                    objects.push_back(xobj.str());
+                    embeddedXObjIds[assetPath] = id;
+                    ++reportOut.embeddedImageCount;
+                    return id;
+                }
+            }
+        }
+
+        // 2. Native JPEG pass-through from doc.assets
+        if (auto ai = doc.assets.find(assetPath); ai != doc.assets.end()) {
+            int jw = 0, jh = 0, jcomp = 0;
+            if (tryParseJpeg(ai->second, jw, jh, jcomp)) {
+                const char* csName = (jcomp == 4) ? "DeviceCMYK" : (jcomp == 1 ? "DeviceGray" : "DeviceRGB");
+                std::ostringstream xobj;
+                xobj << "<< /Type /XObject /Subtype /Image /Width " << jw
+                     << " /Height " << jh
+                     << " /ColorSpace /" << csName
+                     << " /BitsPerComponent 8 /Filter /DCTDecode /Length " << ai->second.size()
+                     << " >>\nstream\n" << ai->second << "\nendstream";
+                int id = static_cast<int>(objects.size()) + 1;
+                objects.push_back(xobj.str());
+                embeddedXObjIds[assetPath] = id;
+                ++reportOut.embeddedImageCount;
+                return id;
+            }
+        }
+        return 0;
+    };
 
     std::vector<int> pageObjIds;
     pageObjIds.reserve(doc.pages.size());
@@ -353,7 +525,6 @@ std::string CmykPdfWriter::exportDocumentBytes(
         cs << std::fixed << std::setprecision(3);
         cs << "q\n";
 
-        // White sheet inside bleed
         setFillCmyk(cs, 0.0, 0.0, 0.0, 0.0);
         cs << boxes.bleedX0 << ' ' << boxes.bleedY0 << ' '
            << (boxes.bleedX1 - boxes.bleedX0) << ' ' << (boxes.bleedY1 - boxes.bleedY0) << " re f\n";
@@ -368,6 +539,7 @@ std::string CmykPdfWriter::exportDocumentBytes(
                   });
 
         const calendar::MonthGrid* month = findMonthForPage(page, calendar);
+        std::map<std::string, int> pageXObjects;
 
         for (const auto* obj : sorted) {
             double x = document::umToMm(obj->bounds.x);
@@ -395,21 +567,43 @@ std::string CmykPdfWriter::exportDocumentBytes(
                     break;
                 case document::ObjectKind::Text:
                 case document::ObjectKind::VariableText: {
+                    auto metaGet = [&](const std::string& k, const std::string& def) {
+                        auto itM = obj->metadata.find(k);
+                        return (itM != obj->metadata.end() && !itM->second.empty()) ? itM->second : def;
+                    };
+                    bool isBold = (obj->variableKey == "company_name") || metaGet("fontBold", "0") == "1";
+                    bool isItalic = metaGet("fontItalic", "0") == "1";
+                    const char* fn = (isBold && isItalic) ? "F4" : (isBold ? "F2" : (isItalic ? "F3" : "F1"));
                     setFillCmyk(cs, fc.c, fc.m, fc.y, fc.k);
                     double fpt = std::max(6.0, mmToPt(h * 0.52));
-                    const char* fn = (obj->variableKey == "company_name") ? "F2" : "F1";
-                    drawText(cs, fn, fpt, co.x(x), co.yTop(y + h * 0.72), obj->text);
+                    std::string alignStr = metaGet("textAlign", "left");
+                    double txMm = x;
+                    if (alignStr == "center") txMm = x + w * 0.5 - (obj->text.size() * h * 0.12);
+                    else if (alignStr == "right") txMm = x + w - (obj->text.size() * h * 0.24);
+                    drawText(cs, fn, fpt, co.x(std::max(x, txMm)), co.yTop(y + h * 0.72), obj->text);
                     break;
                 }
-                case document::ObjectKind::Image:
-                    setFillCmyk(cs, 0.06, 0.03, 0.0, 0.08);
-                    setStrokeCmyk(cs, 0.15, 0.08, 0.0, 0.25);
-                    cs << "[3 2] 0 d 0.6 w\n";
-                    cs << co.x(x) << ' ' << co.yRect(y, h) << ' ' << mmToPt(w) << ' ' << mmToPt(h) << " re B\n";
-                    cs << "[] 0 d\n";
+                case document::ObjectKind::Image: {
+                    int xObjId = ensureImageXObject(obj->assetPath);
+                    if (xObjId > 0) {
+                        std::string imName = "Im" + std::to_string(pageXObjects.size() + 1);
+                        pageXObjects[imName] = xObjId;
+                        cs << "q " << mmToPt(w) << " 0 0 " << mmToPt(h) << ' '
+                           << co.x(x) << ' ' << co.yRect(y, h) << " cm /" << imName << " Do Q\n";
+                    } else {
+                        setFillCmyk(cs, 0.06, 0.03, 0.0, 0.08);
+                        setStrokeCmyk(cs, 0.15, 0.08, 0.0, 0.25);
+                        cs << "[3 2] 0 d 0.6 w\n";
+                        cs << co.x(x) << ' ' << co.yRect(y, h) << ' ' << mmToPt(w) << ' ' << mmToPt(h) << " re B\n";
+                        cs << "[] 0 d\n";
+                    }
                     break;
+                }
                 case document::ObjectKind::CalendarGrid:
                     if (month) drawCalendarGridPdf(cs, co, x, y, w, h, *month, opts, fc);
+                    break;
+                case document::ObjectKind::Legend:
+                    drawLegendPdf(cs, co, x, y, w, h, obj->id == "cover-holidays", calendar, month);
                     break;
                 case document::ObjectKind::FinishingMark:
                     if (opts.includeBindingMarks) {
@@ -450,6 +644,15 @@ std::string CmykPdfWriter::exportDocumentBytes(
         int pageObjId = static_cast<int>(objects.size()) + 1;
         pageObjIds.push_back(pageObjId);
 
+        std::ostringstream xobjRes;
+        if (!pageXObjects.empty()) {
+            xobjRes << " /XObject << ";
+            for (const auto& [name, id] : pageXObjects) {
+                xobjRes << '/' << name << ' ' << id << " 0 R ";
+            }
+            xobjRes << ">>";
+        }
+
         std::ostringstream pageObj;
         pageObj << std::fixed << std::setprecision(3)
                 << "<< /Type /Page /Parent 2 0 R\n"
@@ -458,7 +661,7 @@ std::string CmykPdfWriter::exportDocumentBytes(
                 << boxes.bleedX1 << ' ' << boxes.bleedY1 << "]\n"
                 << "   /TrimBox [" << boxes.trimX0 << ' ' << boxes.trimY0 << ' '
                 << boxes.trimX1 << ' ' << boxes.trimY1 << "]\n"
-                << "   /Resources << /Font << /F1 3 0 R /F2 4 0 R >> >>\n"
+                << "   /Resources << /Font << /F1 3 0 R /F2 4 0 R /F3 5 0 R /F4 6 0 R >>" << xobjRes.str() << " >>\n"
                 << "   /Contents " << contentObjId << " 0 R\n>>";
         objects.push_back(pageObj.str());
     }
@@ -471,6 +674,8 @@ std::string CmykPdfWriter::exportDocumentBytes(
     objects[1] = kids.str();
     objects[2] = "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>";
     objects[3] = "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>";
+    objects[4] = "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Oblique /Encoding /WinAnsiEncoding >>";
+    objects[5] = "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-BoldOblique /Encoding /WinAnsiEncoding >>";
 
     std::ostringstream pdf;
     pdf << "%PDF-1.6\n%\xE2\xE3\xCF\xD3\n";

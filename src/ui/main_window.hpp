@@ -63,6 +63,7 @@ private:
     void duplicateSelectedObject();
     void deleteSelectedObject();
     void alignSelected(int mode);
+    void distributeSelected(bool horizontal);
     void reorderSelected(bool toFront);
     void insertModule(const QString& moduleId);
     void updateStatusBar();

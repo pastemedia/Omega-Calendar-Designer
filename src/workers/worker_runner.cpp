@@ -11,9 +11,49 @@
 #include <sys/types.h>
 #include <sys/wait.h>
 #include <unistd.h>
+#elif defined(_WIN32)
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
 #endif
 
 namespace omega::workers {
+
+#if defined(_WIN32)
+namespace {
+std::wstring utf8ToWide(const std::string& s) {
+    if (s.empty()) return {};
+    int len = MultiByteToWideChar(CP_UTF8, 0, s.c_str(), static_cast<int>(s.size()), nullptr, 0);
+    std::wstring w(static_cast<size_t>(len), L'\0');
+    MultiByteToWideChar(CP_UTF8, 0, s.c_str(), static_cast<int>(s.size()), w.data(), len);
+    return w;
+}
+
+std::wstring quoteWinArg(const std::wstring& arg) {
+    if (arg.find_first_of(L" \t\n\v\"") == std::wstring::npos && !arg.empty()) return arg;
+    std::wstring out = L"\"";
+    for (wchar_t ch : arg) {
+        if (ch == L'"') out += L"\\\"";
+        else out.push_back(ch);
+    }
+    out.push_back(L'"');
+    return out;
+}
+
+void drainWinPipe(HANDLE pipe, std::string& dst) {
+    DWORD avail = 0;
+    char buf[4096];
+    while (PeekNamedPipe(pipe, nullptr, 0, nullptr, &avail, nullptr) && avail > 0) {
+        DWORD toRead = (avail < sizeof(buf)) ? avail : static_cast<DWORD>(sizeof(buf));
+        DWORD readBytes = 0;
+        if (ReadFile(pipe, buf, toRead, &readBytes, nullptr) && readBytes > 0) {
+            dst.append(buf, static_cast<size_t>(readBytes));
+        } else {
+            break;
+        }
+    }
+}
+} // namespace
+#endif
 
 bool WorkerRunner::probeExecutable(const std::string& path) {
     if (path.empty()) return false;
@@ -123,9 +163,80 @@ WorkerResult WorkerRunner::run(const WorkerSpec& spec, const std::vector<std::st
     if (WIFEXITED(status)) res.exitCode = WEXITSTATUS(status);
     else if (WIFSIGNALED(status)) res.exitCode = 128 + WTERMSIG(status);
     return res;
+#elif defined(_WIN32)
+    SECURITY_ATTRIBUTES sa{};
+    sa.nLength = sizeof(sa);
+    sa.bInheritHandle = TRUE;
+
+    HANDLE outRead = nullptr, outWrite = nullptr;
+    HANDLE errRead = nullptr, errWrite = nullptr;
+    if (!CreatePipe(&outRead, &outWrite, &sa, 0) || !CreatePipe(&errRead, &errWrite, &sa, 0)) {
+        if (outRead) CloseHandle(outRead);
+        if (outWrite) CloseHandle(outWrite);
+        if (errRead) CloseHandle(errRead);
+        if (errWrite) CloseHandle(errWrite);
+        return describeUnavailable(spec, "CreatePipe failed");
+    }
+    SetHandleInformation(outRead, HANDLE_FLAG_INHERIT, 0);
+    SetHandleInformation(errRead, HANDLE_FLAG_INHERIT, 0);
+
+    STARTUPINFOW si{};
+    si.cb = sizeof(si);
+    si.dwFlags = STARTF_USESTDHANDLES;
+    si.hStdOutput = outWrite;
+    si.hStdError = errWrite;
+    si.hStdInput = GetStdHandle(STD_INPUT_HANDLE);
+
+    std::wstring cmdLine = quoteWinArg(utf8ToWide(spec.executablePath));
+    for (const auto& a : args) {
+        cmdLine += L" " + quoteWinArg(utf8ToWide(a));
+    }
+
+    PROCESS_INFORMATION pi{};
+    BOOL created = CreateProcessW(
+        nullptr, cmdLine.data(), nullptr, nullptr, TRUE,
+        CREATE_NO_WINDOW, nullptr, nullptr, &si, &pi
+    );
+    CloseHandle(outWrite);
+    CloseHandle(errWrite);
+
+    if (!created) {
+        CloseHandle(outRead);
+        CloseHandle(errRead);
+        return describeUnavailable(spec, "CreateProcessW failed");
+    }
+
+    WorkerResult res;
+    res.launched = true;
+    auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(std::max(100, spec.timeoutMs));
+
+    while (true) {
+        drainWinPipe(outRead, res.stdoutLog);
+        drainWinPipe(errRead, res.stderrLog);
+        DWORD wait = WaitForSingleObject(pi.hProcess, 50);
+        if (wait == WAIT_OBJECT_0) break;
+        if (std::chrono::steady_clock::now() >= deadline) {
+            res.timedOut = true;
+            res.error = "Worker timed out after " + std::to_string(spec.timeoutMs) + " ms";
+            TerminateProcess(pi.hProcess, 1);
+            WaitForSingleObject(pi.hProcess, 2000);
+            break;
+        }
+    }
+    drainWinPipe(outRead, res.stdoutLog);
+    drainWinPipe(errRead, res.stderrLog);
+
+    DWORD code = 0;
+    if (GetExitCodeProcess(pi.hProcess, &code)) res.exitCode = static_cast<int>(code);
+
+    CloseHandle(outRead);
+    CloseHandle(errRead);
+    CloseHandle(pi.hProcess);
+    CloseHandle(pi.hThread);
+    return res;
 #else
     (void)args;
-    return describeUnavailable(spec, "Subprocess execution not yet implemented on this platform");
+    return describeUnavailable(spec, "Subprocess execution unsupported on this platform");
 #endif
 }
 

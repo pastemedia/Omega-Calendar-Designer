@@ -1117,6 +1117,18 @@ void CalendarScene::mouseReleaseEvent(QGraphicsSceneMouseEvent* event) {
     updateSelectionOverlay();
 }
 
+QStringList CalendarScene::selectedObjectIds() const {
+    QStringList out;
+    for (auto* item : selectedItems()) {
+        QString oid = item->data(kObjIdRole).toString();
+        if (!oid.isEmpty() && !out.contains(oid)) out.push_back(oid);
+    }
+    if (out.isEmpty() && !selectedObjectId_.isEmpty()) {
+        out.push_back(selectedObjectId_);
+    }
+    return out;
+}
+
 void CalendarScene::contextMenuEvent(QGraphicsSceneContextMenuEvent* event) {
     QGraphicsItem* hit = itemAt(event->scenePos(), QTransform());
     while (hit && hit->data(kObjIdRole).toString().isEmpty()) {

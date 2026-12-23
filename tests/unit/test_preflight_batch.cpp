@@ -99,3 +99,16 @@ OMEGA_TEST(WORKER_runs_subprocess_and_captures_stdout) {
     CHECK(missRes.exitCode == -1);
 }
 
+OMEGA_TEST(WORKER_enforces_subprocess_timeout) {
+#if defined(__unix__) || defined(__APPLE__)
+    if (workers::WorkerRunner::probeExecutable("/bin/sleep")) {
+        workers::WorkerSpec spec{"sleep-probe", "/bin/sleep", 200};
+        auto res = workers::WorkerRunner::run(spec, {"2"});
+        CHECK(res.launched);
+        CHECK(res.timedOut);
+        CHECK(!res.error.empty());
+    }
+#endif
+}
+
+
