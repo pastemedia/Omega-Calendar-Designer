@@ -1,0 +1,115 @@
+cmake_minimum_required(VERSION 3.24)
+
+project(OmegaCalendarStudio
+    VERSION 0.1.0
+    DESCRIPTION "Offline-first desktop calendar designer and print production studio"
+    LANGUAGES CXX
+)
+
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+
+option(OMEGA_BUILD_GUI "Build the Qt 6 Widgets desktop application" OFF)
+option(OMEGA_BUILD_TESTS "Build the unit and acceptance test suite" ON)
+
+find_package(SQLite3 REQUIRED)
+find_package(ZLIB REQUIRED)
+
+function(omega_enable_warnings target_name)
+    if(MSVC)
+        target_compile_options(${target_name} PRIVATE /W4 /utf-8 /permissive-)
+    else()
+        target_compile_options(${target_name} PRIVATE -Wall -Wextra -Wpedantic)
+    endif()
+endfunction()
+
+# Core domain libraries (no QtWidgets dependency)
+add_library(omega_core STATIC
+    src/core/sha256.cpp
+    src/core/json.cpp
+    src/calendar/civil_date.cpp
+    src/localization/locale.cpp
+    src/datasets/csv_parser.cpp
+    src/datasets/dataset_service.cpp
+    src/document/document_model.cpp
+    src/document/template_factory.cpp
+    src/document/ocal_archive.cpp
+    src/export/svg_exporter.cpp
+    src/preflight/preflight_service.cpp
+    src/imposition/imposition_service.cpp
+    src/batch/batch_service.cpp
+    src/workers/worker_runner.cpp
+)
+
+target_include_directories(omega_core PUBLIC
+    ${CMAKE_CURRENT_SOURCE_DIR}/src
+)
+
+target_link_libraries(omega_core PUBLIC
+    SQLite::SQLite3
+    ZLIB::ZLIB
+)
+
+omega_enable_warnings(omega_core)
+
+# Headless CLI utility for calendar auditing, CSV validation, and batch checks
+add_executable(omega-calendar-cli
+    src/cli/main.cpp
+)
+target_link_libraries(omega-calendar-cli PRIVATE omega_core)
+omega_enable_warnings(omega-calendar-cli)
+
+# Optional Qt 6 Widgets desktop shell
+if(OMEGA_BUILD_GUI)
+    find_package(Qt6 REQUIRED COMPONENTS Core Gui Widgets Svg SvgWidgets)
+    set(CMAKE_AUTOMOC ON)
+    set(CMAKE_AUTORCC ON)
+    set(CMAKE_AUTOUIC ON)
+
+    add_executable(omega-calendar-studio
+        src/app/main.cpp
+        src/ui/main_window.cpp
+        src/ui/dialogs.cpp
+        src/canvas/calendar_scene.cpp
+        src/canvas/canvas_view.cpp
+        src/canvas/rulers.cpp
+        src/export/pdf_exporter.cpp
+        src/typography/text_shaper.cpp
+    )
+    target_link_libraries(omega-calendar-studio PRIVATE
+        omega_core
+        Qt6::Core
+        Qt6::Gui
+        Qt6::Widgets
+        Qt6::Svg
+        Qt6::SvgWidgets
+    )
+    if(WIN32)
+        set_target_properties(omega-calendar-studio PROPERTIES WIN32_EXECUTABLE TRUE)
+    endif()
+    omega_enable_warnings(omega-calendar-studio)
+endif()
+
+# Unit & acceptance test suite
+if(OMEGA_BUILD_TESTS)
+    enable_testing()
+
+    add_executable(omega_tests
+        tests/unit/test_main.cpp
+        tests/unit/test_calendar.cpp
+        tests/unit/test_localization.cpp
+        tests/unit/test_csv_datasets.cpp
+        tests/unit/test_document_ocal.cpp
+        tests/unit/test_preflight_batch.cpp
+        tests/unit/test_export_templates.cpp
+    )
+    target_link_libraries(omega_tests PRIVATE omega_core)
+    target_include_directories(omega_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/tests/unit)
+    target_compile_definitions(omega_tests PRIVATE
+        OMEGA_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}"
+    )
+    omega_enable_warnings(omega_tests)
+
+    add_test(NAME omega_unit_tests COMMAND omega_tests)
+endif()

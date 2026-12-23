@@ -1,0 +1,366 @@
+﻿Date,Month,Day,Weekday_English,Weekday_Meitei_Mayek,Weekday_Bengali,Thaban_English,Thaban_Meitei_Mayek,Thaban_Bengali,Lunar_Event,Calendar_Observance
+2027-01-01,January,1,Friday,ꯏꯔꯥꯏ,ইরাই,Poinu 24,ꯄꯣꯏꯅꯨ ꯲꯴,পোইনু ২৪,,New Year / Chahi Houba Numit
+2027-01-02,January,2,Saturday,ꯊꯥꯡꯖ,থাংজ,Poinu 25,ꯄꯣꯏꯅꯨ ꯲꯵,পোইনু ২৫,,
+2027-01-03,January,3,Sunday,ꯅꯣꯡꯃꯥꯏꯖꯤꯡ,নোংমাইজিং,Poinu 26,ꯄꯣꯏꯅꯨ ꯲꯶,পোইনু ২৬,Ekadashi,
+2027-01-04,January,4,Monday,ꯅꯤꯡꯊꯧꯀꯥꯕ,নিংথৌকাবা,Poinu 27,ꯄꯣꯏꯅꯨ ꯲꯷,পোইনু ২৭,,
+2027-01-05,January,5,Tuesday,ꯂꯩꯄꯥꯛꯄꯣꯛꯄ,লৈপাকপোকপা,Poinu 28,ꯄꯣꯏꯅꯨ ꯲꯸,পোইনু ২৮,,
+2027-01-06,January,6,Wednesday,ꯌꯨꯝꯁꯀꯩꯁ,য়ুমশকৈশা,Poinu 29,ꯄꯣꯏꯅꯨ ꯲꯹,পোইনু ২৯,,
+2027-01-07,January,7,Thursday,ꯁꯒꯣꯜꯁꯦꯜ,শগোলশেল,Poinu 30,ꯄꯣꯏꯅꯨ ꯳꯰,পোইনু ৩০,Thashi (New Moon),
+2027-01-08,January,8,Friday,ꯏꯔꯥꯏ,ইরাই,Wakching 1,ꯋꯥꯛꯆꯤꯡ ꯱,ৱাকচিং ১,,
+2027-01-09,January,9,Saturday,ꯊꯥꯡꯖ,থাংজ,Wakching 2,ꯋꯥꯛꯆꯤꯡ ꯲,ৱাকচিং ২,,Maharaj Gambhir Singh Death Anniversary
+2027-01-10,January,10,Sunday,ꯅꯣꯡꯃꯥꯏꯖꯤꯡ,নোংমাইজিং,Wakching 2,ꯋꯥꯛꯆꯤꯡ ꯲,ৱাকচিং ২,,
+2027-01-11,January,11,Monday,ꯅꯤꯡꯊꯧꯀꯥꯕ,নিংথৌকাবা,Wakching 3,ꯋꯥꯛꯆꯤꯡ ꯳,ৱাকচিং ৩,,
+2027-01-12,January,12,Tuesday,ꯂꯩꯄꯥꯛꯄꯣꯛꯄ,লৈপাকপোকপা,Wakching 4,ꯋꯥꯛꯆꯤꯡ ꯴,ৱাকচিং ৪,,
+2027-01-13,January,13,Wednesday,ꯌꯨꯝꯁꯀꯩꯁ,য়ুমশকৈশা,Wakching 5,ꯋꯥꯛꯆꯤꯡ ꯵,ৱাকচিং ৫,,
+2027-01-14,January,14,Thursday,ꯁꯒꯣꯜꯁꯦꯜ,শগোলশেল,Wakching 6,ꯋꯥꯛꯆꯤꯡ ꯶,ৱাকচিং ৬,,Makar Sankranti / Drivers' Day
+2027-01-15,January,15,Friday,ꯏꯔꯥꯏ,ইরাই,Wakching 7,ꯋꯥꯛꯆꯤꯡ ꯷,ৱাকচিং ৭,,
+2027-01-16,January,16,Saturday,ꯊꯥꯡꯖ,থাংজ,Wakching 8,ꯋꯥꯛꯆꯤꯡ ꯸,ৱাকচিং ৮,,
+2027-01-17,January,17,Sunday,ꯅꯣꯡꯃꯥꯏꯖꯤꯡ,নোংমাইজিং,Wakching 9,ꯋꯥꯛꯆꯤꯡ ꯹,ৱাকচিং ৯,,
+2027-01-18,January,18,Monday,ꯅꯤꯡꯊꯧꯀꯥꯕ,নিংথৌকাবা,Wakching 10,ꯋꯥꯛꯆꯤꯡ ꯱꯰,ৱাকচিং ১০,,
+2027-01-19,January,19,Tuesday,ꯂꯩꯄꯥꯛꯄꯣꯛꯄ,লৈপাকপোকপা,Wakching 11/12,ꯋꯥꯛꯆꯤꯡ ꯱꯱/꯱꯲,ৱাকচিং ১১।১২,Ekadashi,Imoinu Iratpa
+2027-01-20,January,20,Wednesday,ꯌꯨꯝꯁꯀꯩꯁ,য়ুমশকৈশা,Wakching 13,ꯋꯥꯛꯆꯤꯡ ꯱꯳,ৱাকচিং ১৩,,Gaan-Ngai
+2027-01-21,January,21,Thursday,ꯁꯒꯣꯜꯁꯦꯜ,শগোলশেল,Wakching 14,ꯋꯥꯛꯆꯤꯡ ꯱꯴,ৱাকচিং ১৪,,Statehood Day
+2027-01-22,January,22,Friday,ꯏꯔꯥꯏ,ইরাই,Wakching 15,ꯋꯥꯛꯆꯤꯡ ꯱꯵,ৱাকচিং ১৫,Purnima (Full Moon),Nungthung Iruppa
+2027-01-23,January,23,Saturday,ꯊꯥꯡꯖ,থাংজ,Wakching 16,ꯋꯥꯛꯆꯤꯡ ꯱꯶,ৱাকচিং ১৬,,
+2027-01-24,January,24,Sunday,ꯅꯣꯡꯃꯥꯏꯖꯤꯡ,নোংমাইজিং,Wakching 17,ꯋꯥꯛꯆꯤꯡ ꯱꯷,ৱাকচিং ১৭,,
+2027-01-25,January,25,Monday,ꯅꯤꯡꯊꯧꯀꯥꯕ,নিংথৌকাবা,Wakching 18/19,ꯋꯥꯛꯆꯤꯡ ꯱꯸/꯱꯹,ৱাকচিং ১৮।১৯,,International Day of Clean Energy
+2027-01-26,January,26,Tuesday,ꯂꯩꯄꯥꯛꯄꯣꯛꯄ,লৈপাকপোকপা,Wakching 20,ꯋꯥꯛꯆꯤꯡ ꯲꯰,ৱাকচিং ২০,,Republic Day
+2027-01-27,January,27,Wednesday,ꯌꯨꯝꯁꯀꯩꯁ,য়ুমশকৈশা,Wakching 21,ꯋꯥꯛꯆꯤꯡ ꯲꯱,ৱাকচিং ২১,,
+2027-01-28,January,28,Thursday,ꯁꯒꯣꯜꯁꯦꯜ,শগোলশেল,Wakching 22,ꯋꯥꯛꯆꯤꯡ ꯲꯲,ৱাকচিং ২২,,
+2027-01-29,January,29,Friday,ꯏꯔꯥꯏ,ইরাই,Wakching 23,ꯋꯥꯛꯆꯤꯡ ꯲꯳,ৱাকচিং ২৩,,
+2027-01-30,January,30,Saturday,ꯊꯥꯡꯖ,থাংজ,Wakching 24,ꯋꯥꯛꯆꯤꯡ ꯲꯴,ৱাকচিং ২৪,,
+2027-01-31,January,31,Sunday,ꯅꯣꯡꯃꯥꯏꯖꯤꯡ,নোংমাইজিং,Wakching 24,ꯋꯥꯛꯆꯤꯡ ꯲꯴,ৱাকচিং ২৪,,
+2027-02-01,February,1,Monday,ꯅꯤꯡꯊꯧꯀꯥꯕ,নিংথৌকাবা,Wakching 25,ꯋꯥꯛꯆꯤꯡ ꯲꯵,ৱাকচিং ২৫,,
+2027-02-02,February,2,Tuesday,ꯂꯩꯄꯥꯛꯄꯣꯛꯄ,লৈপাকপোকপা,Wakching 26,ꯋꯥꯛꯆꯤꯡ ꯲꯶,ৱাকচিং ২৬,Ekadashi,World Wetlands Day
+2027-02-03,February,3,Wednesday,ꯌꯨꯝꯁꯀꯩꯁ,য়ুমশকৈশা,Wakching 27,ꯋꯥꯛꯆꯤꯡ ꯲꯷,ৱাকচিং ২৭,,
+2027-02-04,February,4,Thursday,ꯁꯒꯣꯜꯁꯦꯜ,শগোলশেল,Wakching 28,ꯋꯥꯛꯆꯤꯡ ꯲꯸,ৱাকচিং ২৮,,
+2027-02-05,February,5,Friday,ꯏꯔꯥꯏ,ইরাই,Wakching 29,ꯋꯥꯛꯆꯤꯡ ꯲꯹,ৱাকচিং ২৯,,
+2027-02-06,February,6,Saturday,ꯊꯥꯡꯖ,থাংজ,Wakching 30,ꯋꯥꯛꯆꯤꯡ ꯳꯰,ৱাকচিং ৩০,Thashi (New Moon),Surya Grahan (Uroi)
+2027-02-07,February,7,Sunday,ꯅꯣꯡꯃꯥꯏꯖꯤꯡ,নোংমাইজিং,Phairen 1,ꯐꯥꯏꯔꯦꯟ ꯱,ফাইরেন ১,,
+2027-02-08,February,8,Monday,ꯅꯤꯡꯊꯧꯀꯥꯕ,নিংথৌকাবা,Phairen 2,ꯐꯥꯏꯔꯦꯟ ꯲,ফাইরেন ২,,
+2027-02-09,February,9,Tuesday,ꯂꯩꯄꯥꯛꯄꯣꯛꯄ,লৈপাকপোকপা,Phairen 3,ꯐꯥꯏꯔꯦꯟ ꯳,ফাইরেন ৩,,Ramzan Houba
+2027-02-10,February,10,Wednesday,ꯌꯨꯝꯁꯀꯩꯁ,য়ুমশকৈশা,Phairen 4,ꯐꯥꯏꯔꯦꯟ ꯴,ফাইরেন ৪,,
+2027-02-11,February,11,Thursday,ꯁꯒꯣꯜꯁꯦꯜ,শগোলশেল,Phairen 5,ꯐꯥꯏꯔꯦꯟ ꯵,ফাইরেন ৫,,Sri Saraswati Puja / Phairen Panchami
+2027-02-12,February,12,Friday,ꯏꯔꯥꯏ,ইরাই,Phairen 6,ꯐꯥꯏꯔꯦꯟ ꯶,ফাইরেন ৬,,
+2027-02-13,February,13,Saturday,ꯊꯥꯡꯖ,থাংজ,Phairen 7,ꯐꯥꯏꯔꯦꯟ ꯷,ফাইরেন ৭,,
+2027-02-14,February,14,Sunday,ꯅꯣꯡꯃꯥꯏꯖꯤꯡ,নোংমাইজিং,Phairen 8,ꯐꯥꯏꯔꯦꯟ ꯸,ফাইরেন ৮,,Valentine's Day
+2027-02-15,February,15,Monday,ꯅꯤꯡꯊꯧꯀꯥꯕ,নিংথৌকাবা,Phairen 9,ꯐꯥꯏꯔꯦꯟ ꯹,ফাইরেন ৯,,Lui-Ngai-Ni
+2027-02-16,February,16,Tuesday,ꯂꯩꯄꯥꯛꯄꯣꯛꯄ,লৈপাকপোকপা,Phairen 10,ꯐꯥꯏꯔꯦꯟ ꯱꯰,ফাইরেন ১০,,
+2027-02-17,February,17,Wednesday,ꯌꯨꯝꯁꯀꯩꯁ,য়ুমশকৈশা,Phairen 11,ꯐꯥꯏꯔꯦꯟ ꯱꯱,ফাইরেন ১১,Ekadashi,
+2027-02-18,February,18,Thursday,ꯁꯒꯣꯜꯁꯦꯜ,শগোলশেল,Phairen 12,ꯐꯥꯏꯔꯦꯟ ꯱꯲,ফাইরেন ১২,,
+2027-02-19,February,19,Friday,ꯏꯔꯥꯏ,ইরাই,Phairen 13,ꯐꯥꯏꯔꯦꯟ ꯱꯳,ফাইরেন ১৩,,Sri Nityananda Janma
+2027-02-20,February,20,Saturday,ꯊꯥꯡꯖ,থাংজ,Phairen 14/15,ꯐꯥꯏꯔꯦꯟ ꯱꯴/꯱꯵,ফাইরেন ১৪।১৫,Purnima (Full Moon),
+2027-02-21,February,21,Sunday,ꯅꯣꯡꯃꯥꯏꯖꯤꯡ,নোংমাইজিং,Phairen 16,ꯐꯥꯏꯔꯦꯟ ꯱꯶,ফাইরেন ১৬,,
+2027-02-22,February,22,Monday,ꯅꯤꯡꯊꯧꯀꯥꯕ,নিংথৌকাবা,Phairen 17,ꯐꯥꯏꯔꯦꯟ ꯱꯷,ফাইরেন ১৭,,
+2027-02-23,February,23,Tuesday,ꯂꯩꯄꯥꯛꯄꯣꯛꯄ,লৈপাকপোকপা,Phairen 18,ꯐꯥꯏꯔꯦꯟ ꯱꯸,ফাইরেন ১৮,,
+2027-02-24,February,24,Wednesday,ꯌꯨꯝꯁꯀꯩꯁ,য়ুমশকৈশা,Phairen 19,ꯐꯥꯏꯔꯦꯟ ꯱꯹,ফাইরেন ১৯,,
+2027-02-25,February,25,Thursday,ꯁꯒꯣꯜꯁꯦꯜ,শগোলশেল,Phairen 20,ꯐꯥꯏꯔꯦꯟ ꯲꯰,ফাইরেন ২০,,Players' Day (Shannaroishingi Numit)
+2027-02-26,February,26,Friday,ꯏꯔꯥꯏ,ইরাই,Phairen 21,ꯐꯥꯏꯔꯦꯟ ꯲꯱,ফাইরেন ২১,,
+2027-02-27,February,27,Saturday,ꯊꯥꯡꯖ,থাংজ,Phairen 22,ꯐꯥꯏꯔꯦꯟ ꯲꯲,ফাইরেন ২২,,
+2027-02-28,February,28,Sunday,ꯅꯣꯡꯃꯥꯏꯖꯤꯡ,নোংমাইজিং,Phairen 23,ꯐꯥꯏꯔꯦꯟ ꯲꯳,ফাইরেন ২৩,,
+2027-03-01,March,1,Monday,ꯅꯤꯡꯊꯧꯀꯥꯕ,নিংথৌকাবা,Phairen 24,ꯐꯥꯏꯔꯦꯟ ꯲꯴,ফাইরেন ২৪,,
+2027-03-02,March,2,Tuesday,ꯂꯩꯄꯥꯛꯄꯣꯛꯄ,লৈপাকপোকপা,Phairen 25,ꯐꯥꯏꯔꯦꯟ ꯲꯵,ফাইরেন ২৫,,
+2027-03-03,March,3,Wednesday,ꯌꯨꯝꯁꯀꯩꯁ,য়ুমশকৈশা,Phairen 26,ꯐꯥꯏꯔꯦꯟ ꯲꯶,ফাইরেন ২৬,,World Wildlife Day
+2027-03-04,March,4,Thursday,ꯁꯒꯣꯜꯁꯦꯜ,শগোলশেল,Phairen 26,ꯐꯥꯏꯔꯦꯟ ꯲꯶,ফাইরেন ২৬,Ekadashi,
+2027-03-05,March,5,Friday,ꯏꯔꯥꯏ,ইরাই,Phairen 27,ꯐꯥꯏꯔꯦꯟ ꯲꯷,ফাইরেন ২৭,,
+2027-03-06,March,6,Saturday,ꯊꯥꯡꯖ,থাংজ,Phairen 28,ꯐꯥꯏꯔꯦꯟ ꯲꯸,ফাইরেন ২৮,,
+2027-03-07,March,7,Sunday,ꯅꯣꯡꯃꯥꯏꯖꯤꯡ,নোংমাইজিং,Phairen 29,ꯐꯥꯏꯔꯦꯟ ꯲꯹,ফাইরেন ২৯,,Mahashivaratri
+2027-03-08,March,8,Monday,ꯅꯤꯡꯊꯧꯀꯥꯕ,নিংথৌকাবা,Phairen 30,ꯐꯥꯏꯔꯦꯟ ꯳꯰,ফাইরেন ৩০,Thashi (New Moon),Mauni Snan
+2027-03-09,March,9,Tuesday,ꯂꯩꯄꯥꯛꯄꯣꯛꯄ,লৈপাকপোকপা,Lamta 1,ꯂꯝꯇꯥ ꯱,লমতা ১,,
+2027-03-10,March,10,Wednesday,ꯌꯨꯝꯁꯀꯩꯁ,য়ুমশকৈশা,Lamta 2,ꯂꯝꯇꯥ ꯲,লমতা ২,,Id-ul-Fitr
+2027-03-11,March,11,Thursday,ꯁꯒꯣꯜꯁꯦꯜ,শগোলশেল,Lamta 3,ꯂꯝꯇꯥ ꯳,লমতা ৩,,
+2027-03-12,March,12,Friday,ꯏꯔꯥꯏ,ইরাই,Lamta 4,ꯂꯝꯇꯥ ꯴,লমতা ৪,,
+2027-03-13,March,13,Saturday,ꯊꯥꯡꯖ,থাংজ,Lamta 5,ꯂꯝꯇꯥ ꯵,লমতা ৫,,Saroi Khangba Houba
+2027-03-14,March,14,Sunday,ꯅꯣꯡꯃꯥꯏꯖꯤꯡ,নোংমাইজিং,Lamta 6,ꯂꯝꯇꯥ ꯶,লমতা ৬,,International Day of Action for Rivers
+2027-03-15,March,15,Monday,ꯅꯤꯡꯊꯧꯀꯥꯕ,নিংথৌকাবা,Lamta 7,ꯂꯝꯇꯥ ꯷,লমতা ৭,,
+2027-03-16,March,16,Tuesday,ꯂꯩꯄꯥꯛꯄꯣꯛꯄ,লৈপাকপোকপা,Lamta 8,ꯂꯝꯇꯥ ꯸,লমতা ৮,,
+2027-03-17,March,17,Wednesday,ꯌꯨꯝꯁꯀꯩꯁ,য়ুমশকৈশা,Lamta 9/10,ꯂꯝꯇꯥ ꯹/꯱꯰,লমতা ৯।১০,,
+2027-03-18,March,18,Thursday,ꯁꯒꯣꯜꯁꯦꯜ,শগোলশেল,Lamta 11,ꯂꯝꯇꯥ ꯱꯱,লমতা ১১,Ekadashi,
+2027-03-19,March,19,Friday,ꯏꯔꯥꯏ,ইরাই,Lamta 12,ꯂꯝꯇꯥ ꯱꯲,লমতা ১২,,
+2027-03-20,March,20,Saturday,ꯊꯥꯡꯖ,থাংজ,Lamta 13,ꯂꯝꯇꯥ ꯱꯳,লমতা ১৩,,
+2027-03-21,March,21,Sunday,ꯅꯣꯡꯃꯥꯏꯖꯤꯡ,নোংমাইজিং,Lamta 14,ꯂꯝꯇꯥ ꯱꯴,লমতা ১৪,,
+2027-03-22,March,22,Monday,ꯅꯤꯡꯊꯧꯀꯥꯕ,নিংথৌকাবা,Lamta 15,ꯂꯝꯇꯥ ꯱꯵,লমতা ১৫,Purnima (Full Moon),Yaoshang / World Water Day
+2027-03-23,March,23,Tuesday,ꯂꯩꯄꯥꯛꯄꯣꯛꯄ,লৈপাকপোকপা,Lamta 16,ꯂꯝꯇꯥ ꯱꯶,লমতা ১৬,,Pechkari / World Climate Day
+2027-03-24,March,24,Wednesday,ꯌꯨꯝꯁꯀꯩꯁ,য়ুমশকৈশা,Lamta 17,ꯂꯝꯇꯥ ꯱꯷,লমতা ১৭,,World TB Day
+2027-03-25,March,25,Thursday,ꯁꯒꯣꯜꯁꯦꯜ,শগোলশেল,Lamta 18,ꯂꯝꯇꯥ ꯱꯸,লমতা ১৮,,
+2027-03-26,March,26,Friday,ꯏꯔꯥꯏ,ইরাই,Lamta 19,ꯂꯝꯇꯥ ꯱꯹,লমতা ১৯,,Good Friday
+2027-03-27,March,27,Saturday,ꯊꯥꯡꯖ,থাংজ,Lamta 20,ꯂꯝꯇꯥ ꯲꯰,লমতা ২০,,Govindajee Halangkar
+2027-03-28,March,28,Sunday,ꯅꯣꯡꯃꯥꯏꯖꯤꯡ,নোংমাইজিং,Lamta 21,ꯂꯝꯇꯥ ꯲꯱,লমতা ২১,,Easter Sunday
+2027-03-29,March,29,Monday,ꯅꯤꯡꯊꯧꯀꯥꯕ,নিংথৌকাবা,Lamta 22,ꯂꯝꯇꯥ ꯲꯲,লমতা ২২,,
+2027-03-30,March,30,Tuesday,ꯂꯩꯄꯥꯛꯄꯣꯛꯄ,লৈপাকপোকপা,Lamta 23,ꯂꯝꯇꯥ ꯲꯳,লমতা ২৩,,
+2027-03-31,March,31,Wednesday,ꯌꯨꯝꯁꯀꯩꯁ,য়ুমশকৈশা,Lamta 24,ꯂꯝꯇꯥ ꯲꯴,লমতা ২৪,,
+2027-04-01,April,1,Thursday,ꯁꯒꯣꯜꯁꯦꯜ,শগোলশেল,Lamta 25,ꯂꯝꯇꯥ ꯲꯵,লমতা ২৫,,Bank Holiday
+2027-04-02,April,2,Friday,ꯏꯔꯥꯏ,ইরাই,Lamta 26,ꯂꯝꯇꯥ ꯲꯶,লমতা ২৬,Ekadashi,
+2027-04-03,April,3,Saturday,ꯊꯥꯡꯖ,থাংজ,Lamta 27,ꯂꯝꯇꯥ ꯲꯷,লমতা ২৭,,
+2027-04-04,April,4,Sunday,ꯅꯣꯡꯃꯥꯏꯖꯤꯡ,নোংমাইজিং,Lamta 28,ꯂꯝꯇꯥ ꯲꯸,লমতা ২৮,,
+2027-04-05,April,5,Monday,ꯅꯤꯡꯊꯧꯀꯥꯕ,নিংথৌকাবা,Lamta 28,ꯂꯝꯇꯥ ꯲꯸,লমতা ২৮,,Baruni Snan / Chingoi Iruppa
+2027-04-06,April,6,Tuesday,ꯂꯩꯄꯥꯛꯄꯣꯛꯄ,লৈপাকপোকপা,Lamta 29,ꯂꯝꯇꯥ ꯲꯹,লমতা ২৯,,
+2027-04-07,April,7,Wednesday,ꯌꯨꯝꯁꯀꯩꯁ,য়ুমশকৈশা,Lamta 30 / Sajibu 1,ꯂꯝꯇꯥ ꯳꯰/ꯁꯖꯤꯕꯨ ꯱,লমতা ৩০।শজিবু ১,Thashi (New Moon),Sajibu Cheiraoba / World Health Day
+2027-04-08,April,8,Thursday,ꯁꯒꯣꯜꯁꯦꯜ,শগোলশেল,Sajibu 2,ꯁꯖꯤꯕꯨ ꯲,শজিবু ২,,
+2027-04-09,April,9,Friday,ꯏꯔꯥꯏ,ইরাই,Sajibu 3,ꯁꯖꯤꯕꯨ ꯳,শজিবু ৩,,
+2027-04-10,April,10,Saturday,ꯊꯥꯡꯖ,থাংজ,Sajibu 4,ꯁꯖꯤꯕꯨ ꯴,শজিবু ৪,,
+2027-04-11,April,11,Sunday,ꯅꯣꯡꯃꯥꯏꯖꯤꯡ,নোংমাইজিং,Sajibu 5,ꯁꯖꯤꯕꯨ ꯵,শজিবু ৫,,Maharaj Narsingh Death Anniversary
+2027-04-12,April,12,Monday,ꯅꯤꯡꯊꯧꯀꯥꯕ,নিংথৌকাবা,Sajibu 6,ꯁꯖꯤꯕꯨ ꯶,শজিবু ৬,,
+2027-04-13,April,13,Tuesday,ꯂꯩꯄꯥꯛꯄꯣꯛꯄ,লৈপাকপোকপা,Sajibu 7,ꯁꯖꯤꯕꯨ ꯷,শজিবু ৭,,
+2027-04-14,April,14,Wednesday,ꯌꯨꯝꯁꯀꯩꯁ,য়ুমশকৈশা,Sajibu 8,ꯁꯖꯤꯕꯨ ꯸,শজিবু ৮,,Goura Cheiraoba
+2027-04-15,April,15,Thursday,ꯁꯒꯣꯜꯁꯦꯜ,শগোলশেল,Sajibu 9,ꯁꯖꯤꯕꯨ ꯹,শজিবু ৯,,Sri Ram Navami
+2027-04-16,April,16,Friday,ꯏꯔꯥꯏ,ইরাই,Sajibu 10,ꯁꯖꯤꯕꯨ ꯱꯰,শজিবু ১০,,
+2027-04-17,April,17,Saturday,ꯊꯥꯡꯖ,থাংজ,Sajibu 11,ꯁꯖꯤꯕꯨ ꯱꯱,শজিবু ১১,Ekadashi,
+2027-04-18,April,18,Sunday,ꯅꯣꯡꯃꯥꯏꯖꯤꯡ,নোংমাইজিং,Sajibu 12,ꯁꯖꯤꯕꯨ ꯱꯲,শজিবু ১২,,
+2027-04-19,April,19,Monday,ꯅꯤꯡꯊꯧꯀꯥꯕ,নিংথৌকাবা,Sajibu 13/14,ꯁꯖꯤꯕꯨ ꯱꯳/꯱꯴,শজিবু ১৩।১৪,,Mahavir Jayanti
+2027-04-20,April,20,Tuesday,ꯂꯩꯄꯥꯛꯄꯣꯛꯄ,লৈপাকপোকপা,Sajibu 15,ꯁꯖꯤꯕꯨ ꯱꯵,শজিবু ১৫,Purnima (Full Moon),
+2027-04-21,April,21,Wednesday,ꯌꯨꯝꯁꯀꯩꯁ,য়ুমশকৈশা,Sajibu 16,ꯁꯖꯤꯕꯨ ꯱꯶,শজিবু ১৬,,
+2027-04-22,April,22,Thursday,ꯁꯒꯣꯜꯁꯦꯜ,শগোলশেল,Sajibu 17,ꯁꯖꯤꯕꯨ ꯱꯷,শজিবু ১৭,,World Earth Day
+2027-04-23,April,23,Friday,ꯏꯔꯥꯏ,ইরাই,Sajibu 18,ꯁꯖꯤꯕꯨ ꯱꯸,শজিবু ১৮,,Khongjom Day
+2027-04-24,April,24,Saturday,ꯊꯥꯡꯖ,থাংজ,Sajibu 19,ꯁꯖꯤꯕꯨ ꯱꯹,শজিবু ১৯,,
+2027-04-25,April,25,Sunday,ꯅꯣꯡꯃꯥꯏꯖꯤꯡ,নোংমাইজিং,Sajibu 19,ꯁꯖꯤꯕꯨ ꯱꯹,শজিবু ১৯,,
+2027-04-26,April,26,Monday,ꯅꯤꯡꯊꯧꯀꯥꯕ,নিংথৌকাবা,Sajibu 20,ꯁꯖꯤꯕꯨ ꯲꯰,শজিবু ২০,,
+2027-04-27,April,27,Tuesday,ꯂꯩꯄꯥꯛꯄꯣꯛꯄ,লৈপাকপোকপা,Sajibu 21,ꯁꯖꯤꯕꯨ ꯲꯱,শজিবু ২১,,
+2027-04-28,April,28,Wednesday,ꯌꯨꯝꯁꯀꯩꯁ,য়ুমশকৈশা,Sajibu 22,ꯁꯖꯤꯕꯨ ꯲꯲,শজিবু ২২,,
+2027-04-29,April,29,Thursday,ꯁꯒꯣꯜꯁꯦꯜ,শগোলশেল,Sajibu 23,ꯁꯖꯤꯕꯨ ꯲꯳,শজিবু ২৩,,
+2027-04-30,April,30,Friday,ꯏꯔꯥꯏ,ইরাই,Sajibu 24,ꯁꯖꯤꯕꯨ ꯲꯴,শজিবু ২৪,,Sri Narsingh Pokpa
+2027-05-01,May,1,Saturday,ꯊꯥꯡꯖ,থাংজ,Sajibu 25,ꯁꯖꯤꯕꯨ ꯲꯵,শজিবু ২৫,,Labour Day
+2027-05-02,May,2,Sunday,ꯅꯣꯡꯃꯥꯏꯖꯤꯡ,নোংমাইজিং,Sajibu 26,ꯁꯖꯤꯕꯨ ꯲꯶,শজিবু ২৬,Ekadashi,
+2027-05-03,May,3,Monday,ꯅꯤꯡꯊꯧꯀꯥꯕ,নিংথৌকাবা,Sajibu 27,ꯁꯖꯤꯕꯨ ꯲꯷,শজিবু ২৭,,
+2027-05-04,May,4,Tuesday,ꯂꯩꯄꯥꯛꯄꯣꯛꯄ,লৈপাকপোকপা,Sajibu 28,ꯁꯖꯤꯕꯨ ꯲꯸,শজিবু ২৮,,
+2027-05-05,May,5,Wednesday,ꯌꯨꯝꯁꯀꯩꯁ,য়ুমশকৈশা,Sajibu 29,ꯁꯖꯤꯕꯨ ꯲꯹,শজিবু ২৯,,
+2027-05-06,May,6,Thursday,ꯁꯒꯣꯜꯁꯦꯜ,শগোলশেল,Sajibu 30,ꯁꯖꯤꯕꯨ ꯳꯰,শজিবু ৩০,Thashi (New Moon),
+2027-05-07,May,7,Friday,ꯏꯔꯥꯏ,ইরাই,Kalen 1,ꯀꯥꯂꯦꯟ ꯱,কালেন ১,,
+2027-05-08,May,8,Saturday,ꯊꯥꯡꯖ,থাংজ,Kalen 2,ꯀꯥꯂꯦꯟ ꯲,কালেন ২,,
+2027-05-09,May,9,Sunday,ꯅꯣꯡꯃꯥꯏꯖꯤꯡ,নোংমাইজিং,Kalen 3,ꯀꯥꯂꯦꯟ ꯳,কালেন ৩,,Mothers' Day
+2027-05-10,May,10,Monday,ꯅꯤꯡꯊꯧꯀꯥꯕ,নিংথৌকাবা,Kalen 4/5,ꯀꯥꯂꯦꯟ ꯴/꯵,কালেন ৪।৫,,
+2027-05-11,May,11,Tuesday,ꯂꯩꯄꯥꯛꯄꯣꯛꯄ,লৈপাকপোকপা,Kalen 6,ꯀꯥꯂꯦꯟ ꯶,কালেন ৬,,
+2027-05-12,May,12,Wednesday,ꯌꯨꯝꯁꯀꯩꯁ,য়ুমশকৈশা,Kalen 7,ꯀꯥꯂꯦꯟ ꯷,কালেন ৭,,
+2027-05-13,May,13,Thursday,ꯁꯒꯣꯜꯁꯦꯜ,শগোলশেল,Kalen 8,ꯀꯥꯂꯦꯟ ꯸,কালেন ৮,,
+2027-05-14,May,14,Friday,ꯏꯔꯥꯏ,ইরাই,Kalen 9,ꯀꯥꯂꯦꯟ ꯹,কালেন ৯,,
+2027-05-15,May,15,Saturday,ꯊꯥꯡꯖ,থাংজ,Kalen 10,ꯀꯥꯂꯦꯟ ꯱꯰,কালেন ১০,,
+2027-05-16,May,16,Sunday,ꯅꯣꯡꯃꯥꯏꯖꯤꯡ,নোংমাইজিং,Kalen 11,ꯀꯥꯂꯦꯟ ꯱꯱,কালেন ১১,Ekadashi,
+2027-05-17,May,17,Monday,ꯅꯤꯡꯊꯧꯀꯥꯕ,নিংথৌকাবা,Kalen 12,ꯀꯥꯂꯦꯟ ꯱꯲,কালেন ১২,,Id-ul-Zuha (Bakrid)
+2027-05-18,May,18,Tuesday,ꯂꯩꯄꯥꯛꯄꯣꯛꯄ,লৈপাকপোকপা,Kalen 13,ꯀꯥꯂꯦꯟ ꯱꯳,কালেন ১৩,,
+2027-05-19,May,19,Wednesday,ꯌꯨꯝꯁꯀꯩꯁ,য়ুমশকৈশা,Kalen 14,ꯀꯥꯂꯦꯟ ꯱꯴,কালেন ১৪,,
+2027-05-20,May,20,Thursday,ꯁꯒꯣꯜꯁꯦꯜ,শগোলশেল,Kalen 15,ꯀꯥꯂꯦꯟ ꯱꯵,কালেন ১৫,Purnima (Full Moon),Jalkeli / Buddha Purnima
+2027-05-21,May,21,Friday,ꯏꯔꯥꯏ,ইরাই,Kalen 16,ꯀꯥꯂꯦꯟ ꯱꯶,কালেন ১৬,,
+2027-05-22,May,22,Saturday,ꯊꯥꯡꯖ,থাংজ,Kalen 17,ꯀꯥꯂꯦꯟ ꯱꯷,কালেন ১৭,,International Day of Biological Diversity
+2027-05-23,May,23,Sunday,ꯅꯣꯡꯃꯥꯏꯖꯤꯡ,নোংমাইজিং,Kalen 18,ꯀꯥꯂꯦꯟ ꯱꯸,কালেন ১৮,,
+2027-05-24,May,24,Monday,ꯅꯤꯡꯊꯧꯀꯥꯕ,নিংথৌকাবা,Kalen 19,ꯀꯥꯂꯦꯟ ꯱꯹,কালেন ১৯,,
+2027-05-25,May,25,Tuesday,ꯂꯩꯄꯥꯛꯄꯣꯛꯄ,লৈপাকপোকপা,Kalen 20,ꯀꯥꯂꯦꯟ ꯲꯰,কালেন ২০,,
+2027-05-26,May,26,Wednesday,ꯌꯨꯝꯁꯀꯩꯁ,য়ুমশকৈশা,Kalen 21,ꯀꯥꯂꯦꯟ ꯲꯱,কালেন ২১,,
+2027-05-27,May,27,Thursday,ꯁꯒꯣꯜꯁꯦꯜ,শগোলশেল,Kalen 22,ꯀꯥꯂꯦꯟ ꯲꯲,কালেন ২২,,
+2027-05-28,May,28,Friday,ꯏꯔꯥꯏ,ইরাই,Kalen 22,ꯀꯥꯂꯦꯟ ꯲꯲,কালেন ২২,,
+2027-05-29,May,29,Saturday,ꯊꯥꯡꯖ,থাংজ,Kalen 23,ꯀꯥꯂꯦꯟ ꯲꯳,কালেন ২৩,,
+2027-05-30,May,30,Sunday,ꯅꯣꯡꯃꯥꯏꯖꯤꯡ,নোংমাইজিং,Kalen 24,ꯀꯥꯂꯦꯟ ꯲꯴,কালেন ২৪,,
+2027-05-31,May,31,Monday,ꯅꯤꯡꯊꯧꯀꯥꯕ,নিংথৌকাবা,Kalen 25,ꯀꯥꯂꯦꯟ ꯲꯵,কালেন ২৫,,Anti Tobacco Day
+2027-06-01,June,1,Tuesday,ꯂꯩꯄꯥꯛꯄꯣꯛꯄ,লৈপাকপোকপা,Kalen 26,ꯀꯥꯂꯦꯟ ꯲꯶,কালেন ২৬,Ekadashi,
+2027-06-02,June,2,Wednesday,ꯌꯨꯝꯁꯀꯩꯁ,য়ুমশকৈশা,Kalen 27,ꯀꯥꯂꯦꯟ ꯲꯷,কালেন ২৭,,
+2027-06-03,June,3,Thursday,ꯁꯒꯣꯜꯁꯦꯜ,শগোলশেল,Kalen 28/29,ꯀꯥꯂꯦꯟ ꯲꯸/꯲꯹,কালেন ২৮।২৯,,Savitri Brata
+2027-06-04,June,4,Friday,ꯏꯔꯥꯏ,ইরাই,Kalen 30,ꯀꯥꯂꯦꯟ ꯳꯰,কালেন ৩০,Thashi (New Moon),
+2027-06-05,June,5,Saturday,ꯊꯥꯡꯖ,থাংজ,Inga 1,ꯏꯉꯥ ꯱,ইঙা ১,,World Environment Day
+2027-06-06,June,6,Sunday,ꯅꯣꯡꯃꯥꯏꯖꯤꯡ,নোংমাইজিং,Inga 2,ꯏꯉꯥ ꯲,ইঙা ২,,
+2027-06-07,June,7,Monday,ꯅꯤꯡꯊꯧꯀꯥꯕ,নিংথৌকাবা,Inga 3,ꯏꯉꯥ ꯳,ইঙা ৩,,
+2027-06-08,June,8,Tuesday,ꯂꯩꯄꯥꯛꯄꯣꯛꯄ,লৈপাকপোকপা,Inga 4,ꯏꯉꯥ ꯴,ইঙা ৪,,World Ocean Day
+2027-06-09,June,9,Wednesday,ꯌꯨꯝꯁꯀꯩꯁ,য়ুমশকৈশা,Inga 5,ꯏꯉꯥ ꯵,ইঙা ৫,,
+2027-06-10,June,10,Thursday,ꯁꯒꯣꯜꯁꯦꯜ,শগোলশেল,Inga 6,ꯏꯉꯥ ꯶,ইঙা ৬,,World Eye Donation Day
+2027-06-11,June,11,Friday,ꯏꯔꯥꯏ,ইরাই,Inga 7/8,ꯏꯉꯥ ꯷/꯸,ইঙা ৭।৮,,
+2027-06-12,June,12,Saturday,ꯊꯥꯡꯖ,থাংজ,Inga 9,ꯏꯉꯥ ꯹,ইঙা ৯,,
+2027-06-13,June,13,Sunday,ꯅꯣꯡꯃꯥꯏꯖꯤꯡ,নোংমাইজিং,Inga 10,ꯏꯉꯥ ꯱꯰,ইঙা ১০,,
+2027-06-14,June,14,Monday,ꯅꯤꯡꯊꯧꯀꯥꯕ,নিংথৌকাবা,Inga 11,ꯏꯉꯥ ꯱꯱,ইঙা ১১,Ekadashi,World Blood Donation Day
+2027-06-15,June,15,Tuesday,ꯂꯩꯄꯥꯛꯄꯣꯛꯄ,লৈপাকপোকপা,Inga 12,ꯏꯉꯥ ꯱꯲,ইঙা ১২,,Sri Bishnuda Leihao Katpa
+2027-06-16,June,16,Wednesday,ꯌꯨꯝꯁꯀꯩꯁ,য়ুমশকৈশা,Inga 13,ꯏꯉꯥ ꯱꯳,ইঙা ১৩,,Muharram
+2027-06-17,June,17,Thursday,ꯁꯒꯣꯜꯁꯦꯜ,শগোলশেল,Inga 14,ꯏꯉꯥ ꯱꯴,ইঙা ১৪,,
+2027-06-18,June,18,Friday,ꯏꯔꯥꯏ,ইরাই,Inga 14,ꯏꯉꯥ ꯱꯴,ইঙা ১৪,,The Great Uprising Unity Day
+2027-06-19,June,19,Saturday,ꯊꯥꯡꯖ,থাংজ,Inga 15,ꯏꯉꯥ ꯱꯵,ইঙা ১৫,Purnima (Full Moon),Snan Jatra / Sanamahi Cheng Hongba
+2027-06-20,June,20,Sunday,ꯅꯣꯡꯃꯥꯏꯖꯤꯡ,নোংমাইজিং,Inga 16,ꯏꯉꯥ ꯱꯶,ইঙা ১৬,,Father's Day
+2027-06-21,June,21,Monday,ꯅꯤꯡꯊꯧꯀꯥꯕ,নিংথৌকাবা,Inga 17,ꯏꯉꯥ ꯱꯷,ইঙা ১৭,,World Yoga Day
+2027-06-22,June,22,Tuesday,ꯂꯩꯄꯥꯛꯄꯣꯛꯄ,লৈপাকপোকপা,Inga 18,ꯏꯉꯥ ꯱꯸,ইঙা ১৮,,Ambubachi Houba
+2027-06-23,June,23,Wednesday,ꯌꯨꯝꯁꯀꯩꯁ,য়ুমশকৈশা,Inga 19,ꯏꯉꯥ ꯱꯹,ইঙা ১৯,,
+2027-06-24,June,24,Thursday,ꯁꯒꯣꯜꯁꯦꯜ,শগোলশেল,Inga 20,ꯏꯉꯥ ꯲꯰,ইঙা ২০,,
+2027-06-25,June,25,Friday,ꯏꯔꯥꯏ,ইরাই,Inga 21,ꯏꯉꯥ ꯲꯱,ইঙা ২১,,
+2027-06-26,June,26,Saturday,ꯊꯥꯡꯖ,থাংজ,Inga 22,ꯏꯉꯥ ꯲꯲,ইঙা ২২,,Ambubachi Loiba
+2027-06-27,June,27,Sunday,ꯅꯣꯡꯃꯥꯏꯖꯤꯡ,নোংমাইজিং,Inga 23,ꯏꯉꯥ ꯲꯳,ইঙা ২৩,,
+2027-06-28,June,28,Monday,ꯅꯤꯡꯊꯧꯀꯥꯕ,নিংথৌকাবা,Inga 24,ꯏꯉꯥ ꯲꯴,ইঙা ২৪,,
+2027-06-29,June,29,Tuesday,ꯂꯩꯄꯥꯛꯄꯣꯛꯄ,লৈপাকপোকপা,Inga 25,ꯏꯉꯥ ꯲꯵,ইঙা ২৫,,Snan Jatra
+2027-06-30,June,30,Wednesday,ꯌꯨꯝꯁꯀꯩꯁ,য়ুমশকৈশা,Inga 26,ꯏꯉꯥ ꯲꯶,ইঙা ২৬,Ekadashi,
+2027-07-01,July,1,Thursday,ꯁꯒꯣꯜꯁꯦꯜ,শগোলশেল,Inga 27,ꯏꯉꯥ ꯲꯷,ইঙা ২৭,,Ban Mahotsav
+2027-07-02,July,2,Friday,ꯏꯔꯥꯏ,ইরাই,Inga 28,ꯏꯉꯥ ꯲꯸,ইঙা ২৮,,Ban Mahotsav
+2027-07-03,July,3,Saturday,ꯊꯥꯡꯖ,থাংজ,Inga 29,ꯏꯉꯥ ꯲꯹,ইঙা ২৯,,Ban Mahotsav / International Plastic Bag Free Day
+2027-07-04,July,4,Sunday,ꯅꯣꯡꯃꯥꯏꯖꯤꯡ,নোংমাইজিং,Inga 30,ꯏꯉꯥ ꯳꯰,ইঙা ৩০,Thashi (New Moon),Ban Mahotsav
+2027-07-05,July,5,Monday,ꯅꯤꯡꯊꯧꯀꯥꯕ,নিংথৌকাবা,Ingen 1/2,ꯏꯉꯦꯟ ꯱/꯲,ইঙেন ১।২,,Ratha Jatra (Kang) / Ban Mahotsav
+2027-07-06,July,6,Tuesday,ꯂꯩꯄꯥꯛꯄꯣꯛꯄ,লৈপাকপোকপা,Ingen 3,ꯏꯉꯦꯟ ꯳,ইঙেন ৩,,Ban Mahotsav
+2027-07-07,July,7,Wednesday,ꯌꯨꯝꯁꯀꯩꯁ,য়ুমশকৈশা,Ingen 4,ꯏꯉꯦꯟ ꯴,ইঙেন ৪,,Ban Mahotsav
+2027-07-08,July,8,Thursday,ꯁꯒꯣꯜꯁꯦꯜ,শগোলশেল,Ingen 5,ꯏꯉꯦꯟ ꯵,ইঙেন ৫,,
+2027-07-09,July,9,Friday,ꯏꯔꯥꯏ,ইরাই,Ingen 6,ꯏꯉꯦꯟ ꯶,ইঙেন ৬,,
+2027-07-10,July,10,Saturday,ꯊꯥꯡꯖ,থাংজ,Ingen 7,ꯏꯉꯦꯟ ꯷,ইঙেন ৭,,
+2027-07-11,July,11,Sunday,ꯅꯣꯡꯃꯥꯏꯖꯤꯡ,নোংমাইজিং,Ingen 8,ꯏꯉꯦꯟ ꯸,ইঙেন ৮,,World Population Day
+2027-07-12,July,12,Monday,ꯅꯤꯡꯊꯧꯀꯥꯕ,নিংথৌকাবা,Ingen 9,ꯏꯉꯦꯟ ꯹,ইঙেন ৯,,Sri Lakshmi Keithel Kaba
+2027-07-13,July,13,Tuesday,ꯂꯩꯄꯥꯛꯄꯣꯛꯄ,লৈপাকপোকপা,Ingen 10,ꯏꯉꯦꯟ ꯱꯰,ইঙেন ১০,,Kanglen (Punarjatra)
+2027-07-14,July,14,Wednesday,ꯌꯨꯝꯁꯀꯩꯁ,য়ুমশকৈশা,Ingen 11,ꯏꯉꯦꯟ ꯱꯱,ইঙেন ১১,Ekadashi,
+2027-07-15,July,15,Thursday,ꯁꯒꯣꯜꯁꯦꯜ,শগোলশেল,Ingen 12,ꯏꯉꯦꯟ ꯱꯲,ইঙেন ১২,,Sri Harisayan / Ningol Pali
+2027-07-16,July,16,Friday,ꯏꯔꯥꯏ,ইরাই,Ingen 13,ꯏꯉꯦꯟ ꯱꯳,ইঙেন ১৩,,
+2027-07-17,July,17,Saturday,ꯊꯥꯡꯖ,থাংজ,Ingen 14,ꯏꯉꯦꯟ ꯱꯴,ইঙেন ১৪,,
+2027-07-18,July,18,Sunday,ꯅꯣꯡꯃꯥꯏꯖꯤꯡ,নোংমাইজিং,Ingen 15,ꯏꯉꯦꯟ ꯱꯵,ইঙেন ১৫,Purnima (Full Moon),
+2027-07-19,July,19,Monday,ꯅꯤꯡꯊꯧꯀꯥꯕ,নিংথৌকাবা,Ingen 16,ꯏꯉꯦꯟ ꯱꯶,ইঙেন ১৬,,
+2027-07-20,July,20,Tuesday,ꯂꯩꯄꯥꯛꯄꯣꯛꯄ,লৈপাকপোকপা,Ingen 17,ꯏꯉꯦꯟ ꯱꯷,ইঙেন ১৭,,
+2027-07-21,July,21,Wednesday,ꯌꯨꯝꯁꯀꯩꯁ,য়ুমশকৈশা,Ingen 18,ꯏꯉꯦꯟ ꯱꯸,ইঙেন ১৮,,
+2027-07-22,July,22,Thursday,ꯁꯒꯣꯜꯁꯦꯜ,শগোলশেল,Ingen 18,ꯏꯉꯦꯟ ꯱꯸,ইঙেন ১৮,,
+2027-07-23,July,23,Friday,ꯏꯔꯥꯏ,ইরাই,Ingen 19,ꯏꯉꯦꯟ ꯱꯹,ইঙেন ১৯,,
+2027-07-24,July,24,Saturday,ꯊꯥꯡꯖ,থাংজ,Ingen 20,ꯏꯉꯦꯟ ꯲꯰,ইঙেন ২০,,
+2027-07-25,July,25,Sunday,ꯅꯣꯡꯃꯥꯏꯖꯤꯡ,নোংমাইজিং,Ingen 21,ꯏꯉꯦꯟ ꯲꯱,ইঙেন ২১,,
+2027-07-26,July,26,Monday,ꯅꯤꯡꯊꯧꯀꯥꯕ,নিংথৌকাবা,Ingen 22,ꯏꯉꯦꯟ ꯲꯲,ইঙেন ২২,,
+2027-07-27,July,27,Tuesday,ꯂꯩꯄꯥꯛꯄꯣꯛꯄ,লৈপাকপোকপা,Ingen 23,ꯏꯉꯦꯟ ꯲꯳,ইঙেন ২৩,,Integrity Protection Day
+2027-07-28,July,28,Wednesday,ꯌꯨꯝꯁꯀꯩꯁ,য়ুমশকৈশা,Ingen 24,ꯏꯉꯦꯟ ꯲꯴,ইঙেন ২৪,,World Hepatitis Day
+2027-07-29,July,29,Thursday,ꯁꯒꯣꯜꯁꯦꯜ,শগোলশেল,Ingen 25,ꯏꯉꯦꯟ ꯲꯵,ইঙেন ২৫,,
+2027-07-30,July,30,Friday,ꯏꯔꯥꯏ,ইরাই,Ingen 26/27,ꯏꯉꯦꯟ ꯲꯶/꯲꯷,ইঙেন ২৬।২৭,Ekadashi,
+2027-07-31,July,31,Saturday,ꯊꯥꯡꯖ,থাংজ,Ingen 28,ꯏꯉꯦꯟ ꯲꯸,ইঙেন ২৮,,
+2027-08-01,August,1,Sunday,ꯅꯣꯡꯃꯥꯏꯖꯤꯡ,নোংমাইজিং,Ingen 29,ꯏꯉꯦꯟ ꯲꯹,ইঙেন ২৯,,Friendship Day
+2027-08-02,August,2,Monday,ꯅꯤꯡꯊꯧꯀꯥꯕ,নিংথৌকাবা,Ingen 30,ꯏꯉꯦꯟ ꯳꯰,ইঙেন ৩০,Thashi (New Moon),
+2027-08-03,August,3,Tuesday,ꯂꯩꯄꯥꯛꯄꯣꯛꯄ,লৈপাকপোকপা,Thawan 1,ꯊꯋꯥꯟ ꯱,থৱান ১,,
+2027-08-04,August,4,Wednesday,ꯌꯨꯝꯁꯀꯩꯁ,য়ুমশকৈশা,Thawan 2,ꯊꯋꯥꯟ ꯲,থৱান ২,,
+2027-08-05,August,5,Thursday,ꯁꯒꯣꯜꯁꯦꯜ,শগোলশেল,Thawan 3/4,ꯊꯋꯥꯟ ꯳/꯴,থৱান ৩।৪,,Jhulon Houba (as printed on calendar)
+2027-08-06,August,6,Friday,ꯏꯔꯥꯏ,ইরাই,Thawan 5,ꯊꯋꯥꯟ ꯵,থৱান ৫,,
+2027-08-07,August,7,Saturday,ꯊꯥꯡꯖ,থাংজ,Thawan 6,ꯊꯋꯥꯟ ꯶,থৱান ৬,,
+2027-08-08,August,8,Sunday,ꯅꯣꯡꯃꯥꯏꯖꯤꯡ,নোংমাইজিং,Thawan 7,ꯊꯋꯥꯟ ꯷,থৱান ৭,,
+2027-08-09,August,9,Monday,ꯅꯤꯡꯊꯧꯀꯥꯕ,নিংথৌকাবা,Thawan 8,ꯊꯋꯥꯟ ꯸,থৱান ৮,,
+2027-08-10,August,10,Tuesday,ꯂꯩꯄꯥꯛꯄꯣꯛꯄ,লৈপাকপোকপা,Thawan 9,ꯊꯋꯥꯟ ꯹,থৱান ৯,,
+2027-08-11,August,11,Wednesday,ꯌꯨꯝꯁꯀꯩꯁ,য়ুমশকৈশা,Thawan 10,ꯊꯋꯥꯟ ꯱꯰,থৱান ১০,,
+2027-08-12,August,12,Thursday,ꯁꯒꯣꯜꯁꯦꯜ,শগোলশেল,Thawan 11,ꯊꯋꯥꯟ ꯱꯱,থৱান ১১,Ekadashi,National Ban on Single Use Plastic
+2027-08-13,August,13,Friday,ꯏꯔꯥꯏ,ইরাই,Thawan 12,ꯊꯋꯥꯟ ꯱꯲,থৱান ১২,,Patriots' Day
+2027-08-14,August,14,Saturday,ꯊꯥꯡꯖ,থাংজ,Thawan 12,ꯊꯋꯥꯟ ꯱꯲,থৱান ১২,,Britishtagi Manipur Ningtamba Numit
+2027-08-15,August,15,Sunday,ꯅꯣꯡꯃꯥꯏꯖꯤꯡ,নোংমাইজিং,Thawan 13,ꯊꯋꯥꯟ ꯱꯳,থৱান ১৩,,Independence Day / Milad-un-Nabi
+2027-08-16,August,16,Monday,ꯅꯤꯡꯊꯧꯀꯥꯕ,নিংথৌকাবা,Thawan 14,ꯊꯋꯥꯟ ꯱꯴,থৱান ১৪,,
+2027-08-17,August,17,Tuesday,ꯂꯩꯄꯥꯛꯄꯣꯛꯄ,লৈপাকপোকপা,Thawan 15,ꯊꯋꯥꯟ ꯱꯵,থৱান ১৫,Purnima (Full Moon),Raksha Bandhan / Jhulon Loiba
+2027-08-18,August,18,Wednesday,ꯌꯨꯝꯁꯀꯩꯁ,য়ুমশকৈশা,Thawan 16,ꯊꯋꯥꯟ ꯱꯶,থৱান ১৬,,
+2027-08-19,August,19,Thursday,ꯁꯒꯣꯜꯁꯦꯜ,শগোলশেল,Thawan 17,ꯊꯋꯥꯟ ꯱꯷,থৱান ১৭,,
+2027-08-20,August,20,Friday,ꯏꯔꯥꯏ,ইরাই,Thawan 18,ꯊꯋꯥꯟ ꯱꯸,থৱান ১৮,,
+2027-08-21,August,21,Saturday,ꯊꯥꯡꯖ,থাংজ,Thawan 19,ꯊꯋꯥꯟ ꯱꯹,থৱান ১৯,,
+2027-08-22,August,22,Sunday,ꯅꯣꯡꯃꯥꯏꯖꯤꯡ,নোংমাইজিং,Thawan 20,ꯊꯋꯥꯟ ꯲꯰,থৱান ২০,,
+2027-08-23,August,23,Monday,ꯅꯤꯡꯊꯧꯀꯥꯕ,নিংথৌকাবা,Thawan 21,ꯊꯋꯥꯟ ꯲꯱,থৱান ২১,,
+2027-08-24,August,24,Tuesday,ꯂꯩꯄꯥꯛꯄꯣꯛꯄ,লৈপাকপোকপা,Thawan 22,ꯊꯋꯥꯟ ꯲꯲,থৱান ২২,,
+2027-08-25,August,25,Wednesday,ꯌꯨꯝꯁꯀꯩꯁ,য়ুমশকৈশা,Thawan 23,ꯊꯋꯥꯟ ꯲꯳,থৱান ২৩,,Sri Krishna Janma (Janmashtami)
+2027-08-26,August,26,Thursday,ꯁꯒꯣꯜꯁꯦꯜ,শগোলশেল,Thawan 24,ꯊꯋꯥꯟ ꯲꯴,থৱান ২৪,,
+2027-08-27,August,27,Friday,ꯏꯔꯥꯏ,ইরাই,Thawan 25,ꯊꯋꯥꯟ ꯲꯵,থৱান ২৫,,Hunger Marchers' Day
+2027-08-28,August,28,Saturday,ꯊꯥꯡꯖ,থাংজ,Thawan 26,ꯊꯋꯥꯟ ꯲꯶,থৱান ২৬,Ekadashi,
+2027-08-29,August,29,Sunday,ꯅꯣꯡꯃꯥꯏꯖꯤꯡ,নোংমাইজিং,Thawan 27,ꯊꯋꯥꯟ ꯲꯷,থৱান ২৭,,
+2027-08-30,August,30,Monday,ꯅꯤꯡꯊꯧꯀꯥꯕ,নিংথৌকাবা,Thawan 28/29,ꯊꯋꯥꯟ ꯲꯸/꯲꯹,থৱান ২৮।২৯,,
+2027-08-31,August,31,Tuesday,ꯂꯩꯄꯥꯛꯄꯣꯛꯄ,লৈপাকপোকপা,Thawan 30,ꯊꯋꯥꯟ ꯳꯰,থৱান ৩০,Thashi (New Moon),
+2027-09-01,September,1,Wednesday,ꯌꯨꯝꯁꯀꯩꯁ,য়ুমশকৈশা,Langban 1,ꯂꯥꯡꯕꯟ ꯱,লাংবন ১,,
+2027-09-02,September,2,Thursday,ꯁꯒꯣꯜꯁꯦꯜ,শগোলশেল,Langban 2,ꯂꯥꯡꯕꯟ ꯲,লাংবন ২,,
+2027-09-03,September,3,Friday,ꯏꯔꯥꯏ,ইরাই,Langban 3,ꯂꯥꯡꯕꯟ ꯳,লাংবন ৩,,
+2027-09-04,September,4,Saturday,ꯊꯥꯡꯖ,থাংজ,Langban 4,ꯂꯥꯡꯕꯟ ꯴,লাংবন ৪,,Sri Ganesh Puja
+2027-09-05,September,5,Sunday,ꯅꯣꯡꯃꯥꯏꯖꯤꯡ,নোংমাইজিং,Langban 5,ꯂꯥꯡꯕꯟ ꯵,লাংবন ৫,,Teachers' Day (Ojagi Numit)
+2027-09-06,September,6,Monday,ꯅꯤꯡꯊꯧꯀꯥꯕ,নিংথৌকাবা,Langban 6,ꯂꯥꯡꯕꯟ ꯶,লাংবন ৬,,
+2027-09-07,September,7,Tuesday,ꯂꯩꯄꯥꯛꯄꯣꯛꯄ,লৈপাকপোকপা,Langban 7,ꯂꯥꯡꯕꯟ ꯷,লাংবন ৭,,International Day of Clean Air for Blue Skies
+2027-09-08,September,8,Wednesday,ꯌꯨꯝꯁꯀꯩꯁ,য়ুমশকৈশা,Langban 8,ꯂꯥꯡꯕꯟ ꯸,লাংবন ৮,,
+2027-09-09,September,9,Thursday,ꯁꯒꯣꯜꯁꯦꯜ,শগোলশেল,Langban 9,ꯂꯥꯡꯕꯟ ꯹,লাংবন ৯,,
+2027-09-10,September,10,Friday,ꯏꯔꯥꯏ,ইরাই,Langban 10,ꯂꯥꯡꯕꯟ ꯱꯰,লাংবন ১০,,
+2027-09-11,September,11,Saturday,ꯊꯥꯡꯖ,থাংজ,Langban 11,ꯂꯥꯡꯕꯟ ꯱꯱,লাংবন ১১,Ekadashi,Heikru Hidongba
+2027-09-12,September,12,Sunday,ꯅꯣꯡꯃꯥꯏꯖꯤꯡ,নোংমাইজিং,Langban 12,ꯂꯥꯡꯕꯟ ꯱꯲,লাংবন ১২,,Baman Janma
+2027-09-13,September,13,Monday,ꯅꯤꯡꯊꯧꯀꯥꯕ,নিংথৌকাবা,Langban 13,ꯂꯥꯡꯕꯟ ꯱꯳,লাংবন ১৩,,
+2027-09-14,September,14,Tuesday,ꯂꯩꯄꯥꯛꯄꯣꯛꯄ,লৈপাকপোকপা,Langban 14,ꯂꯥꯡꯕꯟ ꯱꯴,লাংবন ১৪,,
+2027-09-15,September,15,Wednesday,ꯌꯨꯝꯁꯀꯩꯁ,য়ুমশকৈশা,Langban 15,ꯂꯥꯡꯕꯟ ꯱꯵,লাংবন ১৫,Purnima (Full Moon),
+2027-09-16,September,16,Thursday,ꯁꯒꯣꯜꯁꯦꯜ,শগোলশেল,Langban 16,ꯂꯥꯡꯕꯟ ꯱꯶,লাংবন ১৬,,World Ozone Day
+2027-09-17,September,17,Friday,ꯏꯔꯥꯏ,ইরাই,Langban 16,ꯂꯥꯡꯕꯟ ꯱꯶,লাংবন ১৬,,Vishwakarma Puja / Pishatao Thouniba / Tarpon Houba
+2027-09-18,September,18,Saturday,ꯊꯥꯡꯖ,থাংজ,Langban 17,ꯂꯥꯡꯕꯟ ꯱꯷,লাংবন ১৭,,
+2027-09-19,September,19,Sunday,ꯅꯣꯡꯃꯥꯏꯖꯤꯡ,নোংমাইজিং,Langban 18,ꯂꯥꯡꯕꯟ ꯱꯸,লাংবন ১৮,,
+2027-09-20,September,20,Monday,ꯅꯤꯡꯊꯧꯀꯥꯕ,নিংথৌকাবা,Langban 19,ꯂꯥꯡꯕꯟ ꯱꯹,লাংবন ১৯,,World Cleanup Day
+2027-09-21,September,21,Tuesday,ꯂꯩꯄꯥꯛꯄꯣꯛꯄ,লৈপাকপোকপা,Langban 20,ꯂꯥꯡꯕꯟ ꯲꯰,লাংবন ২০,,Zero Emission Day
+2027-09-22,September,22,Wednesday,ꯌꯨꯝꯁꯀꯩꯁ,য়ুমশকৈশা,Langban 21/22,ꯂꯥꯡꯕꯟ ꯲꯱/꯲꯲,লাংবন ২১।২২,,
+2027-09-23,September,23,Thursday,ꯁꯒꯣꯜꯁꯦꯜ,শগোলশেল,Langban 23,ꯂꯥꯡꯕꯟ ꯲꯳,লাংবন ২৩,,
+2027-09-24,September,24,Friday,ꯏꯔꯥꯏ,ইরাই,Langban 24,ꯂꯥꯡꯕꯟ ꯲꯴,লাংবন ২৪,,
+2027-09-25,September,25,Saturday,ꯊꯥꯡꯖ,থাংজ,Langban 25,ꯂꯥꯡꯕꯟ ꯲꯵,লাংবন ২৫,,
+2027-09-26,September,26,Sunday,ꯅꯣꯡꯃꯥꯏꯖꯤꯡ,নোংমাইজিং,Langban 26,ꯂꯥꯡꯕꯟ ꯲꯶,লাংবন ২৬,Ekadashi,
+2027-09-27,September,27,Monday,ꯅꯤꯡꯊꯧꯀꯥꯕ,নিংথৌকাবা,Langban 27,ꯂꯥꯡꯕꯟ ꯲꯷,লাংবন ২৭,,World Tourism Day
+2027-09-28,September,28,Tuesday,ꯂꯩꯄꯥꯛꯄꯣꯛꯄ,লৈপাকপোকপা,Langban 28,ꯂꯥꯡꯕꯟ ꯲꯸,লাংবন ২৮,,
+2027-09-29,September,29,Wednesday,ꯌꯨꯝꯁꯀꯩꯁ,য়ুমশকৈশা,Langban 29,ꯂꯥꯡꯕꯟ ꯲꯹,লাংবন ২৯,,International Day of Awareness of Food & Waste
+2027-09-30,September,30,Thursday,ꯁꯒꯣꯜꯁꯦꯜ,শগোলশেল,Langban 30,ꯂꯥꯡꯕꯟ ꯳꯰,লাংবন ৩০,Thashi (New Moon),Jananeta Irabot Pokpa / Tarpon Loiba
+2027-10-01,October,1,Friday,ꯏꯔꯥꯏ,ইরাই,Mera 1/2,ꯃꯦꯔꯥ ꯱/꯲,মেরা ১।২,,Mera Chaoren Houba / Wildlife Week
+2027-10-02,October,2,Saturday,ꯊꯥꯡꯖ,থাংজ,Mera 3,ꯃꯦꯔꯥ ꯳,মেরা ৩,,Gandhi Jayanti / Wildlife Week
+2027-10-03,October,3,Sunday,ꯅꯣꯡꯃꯥꯏꯖꯤꯡ,নোংমাইজিং,Mera 4,ꯃꯦꯔꯥ ꯴,মেরা ৪,,Wildlife Week
+2027-10-04,October,4,Monday,ꯅꯤꯡꯊꯧꯀꯥꯕ,নিংথৌকাবা,Mera 5,ꯃꯦꯔꯥ ꯵,মেরা ৫,,Wildlife Week
+2027-10-05,October,5,Tuesday,ꯂꯩꯄꯥꯛꯄꯣꯛꯄ,লৈপাকপোকপা,Mera 6,ꯃꯦꯔꯥ ꯶,মেরা ৬,,Wildlife Week
+2027-10-06,October,6,Wednesday,ꯌꯨꯝꯁꯀꯩꯁ,য়ুমশকৈশা,Mera 7,ꯃꯦꯔꯥ ꯷,মেরা ৭,,Durga Puja / Wildlife Week
+2027-10-07,October,7,Thursday,ꯁꯒꯣꯜꯁꯦꯜ,শগোলশেল,Mera 8,ꯃꯦꯔꯥ ꯸,মেরা ৮,,National LED Light Day / Wildlife Week
+2027-10-08,October,8,Friday,ꯏꯔꯥꯏ,ইরাই,Mera 8,ꯃꯦꯔꯥ ꯸,মেরা ৮,,Hiyangthang Lairembi Khurumba / Bor
+2027-10-09,October,9,Saturday,ꯊꯥꯡꯖ,থাংজ,Mera 9,ꯃꯦꯔꯥ ꯹,মেরা ৯,,Mahanavami / Kumari Puja
+2027-10-10,October,10,Sunday,ꯅꯣꯡꯃꯥꯏꯖꯤꯡ,নোংমাইজিং,Mera 10,ꯃꯦꯔꯥ ꯱꯰,মেরা ১০,,Kwak Tanba
+2027-10-11,October,11,Monday,ꯅꯤꯡꯊꯧꯀꯥꯕ,নিংথৌকাবা,Mera 11,ꯃꯦꯔꯥ ꯱꯱,মেরা ১১,Ekadashi,
+2027-10-12,October,12,Tuesday,ꯂꯩꯄꯥꯛꯄꯣꯛꯄ,লৈপাকপোকপা,Mera 12,ꯃꯦꯔꯥ ꯱꯲,মেরা ১২,,
+2027-10-13,October,13,Wednesday,ꯌꯨꯝꯁꯀꯩꯁ,য়ুমশকৈশা,Mera 13,ꯃꯦꯔꯥ ꯱꯳,মেরা ১৩,,International Day of Disaster Reduction
+2027-10-14,October,14,Thursday,ꯁꯒꯣꯜꯁꯦꯜ,শগোলশেল,Mera 14,ꯃꯦꯔꯥ ꯱꯴,মেরা ১৪,,
+2027-10-15,October,15,Friday,ꯏꯔꯥꯏ,ইরাই,Mera 15,ꯃꯦꯔꯥ ꯱꯵,মেরা ১৫,Purnima (Full Moon),Mera Houchongba / Mera Wayungba
+2027-10-16,October,16,Saturday,ꯊꯥꯡꯖ,থাংজ,Mera 16,ꯃꯦꯔꯥ ꯱꯶,মেরা ১৬,,
+2027-10-17,October,17,Sunday,ꯅꯣꯡꯃꯥꯏꯖꯤꯡ,নোংমাইজিং,Mera 17,ꯃꯦꯔꯥ ꯱꯷,মেরা ১৭,,Puya Mei Thakhiba Numit
+2027-10-18,October,18,Monday,ꯅꯤꯡꯊꯧꯀꯥꯕ,নিংথৌকাবা,Mera 18,ꯃꯦꯔꯥ ꯱꯸,মেরা ১৮,,
+2027-10-19,October,19,Tuesday,ꯂꯩꯄꯥꯛꯄꯣꯛꯄ,লৈপাকপোকপা,Mera 19,ꯃꯦꯔꯥ ꯱꯹,মেরা ১৯,,
+2027-10-20,October,20,Wednesday,ꯌꯨꯝꯁꯀꯩꯁ,য়ুমশকৈশা,Mera 20,ꯃꯦꯔꯥ ꯲꯰,মেরা ২০,,
+2027-10-21,October,21,Thursday,ꯁꯒꯣꯜꯁꯦꯜ,শগোলশেল,Mera 21,ꯃꯦꯔꯥ ꯲꯱,মেরা ২১,,
+2027-10-22,October,22,Friday,ꯏꯔꯥꯏ,ইরাই,Mera 22,ꯃꯦꯔꯥ ꯲꯲,মেরা ২২,,
+2027-10-23,October,23,Saturday,ꯊꯥꯡꯖ,থাংজ,Mera 23,ꯃꯦꯔꯥ ꯲꯳,মেরা ২৩,,
+2027-10-24,October,24,Sunday,ꯅꯣꯡꯃꯥꯏꯖꯤꯡ,নোংমাইজিং,Mera 24,ꯃꯦꯔꯥ ꯲꯴,মেরা ২৪,,International Day of Climate Action / United Nations Day
+2027-10-25,October,25,Monday,ꯅꯤꯡꯊꯧꯀꯥꯕ,নিংথৌকাবা,Mera 25/26,ꯃꯦꯔꯥ ꯲꯵/꯲꯶,মেরা ২৫।২৬,Ekadashi,
+2027-10-26,October,26,Tuesday,ꯂꯩꯄꯥꯛꯄꯣꯛꯄ,লৈপাকপোকপা,Mera 27,ꯃꯦꯔꯥ ꯲꯷,মেরা ২৭,,
+2027-10-27,October,27,Wednesday,ꯌꯨꯝꯁꯀꯩꯁ,য়ুমশকৈশা,Mera 28,ꯃꯦꯔꯥ ꯲꯸,মেরা ২৮,,
+2027-10-28,October,28,Thursday,ꯁꯒꯣꯜꯁꯦꯜ,শগোলশেল,Mera 29,ꯃꯦꯔꯥ ꯲꯹,মেরা ২৯,,
+2027-10-29,October,29,Friday,ꯏꯔꯥꯏ,ইরাই,Mera 30,ꯃꯦꯔꯥ ꯳꯰,মেরা ৩০,Thashi (New Moon),Diwali
+2027-10-30,October,30,Saturday,ꯊꯥꯡꯖ,থাংজ,Hiyangei 1,ꯍꯤꯌꯥꯡꯒꯩ ꯱,হিয়াঙ্গৈ ১,,Govardhan Puja
+2027-10-31,October,31,Sunday,ꯅꯣꯡꯃꯥꯏꯖꯤꯡ,নোংমাইজিং,Hiyangei 2,ꯍꯤꯌꯥꯡꯒꯩ ꯲,হিয়াঙ্গৈ ২,,Ningol Chakkouba
+2027-11-01,November,1,Monday,ꯅꯤꯡꯊꯧꯀꯥꯕ,নিংথৌকাবা,Hiyangei 3,ꯍꯤꯌꯥꯡꯒꯩ ꯳,হিয়াঙ্গৈ ৩,,
+2027-11-02,November,2,Tuesday,ꯂꯩꯄꯥꯛꯄꯣꯛꯄ,লৈপাকপোকপা,Hiyangei 4,ꯍꯤꯌꯥꯡꯒꯩ ꯴,হিয়াঙ্গৈ ৪,,
+2027-11-03,November,3,Wednesday,ꯌꯨꯝꯁꯀꯩꯁ,য়ুমশকৈশা,Hiyangei 5,ꯍꯤꯌꯥꯡꯒꯩ ꯵,হিয়াঙ্গৈ ৫,,
+2027-11-04,November,4,Thursday,ꯁꯒꯣꯜꯁꯦꯜ,শগোলশেল,Hiyangei 6,ꯍꯤꯌꯥꯡꯒꯩ ꯶,হিয়াঙ্গৈ ৬,,
+2027-11-05,November,5,Friday,ꯏꯔꯥꯏ,ইরাই,Hiyangei 7,ꯍꯤꯌꯥꯡꯒꯩ ꯷,হিয়াঙ্গৈ ৭,,
+2027-11-06,November,6,Saturday,ꯊꯥꯡꯖ,থাংজ,Hiyangei 8,ꯍꯤꯌꯥꯡꯒꯩ ꯸,হিয়াঙ্গৈ ৮,,
+2027-11-07,November,7,Sunday,ꯅꯣꯡꯃꯥꯏꯖꯤꯡ,নোংমাইজিং,Hiyangei 9,ꯍꯤꯌꯥꯡꯒꯩ ꯹,হিয়াঙ্গৈ ৯,,
+2027-11-08,November,8,Monday,ꯅꯤꯡꯊꯧꯀꯥꯕ,নিংথৌকাবা,Hiyangei 10,ꯍꯤꯌꯥꯡꯒꯩ ꯱꯰,হিয়াঙ্গৈ ১০,,
+2027-11-09,November,9,Tuesday,ꯂꯩꯄꯥꯛꯄꯣꯛꯄ,লৈপাকপোকপা,Hiyangei 10,ꯍꯤꯌꯥꯡꯒꯩ ꯱꯰,হিয়াঙ্গৈ ১০,,
+2027-11-10,November,10,Wednesday,ꯌꯨꯝꯁꯀꯩꯁ,য়ুমশকৈশা,Hiyangei 11,ꯍꯤꯌꯥꯡꯒꯩ ꯱꯱,হিয়াঙ্গৈ ১১,Ekadashi,
+2027-11-11,November,11,Thursday,ꯁꯒꯣꯜꯁꯦꯜ,শগোলশেল,Hiyangei 12,ꯍꯤꯌꯥꯡꯒꯩ ꯱꯲,হিয়াঙ্গৈ ১২,,Sri Hari Utthan
+2027-11-12,November,12,Friday,ꯏꯔꯥꯏ,ইরাই,Hiyangei 13,ꯍꯤꯌꯥꯡꯒꯩ ꯱꯳,হিয়াঙ্গৈ ১৩,,
+2027-11-13,November,13,Saturday,ꯊꯥꯡꯖ,থাংজ,Hiyangei 14,ꯍꯤꯌꯥꯡꯒꯩ ꯱꯴,হিয়াঙ্গৈ ১৪,,
+2027-11-14,November,14,Sunday,ꯅꯣꯡꯃꯥꯏꯖꯤꯡ,নোংমাইজিং,Hiyangei 15,ꯍꯤꯌꯥꯡꯒꯩ ꯱꯵,হিয়াঙ্গৈ ১৫,Purnima (Full Moon),Children's Day / Mera Waphukpa
+2027-11-15,November,15,Monday,ꯅꯤꯡꯊꯧꯀꯥꯕ,নিংথৌকাবা,Hiyangei 16,ꯍꯤꯌꯥꯡꯒꯩ ꯱꯶,হিয়াঙ্গৈ ১৬,,
+2027-11-16,November,16,Tuesday,ꯂꯩꯄꯥꯛꯄꯣꯛꯄ,লৈপাকপোকপা,Hiyangei 17/18,ꯍꯤꯌꯥꯡꯒꯩ ꯱꯷/꯱꯸,হিয়াঙ্গৈ ১৭।১৮,,
+2027-11-17,November,17,Wednesday,ꯌꯨꯝꯁꯀꯩꯁ,য়ুমশকৈশা,Hiyangei 19,ꯍꯤꯌꯥꯡꯒꯩ ꯱꯹,হিয়াঙ্গৈ ১৯,,
+2027-11-18,November,18,Thursday,ꯁꯒꯣꯜꯁꯦꯜ,শগোলশেল,Hiyangei 20,ꯍꯤꯌꯥꯡꯒꯩ ꯲꯰,হিয়াঙ্গৈ ২০,,
+2027-11-19,November,19,Friday,ꯏꯔꯥꯏ,ইরাই,Hiyangei 21,ꯍꯤꯌꯥꯡꯒꯩ ꯲꯱,হিয়াঙ্গৈ ২১,,
+2027-11-20,November,20,Saturday,ꯊꯥꯡꯖ,থাংজ,Hiyangei 22,ꯍꯤꯌꯥꯡꯒꯩ ꯲꯲,হিয়াঙ্গৈ ২২,,
+2027-11-21,November,21,Sunday,ꯅꯣꯡꯃꯥꯏꯖꯤꯡ,নোংমাইজিং,Hiyangei 23,ꯍꯤꯌꯥꯡꯒꯩ ꯲꯳,হিয়াঙ্গৈ ২৩,,
+2027-11-22,November,22,Monday,ꯅꯤꯡꯊꯧꯀꯥꯕ,নিংথৌকাবা,Hiyangei 24,ꯍꯤꯌꯥꯡꯒꯩ ꯲꯴,হিয়াঙ্গৈ ২৪,,
+2027-11-23,November,23,Tuesday,ꯂꯩꯄꯥꯛꯄꯣꯛꯄ,লৈপাকপোকপা,Hiyangei 25,ꯍꯤꯌꯥꯡꯒꯩ ꯲꯵,হিয়াঙ্গৈ ২৫,,
+2027-11-24,November,24,Wednesday,ꯌꯨꯝꯁꯀꯩꯁ,য়ুমশকৈশা,Hiyangei 26,ꯍꯤꯌꯥꯡꯒꯩ ꯲꯶,হিয়াঙ্গৈ ২৬,Ekadashi,
+2027-11-25,November,25,Thursday,ꯁꯒꯣꯜꯁꯦꯜ,শগোলশেল,Hiyangei 27,ꯍꯤꯌꯥꯡꯒꯩ ꯲꯷,হিয়াঙ্গৈ ২৭,,
+2027-11-26,November,26,Friday,ꯏꯔꯥꯏ,ইরাই,Hiyangei 28,ꯍꯤꯌꯥꯡꯒꯩ ꯲꯸,হিয়াঙ্গৈ ২৮,,
+2027-11-27,November,27,Saturday,ꯊꯥꯡꯖ,থাংজ,Hiyangei 29,ꯍꯤꯌꯥꯡꯒꯩ ꯲꯹,হিয়াঙ্গৈ ২৯,,
+2027-11-28,November,28,Sunday,ꯅꯣꯡꯃꯥꯏꯖꯤꯡ,নোংমাইজিং,Hiyangei 30,ꯍꯤꯌꯥꯡꯒꯩ ꯳꯰,হিয়াঙ্গৈ ৩০,Thashi (New Moon),
+2027-11-29,November,29,Monday,ꯅꯤꯡꯊꯧꯀꯥꯕ,নিংথৌকাবা,Poinu 1,ꯄꯣꯏꯅꯨ ꯱,পোইনু ১,,
+2027-11-30,November,30,Tuesday,ꯂꯩꯄꯥꯛꯄꯣꯛꯄ,লৈপাকপোকপা,Poinu 2,ꯄꯣꯏꯅꯨ ꯲,পোইনু ২,,
+2027-12-01,December,1,Wednesday,ꯌꯨꯝꯁꯀꯩꯁ,য়ুমশকৈশা,Poinu 3,ꯄꯣꯏꯅꯨ ꯳,পোইনু ৩,,World AIDS Day
+2027-12-02,December,2,Thursday,ꯁꯒꯣꯜꯁꯦꯜ,শগোলশেল,Poinu 4,ꯄꯣꯏꯅꯨ ꯴,পোইনু ৪,,National Pollution Prevention Day
+2027-12-03,December,3,Friday,ꯏꯔꯥꯏ,ইরাই,Poinu 5,ꯄꯣꯏꯅꯨ ꯵,পোইনু ৫,,Int. Day for Persons with Disability
+2027-12-04,December,4,Saturday,ꯊꯥꯡꯖ,থাংজ,Poinu 6,ꯄꯣꯏꯅꯨ ꯶,পোইনু ৬,,
+2027-12-05,December,5,Sunday,ꯅꯣꯡꯃꯥꯏꯖꯤꯡ,নোংমাইজিং,Poinu 7,ꯄꯣꯏꯅꯨ ꯷,পোইনু ৭,,World Soil Day
+2027-12-06,December,6,Monday,ꯅꯤꯡꯊꯧꯀꯥꯕ,নিংথৌকাবা,Poinu 8,ꯄꯣꯏꯅꯨ ꯸,পোইনু ৮,,
+2027-12-07,December,7,Tuesday,ꯂꯩꯄꯥꯛꯄꯣꯛꯄ,লৈপাকপোকপা,Poinu 9,ꯄꯣꯏꯅꯨ ꯹,পোইনু ৯,,
+2027-12-08,December,8,Wednesday,ꯌꯨꯝꯁꯀꯩꯁ,য়ুমশকৈশা,Poinu 10,ꯄꯣꯏꯅꯨ ꯱꯰,পোইনু ১০,,
+2027-12-09,December,9,Thursday,ꯁꯒꯣꯜꯁꯦꯜ,শগোলশেল,Poinu 11,ꯄꯣꯏꯅꯨ ꯱꯱,পোইনু ১১,Ekadashi,
+2027-12-10,December,10,Friday,ꯏꯔꯥꯏ,ইরাই,Poinu 12,ꯄꯣꯏꯅꯨ ꯱꯲,পোইনু ১২,,Human Rights Day
+2027-12-11,December,11,Saturday,ꯊꯥꯡꯖ,থাংজ,Poinu 13,ꯄꯣꯏꯅꯨ ꯱꯳,পোইনু ১৩,,
+2027-12-12,December,12,Sunday,ꯅꯣꯡꯃꯥꯏꯖꯤꯡ,নোংমাইজিং,Poinu 14,ꯄꯣꯏꯅꯨ ꯱꯴,পোইনু ১৪,,Nupi Lal
+2027-12-13,December,13,Monday,ꯅꯤꯡꯊꯧꯀꯥꯕ,নিংথৌকাবা,Poinu 15,ꯄꯣꯏꯅꯨ ꯱꯵,পোইনু ১৫,Purnima (Full Moon),
+2027-12-14,December,14,Tuesday,ꯂꯩꯄꯥꯛꯄꯣꯛꯄ,লৈপাকপোকপা,Poinu 16,ꯄꯣꯏꯅꯨ ꯱꯶,পোইনু ১৬,,National Energy Conservation Day
+2027-12-15,December,15,Wednesday,ꯌꯨꯝꯁꯀꯩꯁ,য়ুমশকৈশা,Poinu 17,ꯄꯣꯏꯅꯨ ꯱꯷,পোইনু ১৭,,
+2027-12-16,December,16,Thursday,ꯁꯒꯣꯜꯁꯦꯜ,শগোলশেল,Poinu 18,ꯄꯣꯏꯅꯨ ꯱꯸,পোইনু ১৮,,
+2027-12-17,December,17,Friday,ꯏꯔꯥꯏ,ইরাই,Poinu 19,ꯄꯣꯏꯅꯨ ꯱꯹,পোইনু ১৯,,
+2027-12-18,December,18,Saturday,ꯊꯥꯡꯖ,থাংজ,Poinu 20/21,ꯄꯣꯏꯅꯨ ꯲꯰/꯲꯱,পোইনু ২০।২১,,
+2027-12-19,December,19,Sunday,ꯅꯣꯡꯃꯥꯏꯖꯤꯡ,নোংমাইজিং,Poinu 22,ꯄꯣꯏꯅꯨ ꯲꯲,পোইনু ২২,,
+2027-12-20,December,20,Monday,ꯅꯤꯡꯊꯧꯀꯥꯕ,নিংথৌকাবা,Poinu 23,ꯄꯣꯏꯅꯨ ꯲꯳,পোইনু ২৩,,
+2027-12-21,December,21,Tuesday,ꯂꯩꯄꯥꯛꯄꯣꯛꯄ,লৈপাকপোকপা,Poinu 24,ꯄꯣꯏꯅꯨ ꯲꯴,পোইনু ২৪,,
+2027-12-22,December,22,Wednesday,ꯌꯨꯝꯁꯀꯩꯁ,য়ুমশকৈশা,Poinu 25,ꯄꯣꯏꯅꯨ ꯲꯵,পোইনু ২৫,,Chahisigi Nungthil Khwaidagi Tenba Numit (Winter Solstice)
+2027-12-23,December,23,Thursday,ꯁꯒꯣꯜꯁꯦꯜ,শগোলশেল,Poinu 26,ꯄꯣꯏꯅꯨ ꯲꯶,পোইনু ২৬,Ekadashi,Farmer's Day
+2027-12-24,December,24,Friday,ꯏꯔꯥꯏ,ইরাই,Poinu 27,ꯄꯣꯏꯅꯨ ꯲꯷,পোইনু ২৭,,Christmas Eve
+2027-12-25,December,25,Saturday,ꯊꯥꯡꯖ,থাংজ,Poinu 28,ꯄꯣꯏꯅꯨ ꯲꯸,পোইনু ২৮,,Christmas
+2027-12-26,December,26,Sunday,ꯅꯣꯡꯃꯥꯏꯖꯤꯡ,নোংমাইজিং,Poinu 29,ꯄꯣꯏꯅꯨ ꯲꯹,পোইনু ২৯,,Post Christmas
+2027-12-27,December,27,Monday,ꯅꯤꯡꯊꯧꯀꯥꯕ,নিংথৌকাবা,Poinu 30,ꯄꯣꯏꯅꯨ ꯳꯰,পোইনু ৩০,Thashi (New Moon),
+2027-12-28,December,28,Tuesday,ꯂꯩꯄꯥꯛꯄꯣꯛꯄ,লৈপাকপোকপা,Wakching 1,ꯋꯥꯛꯆꯤꯡ ꯱,ৱাকচিং ১,,
+2027-12-29,December,29,Wednesday,ꯌꯨꯝꯁꯀꯩꯁ,য়ুমশকৈশা,Wakching 2,ꯋꯥꯛꯆꯤꯡ ꯲,ৱাকচিং ২,,
+2027-12-30,December,30,Thursday,ꯁꯒꯣꯜꯁꯦꯜ,শগোলশেল,Wakching 3,ꯋꯥꯛꯆꯤꯡ ꯳,ৱাকচিং ৩,,
+2027-12-31,December,31,Friday,ꯏꯔꯥꯏ,ইরাই,Wakching 3,ꯋꯥꯛꯆꯤꯡ ꯳,ৱাকচিং ৩,,

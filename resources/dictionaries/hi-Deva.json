@@ -1,0 +1,12 @@
+{
+  "locale": "hi-Deva",
+  "entries": {
+    "month.1": "जनवरी", "month.2": "फ़रवरी", "month.3": "मार्च", "month.4": "अप्रैल",
+    "month.5": "मई", "month.6": "जून", "month.7": "जुलाई", "month.8": "अगस्त",
+    "month.9": "सितंबर", "month.10": "अक्टूबर", "month.11": "नवंबर", "month.12": "दिसंबर",
+    "weekday.0.full": "रविवार", "weekday.1.full": "सोमवार", "weekday.2.full": "मंगलवार",
+    "weekday.3.full": "बुधवार", "weekday.4.full": "गुरुवार", "weekday.5.full": "शुक्रवार", "weekday.6.full": "शनिवार",
+    "weekday.0.short": "रवि", "weekday.1.short": "सोम", "weekday.2.short": "मंगल",
+    "weekday.3.short": "बुध", "weekday.4.short": "गुरु", "weekday.5.short": "शुक्र", "weekday.6.short": "शनि"
+  }
+}

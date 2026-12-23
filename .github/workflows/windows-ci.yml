@@ -1,0 +1,60 @@
+name: CI
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+
+jobs:
+  core-linux:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install dependencies
+        run: sudo apt-get update && sudo apt-get install -y cmake ninja-build libsqlite3-dev zlib1g-dev fonts-noto-core
+      - name: Configure
+        run: cmake -S . -B build -G Ninja -DOMEGA_BUILD_GUI=OFF -DOMEGA_BUILD_TESTS=ON
+      - name: Build
+        run: cmake --build build --parallel
+      - name: Test
+        run: ctest --test-dir build --output-on-failure
+
+  windows-qt6:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Qt 6
+        uses: jurplel/install-qt-action@v4
+        with:
+          version: '6.8.*'
+          modules: 'qtimageformats'
+      - name: Install SQLite3 and ZLIB via vcpkg
+        run: vcpkg install sqlite3:x64-windows zlib:x64-windows
+      - name: Setup MSVC
+        uses: ilammy/msvc-dev-cmd@v1
+      - name: Configure
+        run: |
+          cmake -S . -B build -G Ninja `
+            -DOMEGA_BUILD_GUI=ON `
+            -DOMEGA_BUILD_TESTS=ON `
+            -DCMAKE_BUILD_TYPE=Release `
+            -DCMAKE_TOOLCHAIN_FILE="$env:VCPKG_INSTALLATION_ROOT/scripts/buildsystems/vcpkg.cmake"
+      - name: Build
+        run: cmake --build build --parallel
+      - name: Test
+        run: ctest --test-dir build --output-on-failure
+      - name: Deploy Qt runtime
+        run: |
+          mkdir dist
+          Copy-Item build/omega-calendar-studio.exe dist/
+          Copy-Item build/omega-calendar-cli.exe dist/
+          Copy-Item -Recurse resources dist/resources
+          Copy-Item -Recurse schemas dist/schemas
+          Copy-Item -Recurse migrations dist/migrations
+          windeployqt --release --no-translations dist/omega-calendar-studio.exe
+      - name: Upload Windows binaries
+        uses: actions/upload-artifact@v4
+        with:
+          name: omega-calendar-studio-win64
+          path: dist/

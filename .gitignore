@@ -1,0 +1,26 @@
+# Build directories
+/build/
+/build-*/
+/out/
+/dist/
+*.user
+
+# IDE / OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+
+# Compiled outputs
+*.o
+*.obj
+*.a
+*.lib
+*.so
+*.dll
+*.exe
+*.pdb
+
+# Temporary test outputs
+*.tmp
+*.ocal.tmp

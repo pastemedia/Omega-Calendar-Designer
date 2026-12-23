@@ -1,0 +1,20 @@
+{
+  "locale": "mni-Mtei",
+  "source": "Weekday spellings sourced directly from manipur_thaban_list_2027.csv",
+  "entries": {
+    "weekday.0.full": "ꯅꯣꯡꯃꯥꯏꯖꯤꯡ",
+    "weekday.1.full": "ꯅꯤꯡꯊꯧꯀꯥꯕ",
+    "weekday.2.full": "ꯂꯩꯄꯥꯛꯄꯣꯛꯄ",
+    "weekday.3.full": "ꯌꯨꯝꯁꯀꯩꯁ",
+    "weekday.4.full": "ꯁꯒꯣꯜꯁꯦꯜ",
+    "weekday.5.full": "ꯏꯔꯥꯏ",
+    "weekday.6.full": "ꯊꯥꯡꯖ",
+    "weekday.0.short": "ꯅꯣꯡꯃꯥꯏꯖꯤꯡ",
+    "weekday.1.short": "ꯅꯤꯡꯊꯧꯀꯥꯕ",
+    "weekday.2.short": "ꯂꯩꯄꯥꯛꯄꯣꯛꯄ",
+    "weekday.3.short": "ꯌꯨꯝꯁꯀꯩꯁ",
+    "weekday.4.short": "ꯁꯒꯣꯜꯁꯦꯜ",
+    "weekday.5.short": "ꯏꯔꯥꯏ",
+    "weekday.6.short": "ꯊꯥꯡꯖ"
+  }
+}

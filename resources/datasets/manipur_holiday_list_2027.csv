@@ -1,0 +1,66 @@
+﻿Date,Day,Holiday_Name,Category,General_Holiday,Restricted_Holiday,NI_Act_Public_Holiday,National_Calendar_Saka,Thaban_English,Thaban_Meitei_Mayek,Thaban_Bengali,Falls_on_Weekend,Notes
+2027-01-01,Friday,New Year Day,General Holiday / Public Holiday (N.I. Act),Yes,No,Yes,11 Pausha,Poinu 24,ꯄꯣꯏꯅꯨ ꯲꯴,পোইনু ২৪,No,
+2027-01-09,Saturday,Death Anniversary of (L) Maharaja Gambhir Singh,General Holiday,Yes,No,No,19 Pausha,Wakching 2,ꯋꯥꯛꯆꯤꯡ ꯲,ৱাকচিং ২,Yes,Falls on Saturday
+2027-01-14,Thursday,Uttarayan / Makara Sankranti,Restricted Holiday,No,Yes,No,24 Pausha,Wakching 6,ꯋꯥꯛꯆꯤꯡ ꯶,ৱাকচিং ৬,No,
+2027-01-19,Tuesday,Imoinu,General Holiday / Public Holiday (N.I. Act),Yes,No,Yes,29 Pausha,Wakching 11/12,ꯋꯥꯛꯆꯤꯡ ꯱꯱/꯱꯲,ৱাকচিং ১১।১২,No,
+2027-01-20,Wednesday,Gaan-Ngai,General Holiday / Public Holiday (N.I. Act),Yes,No,Yes,30 Pausha,Wakching 13,ꯋꯥꯛꯆꯤꯡ ꯱꯳,ৱাকচিং ১৩,No,
+2027-01-23,Saturday,Netaji's Birthday,Restricted Holiday,No,Yes,No,03 Magha,Wakching 16,ꯋꯥꯛꯆꯤꯡ ꯱꯶,ৱাকচিং ১৬,Yes,Falls on Saturday
+2027-01-24,Sunday,Sab-e-Barat*,Restricted Holiday,No,Yes,No,04 Magha,Wakching 17,ꯋꯥꯛꯆꯤꯡ ꯱꯷,ৱাকচিং ১৭,Yes,Falls on Sunday; *Subject to change depending on appearance of the moon
+2027-01-26,Tuesday,Republic Day,General Holiday / Public Holiday (N.I. Act),Yes,No,Yes,06 Magha,Wakching 20,ꯋꯥꯛꯆꯤꯡ ꯲꯰,ৱাকচিং ২০,No,
+2027-02-11,Thursday,Saraswati Puja,Restricted Holiday,No,Yes,No,22 Magha,Phairen 5,ꯐꯥꯏꯔꯦꯟ ꯵,ফাইরেন ৫,No,
+2027-02-15,Monday,Lui-Ngai-Ni,General Holiday / Public Holiday (N.I. Act),Yes,No,Yes,26 Magha,Phairen 9,ꯐꯥꯏꯔꯦꯟ ꯹,ফাইরেন ৯,No,
+2027-02-20,Saturday,Zomi Namni,Restricted Holiday,No,Yes,No,01 Phalguna,Phairen 14/15,ꯐꯥꯏꯔꯦꯟ ꯱꯴/꯱꯵,ফাইরেন ১৪।১৫,Yes,Falls on Saturday
+2027-02-25,Thursday,Player's Day,Restricted Holiday,No,Yes,No,06 Phalguna,Phairen 20,ꯐꯥꯏꯔꯦꯟ ꯲꯰,ফাইরেন ২০,No,
+2027-03-05,Friday,Jamat-Ul-Vida*,Restricted Holiday,No,Yes,No,14 Phalguna,Phairen 27,ꯐꯥꯏꯔꯦꯟ ꯲꯷,ফাইরেন ২৭,No,*Subject to change depending on appearance of the moon
+2027-03-07,Sunday,Shiva Ratri / Sab-e-Qadr*,Restricted Holiday,No,Yes,No,16 Phalguna,Phairen 29,ꯐꯥꯏꯔꯦꯟ ꯲꯹,ফাইরেন ২৯,Yes,Falls on Sunday; *Subject to change depending on appearance of the moon
+2027-03-10,Wednesday,Id-ul-Fitr*,General Holiday / Public Holiday (N.I. Act),Yes,No,Yes,19 Phalguna,Lamta 2,ꯂꯝꯇꯥ ꯲,লমতা ২,No,*Subject to change depending on appearance of the moon
+2027-03-22,Monday,Yaoshang (Doljatra),General Holiday,Yes,No,No,01 Chaitra,Lamta 15,ꯂꯝꯇꯥ ꯱꯵,লমতা ১৫,No,
+2027-03-23,Tuesday,Yaoshang 2nd Day,General Holiday / Public Holiday (N.I. Act),Yes,No,Yes,02 Chaitra,Lamta 16,ꯂꯝꯇꯥ ꯱꯶,লমতা ১৬,No,
+2027-03-25,Thursday,Yaosang 4th Day,Restricted Holiday,No,Yes,No,04 Chaitra,Lamta 18,ꯂꯝꯇꯥ ꯱꯸,লমতা ১৮,No,
+2027-03-26,Friday,Good Friday,General Holiday / Public Holiday (N.I. Act),Yes,No,Yes,05 Chaitra,Lamta 19,ꯂꯝꯇꯥ ꯱꯹,লমতা ১৯,No,
+2027-03-27,Saturday,Bijoy Govinda Halankar,Restricted Holiday,No,Yes,No,06 Chaitra,Lamta 20,ꯂꯝꯇꯥ ꯲꯰,লমতা ২০,Yes,Falls on Saturday
+2027-04-01,Thursday,Yearly Closing of Banks Account,Public Holiday (N.I. Act),No,No,Yes,11 Chaitra,Lamta 25,ꯂꯝꯇꯥ ꯲꯵,লমতা ২৫,No,"Public Holiday under N.I. Act, 1881 (Banks only)"
+2027-04-05,Monday,Baruni,Restricted Holiday,No,Yes,No,15 Chaitra,Lamta 28,ꯂꯝꯇꯥ ꯲꯸,লমতা ২৮,No,
+2027-04-07,Wednesday,Sajibu Nongmapanba (Cheiraoba),General Holiday / Public Holiday (N.I. Act),Yes,No,Yes,17 Chaitra,Lamta 30 / Sajibu 1,ꯂꯝꯇꯥ ꯳꯰/ꯁꯖꯤꯕꯨ ꯱,লমতা ৩০।শজিবু ১,No,
+2027-04-07,Wednesday,Hun-Thadou Cultural Festival,Restricted Holiday,No,Yes,No,17 Chaitra,Lamta 30 / Sajibu 1,ꯂꯝꯇꯥ ꯳꯰/ꯁꯖꯤꯕꯨ ꯱,লমতা ৩০।শজিবু ১,No,
+2027-04-11,Sunday,177th Death Anniversary of Maharaja Nara Singh,Restricted Holiday,No,Yes,No,21 Chaitra,Sajibu 5,ꯁꯖꯤꯕꯨ ꯵,শজিবু ৫,Yes,Falls on Sunday
+2027-04-13,Tuesday,Kongba Leithong Fatpa,Restricted Holiday,No,Yes,No,23 Chaitra,Sajibu 7,ꯁꯖꯤꯕꯨ ꯷,শজিবু ৭,No,
+2027-04-14,Wednesday,Cheiraoba,General Holiday / Public Holiday (N.I. Act),Yes,No,Yes,24 Chaitra,Sajibu 8,ꯁꯖꯤꯕꯨ ꯸,শজিবু ৮,No,
+2027-04-15,Thursday,Shilhenba,Restricted Holiday,No,Yes,No,25 Chaitra,Sajibu 9,ꯁꯖꯤꯕꯨ ꯹,শজিবু ৯,No,
+2027-04-19,Monday,Mahavir Jayanti,Restricted Holiday,No,Yes,No,29 Chaitra,Sajibu 13/14,ꯁꯖꯤꯕꯨ ꯱꯳/꯱꯴,শজিবু ১৩।১৪,No,
+2027-04-23,Friday,Khongjom Day,General Holiday,Yes,No,No,03 Vaishaka,Sajibu 18,ꯁꯖꯤꯕꯨ ꯱꯸,শজিবু ১৮,No,
+2027-05-01,Saturday,May Day (Labour Day),General Holiday / Public Holiday (N.I. Act),Yes,No,Yes,11 Vaishaka,Sajibu 25,ꯁꯖꯤꯕꯨ ꯲꯵,শজিবু ২৫,Yes,Falls on Saturday
+2027-05-17,Monday,Id-ul-Zuha (Bakrid)*,General Holiday / Public Holiday (N.I. Act),Yes,No,Yes,27 Vaishaka,Kalen 12,ꯀꯥꯂꯦꯟ ꯱꯲,কালেন ১২,No,*Subject to change depending on appearance of the moon
+2027-05-20,Thursday,Buddha Purnima,Restricted Holiday,No,Yes,No,30 Vaishaka,Kalen 15,ꯀꯥꯂꯦꯟ ꯱꯵,কালেন ১৫,No,
+2027-06-16,Wednesday,Muharram*,Restricted Holiday,No,Yes,No,26 Jyaishtha,Inga 13,ꯏꯉꯥ ꯱꯳,ইঙা ১৩,No,*Subject to change depending on appearance of the moon
+2027-07-05,Monday,Kang (Rathajatra),General Holiday / Public Holiday (N.I. Act),Yes,No,Yes,14 Ashadha,Ingen 1/2,ꯏꯉꯦꯟ ꯱/꯲,ইঙেন ১।২,No,"May be replaced in Hill Districts & Manipur Bhawans (Kolkata, Delhi, Guwahati) by local holiday with prior Govt. approval by 31 Jan 2027"
+2027-07-13,Tuesday,Kanglen (Punarjatra),Restricted Holiday,No,Yes,No,22 Ashadha,Ingen 10,ꯏꯉꯦꯟ ꯱꯰,ইঙেন ১০,No,
+2027-07-15,Thursday,Harisayan,Restricted Holiday,No,Yes,No,24 Ashadha,Ingen 12,ꯏꯉꯦꯟ ꯱꯲,ইঙেন ১২,No,
+2027-07-28,Wednesday,Akheri Chahar Shumba,Restricted Holiday,No,Yes,No,06 Sravana,Ingen 24,ꯏꯉꯦꯟ ꯲꯴,ইঙেন ২৪,No,
+2027-08-12,Thursday,Jhulon Houba,Restricted Holiday,No,Yes,No,21 Sravana,Thawan 11,ꯊꯋꯥꯟ ꯱꯱,থৱান ১১,No,
+2027-08-13,Friday,Patriot's Day,General Holiday / Public Holiday (N.I. Act),Yes,No,Yes,22 Sravana,Thawan 12,ꯊꯋꯥꯟ ꯱꯲,থৱান ১২,No,
+2027-08-15,Sunday,Independence Day (Milad-un-Nabi)*,General Holiday / Public Holiday (N.I. Act),Yes,No,Yes,24 Sravana,Thawan 13,ꯊꯋꯥꯟ ꯱꯳,থৱান ১৩,Yes,Falls on Sunday; *Subject to change depending on appearance of the moon
+2027-08-17,Tuesday,Jhulon Loiba,Restricted Holiday,No,Yes,No,26 Sravana,Thawan 15,ꯊꯋꯥꯟ ꯱꯵,থৱান ১৫,No,
+2027-08-25,Wednesday,Janma Ashtami,General Holiday,Yes,No,No,03 Bhadra,Thawan 23,ꯊꯋꯥꯟ ꯲꯳,থৱান ২৩,No,
+2027-09-08,Wednesday,Radha Ashtami,Restricted Holiday,No,Yes,No,17 Bhadra,Langban 8,ꯂꯥꯡꯕꯟ ꯸,লাংবন ৮,No,
+2027-09-11,Saturday,Heikru Hidongba,Restricted Holiday,No,Yes,No,20 Bhadra,Langban 11,ꯂꯥꯡꯕꯟ ꯱꯱,লাংবন ১১,Yes,Falls on Saturday
+2027-09-17,Friday,Tarpon Houba,Restricted Holiday,No,Yes,No,26 Bhadra,Langban 16,ꯂꯥꯡꯕꯟ ꯱꯶,লাংবন ১৬,No,
+2027-09-30,Thursday,Jananeta Irawat Birth Day,General Holiday,Yes,No,No,08 Asvina,Langban 30,ꯂꯥꯡꯕꯟ ꯳꯰,লাংবন ৩০,No,
+2027-09-30,Thursday,Tarpon Loiba,Restricted Holiday,No,Yes,No,08 Asvina,Langban 30,ꯂꯥꯡꯕꯟ ꯳꯰,লাংবন ৩০,No,
+2027-10-01,Friday,Mera Chaoren Houba,General Holiday,Yes,No,No,09 Asvina,Mera 1/2,ꯃꯦꯔꯥ ꯱/꯲,মেরা ১।২,No,
+2027-10-02,Saturday,Gandhi Jayanti,General Holiday / Public Holiday (N.I. Act),Yes,No,Yes,10 Asvina,Mera 3,ꯃꯦꯔꯥ ꯳,মেরা ৩,Yes,Falls on Saturday
+2027-10-08,Friday,Durga Ashtami (Bor Numit),General Holiday / Public Holiday (N.I. Act),Yes,No,Yes,16 Asvina,Mera 8,ꯃꯦꯔꯥ ꯸,মেরা ৮,No,
+2027-10-10,Sunday,Kwak Jatra (Dussehra),Restricted Holiday,No,Yes,No,18 Asvina,Mera 10,ꯃꯦꯔꯥ ꯱꯰,মেরা ১০,Yes,Falls on Sunday
+2027-10-15,Friday,Mera Houchongba,General Holiday,Yes,No,No,23 Asvina,Mera 15,ꯃꯦꯔꯥ ꯱꯵,মেরা ১৫,No,
+2027-10-17,Sunday,Kuki Rising Day,Restricted Holiday,No,Yes,No,25 Asvina,Mera 17,ꯃꯦꯔꯥ ꯱꯷,মেরা ১৭,Yes,Falls on Sunday
+2027-10-29,Friday,Diwali (Dipavali),General Holiday / Public Holiday (N.I. Act),Yes,No,Yes,07 Kartika,Mera 30,ꯃꯦꯔꯥ ꯳꯰,মেরা ৩০,No,
+2027-10-30,Saturday,Chaga Ngee / Govardhan Puja,Restricted Holiday,No,Yes,No,08 Kartika,Hiyangei 1,ꯍꯤꯌꯥꯡꯒꯩ ꯱,হিয়াঙ্গৈ ১,Yes,Falls on Saturday
+2027-10-31,Sunday,Ningol Chakkouba,General Holiday / Public Holiday (N.I. Act),Yes,No,Yes,09 Kartika,Hiyangei 2,ꯍꯤꯌꯥꯡꯒꯩ ꯲,হিয়াঙ্গৈ ২,Yes,Falls on Sunday
+2027-11-01,Monday,Kut,General Holiday / Public Holiday (N.I. Act),Yes,No,Yes,10 Kartika,Hiyangei 3,ꯍꯤꯌꯥꯡꯒꯩ ꯳,হিয়াঙ্গৈ ৩,No,
+2027-11-06,Saturday,Gosta Ashtami,Restricted Holiday,No,Yes,No,15 Kartika,Hiyangei 8,ꯍꯤꯌꯥꯡꯒꯩ ꯸,হিয়াঙ্গৈ ৮,Yes,Falls on Saturday
+2027-11-14,Sunday,Guru Nanak's Jayanti / Mera Waphukpa,Restricted Holiday,No,Yes,No,23 Kartika,Hiyangei 15,ꯍꯤꯌꯥꯡꯒꯩ ꯱꯵,হিয়াঙ্গৈ ১৫,Yes,Falls on Sunday
+2027-12-12,Sunday,Nupi-Lal,General Holiday,Yes,No,No,21 Agrahayana,Poinu 14,ꯄꯣꯏꯅꯨ ꯱꯴,পোইনু ১৪,Yes,Falls on Sunday
+2027-12-24,Friday,Christmas Eve,Restricted Holiday,No,Yes,No,03 Pausha,Poinu 27,ꯄꯣꯏꯅꯨ ꯲꯷,পোইনু ২৭,No,
+2027-12-25,Saturday,Christmas,General Holiday / Public Holiday (N.I. Act),Yes,No,Yes,04 Pausha,Poinu 28,ꯄꯣꯏꯅꯨ ꯲꯸,পোইনু ২৮,Yes,Falls on Saturday
+2027-12-26,Sunday,Post Christmas,Restricted Holiday,No,Yes,No,05 Pausha,Poinu 29,ꯄꯣꯏꯅꯨ ꯲꯹,পোইনু ২৯,Yes,Falls on Sunday
+2027-12-31,Friday,New Year's Eve,Restricted Holiday,No,Yes,No,10 Pausha,Wakching 3,ꯋꯥꯛꯆꯤꯡ ꯳,ৱাকচিং ৩,No,

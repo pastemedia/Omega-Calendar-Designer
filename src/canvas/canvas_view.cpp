@@ -1,0 +1,177 @@
+#include "canvas/canvas_view.hpp"
+
+#include "canvas/calendar_scene.hpp"
+#include "document/geometry.hpp"
+
+#include <QDragEnterEvent>
+#include <QDropEvent>
+#include <QFileInfo>
+#include <QKeyEvent>
+#include <QMimeData>
+#include <QMouseEvent>
+#include <QScrollBar>
+#include <QUrl>
+#include <QWheelEvent>
+
+namespace omega::canvas {
+namespace {
+bool isSupportedImageFile(const QString& path) {
+    QString ext = QFileInfo(path).suffix().toLower();
+    return ext == "png" || ext == "jpg" || ext == "jpeg" || ext == "webp" || ext == "bmp" || ext == "svg";
+}
+} // namespace
+
+CanvasView::CanvasView(QGraphicsScene* scene, QWidget* parent)
+    : QGraphicsView(scene, parent) {
+    setRenderHints(QPainter::Antialiasing | QPainter::TextAntialiasing | QPainter::SmoothPixmapTransform);
+    setTransformationAnchor(QGraphicsView::AnchorUnderMouse);
+    setResizeAnchor(QGraphicsView::AnchorViewCenter);
+    setAcceptDrops(true);
+    setFocusPolicy(Qt::StrongFocus);
+}
+
+void CanvasView::wheelEvent(QWheelEvent* event) {
+    if (event->modifiers() & Qt::ControlModifier) {
+        double factor = event->angleDelta().y() > 0 ? 1.15 : (1.0 / 1.15);
+        double curScale = transform().m11();
+        if ((factor > 1.0 && curScale < 12.0) || (factor < 1.0 && curScale > 0.12)) {
+            scale(factor, factor);
+            emit viewportTransformed();
+        }
+        event->accept();
+        return;
+    }
+    QGraphicsView::wheelEvent(event);
+    emit viewportTransformed();
+}
+
+void CanvasView::mousePressEvent(QMouseEvent* event) {
+    if (event->button() == Qt::MiddleButton || (spacePanning_ && event->button() == Qt::LeftButton)) {
+        midPanning_ = true;
+        lastPanPos_ = event->pos();
+        setCursor(Qt::ClosedHandCursor);
+        event->accept();
+        return;
+    }
+    QGraphicsView::mousePressEvent(event);
+}
+
+void CanvasView::mouseMoveEvent(QMouseEvent* event) {
+    if (midPanning_) {
+        QPoint delta = event->pos() - lastPanPos_;
+        lastPanPos_ = event->pos();
+        horizontalScrollBar()->setValue(horizontalScrollBar()->value() - delta.x());
+        verticalScrollBar()->setValue(verticalScrollBar()->value() - delta.y());
+        emit viewportTransformed();
+        event->accept();
+        return;
+    }
+    QGraphicsView::mouseMoveEvent(event);
+}
+
+void CanvasView::mouseReleaseEvent(QMouseEvent* event) {
+    if (midPanning_) {
+        midPanning_ = false;
+        setCursor(spacePanning_ ? Qt::OpenHandCursor : Qt::ArrowCursor);
+        event->accept();
+        return;
+    }
+    QGraphicsView::mouseReleaseEvent(event);
+}
+
+void CanvasView::keyPressEvent(QKeyEvent* event) {
+    // Allow inline text editing to receive keys normally when a text item has focus
+    if (scene() && scene()->focusItem()) {
+        QGraphicsView::keyPressEvent(event);
+        return;
+    }
+
+    if (event->key() == Qt::Key_Space && !event->isAutoRepeat()) {
+        spacePanning_ = true;
+        setCursor(Qt::OpenHandCursor);
+        event->accept();
+        return;
+    }
+
+    int step = (event->modifiers() & Qt::ShiftModifier) ? 5 : 1;
+    switch (event->key()) {
+        case Qt::Key_Left:  emit nudgeRequested(-step, 0); event->accept(); return;
+        case Qt::Key_Right: emit nudgeRequested(step, 0);  event->accept(); return;
+        case Qt::Key_Up:    emit nudgeRequested(0, -step); event->accept(); return;
+        case Qt::Key_Down:  emit nudgeRequested(0, step);  event->accept(); return;
+        case Qt::Key_Delete:
+        case Qt::Key_Backspace:
+            emit deleteRequested();
+            event->accept();
+            return;
+        case Qt::Key_D:
+            if (event->modifiers() & Qt::ControlModifier) {
+                emit duplicateRequested();
+                event->accept();
+                return;
+            }
+            break;
+        default:
+            break;
+    }
+    QGraphicsView::keyPressEvent(event);
+}
+
+void CanvasView::keyReleaseEvent(QKeyEvent* event) {
+    if (event->key() == Qt::Key_Space && !event->isAutoRepeat()) {
+        spacePanning_ = false;
+        if (!midPanning_) setCursor(Qt::ArrowCursor);
+        event->accept();
+        return;
+    }
+    QGraphicsView::keyReleaseEvent(event);
+}
+
+void CanvasView::dragEnterEvent(QDragEnterEvent* event) {
+    if (event->mimeData()->hasUrls()) {
+        for (const auto& url : event->mimeData()->urls()) {
+            if (url.isLocalFile() && isSupportedImageFile(url.toLocalFile())) {
+                event->acceptProposedAction();
+                return;
+            }
+        }
+    }
+    QGraphicsView::dragEnterEvent(event);
+}
+
+void CanvasView::dragMoveEvent(QDragMoveEvent* event) {
+    if (event->mimeData()->hasUrls()) {
+        event->acceptProposedAction();
+        return;
+    }
+    QGraphicsView::dragMoveEvent(event);
+}
+
+void CanvasView::dropEvent(QDropEvent* event) {
+    if (event->mimeData()->hasUrls()) {
+        QPointF sp = mapToScene(event->position().toPoint());
+        int64_t xUm = document::mmToUm(sp.x() / CalendarScene::kPxPerMm);
+        int64_t yUm = document::mmToUm(sp.y() / CalendarScene::kPxPerMm);
+        for (const auto& url : event->mimeData()->urls()) {
+            QString local = url.toLocalFile();
+            if (url.isLocalFile() && isSupportedImageFile(local)) {
+                emit imageFileDropped(local, xUm, yUm);
+                event->acceptProposedAction();
+                return;
+            }
+        }
+    }
+    QGraphicsView::dropEvent(event);
+}
+
+void CanvasView::scrollContentsBy(int dx, int dy) {
+    QGraphicsView::scrollContentsBy(dx, dy);
+    emit viewportTransformed();
+}
+
+void CanvasView::resizeEvent(QResizeEvent* event) {
+    QGraphicsView::resizeEvent(event);
+    emit viewportTransformed();
+}
+
+} // namespace omega::canvas

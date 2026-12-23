@@ -1,0 +1,3 @@
+gregorian_date,lunar_month_id,lunar_month_mtei,lunar_month_beng,lunar_day,phase,display_mtei,display_beng,remarks,source,entry_order,is_intercalary
+2027-01-01,SYNTH-M1,,,1,,SYNTHETIC-SAMPLE-1,,Not authoritative lunar data,synthetic-fixture,0,false
+2027-01-02,SYNTH-M1,,,2,,SYNTHETIC-SAMPLE-2,,Not authoritative lunar data,synthetic-fixture,0,false

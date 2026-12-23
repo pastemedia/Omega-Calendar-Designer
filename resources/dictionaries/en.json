@@ -1,0 +1,12 @@
+{
+  "locale": "en",
+  "entries": {
+    "month.1": "January", "month.2": "February", "month.3": "March", "month.4": "April",
+    "month.5": "May", "month.6": "June", "month.7": "July", "month.8": "August",
+    "month.9": "September", "month.10": "October", "month.11": "November", "month.12": "December",
+    "weekday.0.full": "Sunday", "weekday.1.full": "Monday", "weekday.2.full": "Tuesday",
+    "weekday.3.full": "Wednesday", "weekday.4.full": "Thursday", "weekday.5.full": "Friday", "weekday.6.full": "Saturday",
+    "weekday.0.short": "Sun", "weekday.1.short": "Mon", "weekday.2.short": "Tue",
+    "weekday.3.short": "Wed", "weekday.4.short": "Thu", "weekday.5.short": "Fri", "weekday.6.short": "Sat"
+  }
+}
