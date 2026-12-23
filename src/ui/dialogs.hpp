@@ -34,6 +34,7 @@ public:
     int startYear() const;
     int startMonth() const;
     int monthCount() const;
+    document::PageConfig pageConfig() const;
     calendar::WeekStart weekStart() const;
     localization::NumeralScript numeralScript() const;
 
@@ -45,7 +46,11 @@ private:
     QLineEdit* contactEdit_ = nullptr;
     QSpinBox* yearSpin_ = nullptr;
     QSpinBox* startMonthSpin_ = nullptr;
-    QSpinBox* countSpin_ = nullptr;
+    QComboBox* calPagesCombo_ = nullptr;
+    QCheckBox* coverChk_ = nullptr;
+    QCheckBox* backCoverChk_ = nullptr;
+    QCheckBox* plannerChk_ = nullptr;
+    QLabel* pageSummaryLabel_ = nullptr;
     QComboBox* weekStartCombo_ = nullptr;
     QComboBox* numeralCombo_ = nullptr;
     std::vector<document::TemplateInfo> templates_;

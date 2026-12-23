@@ -740,12 +740,12 @@ void MainWindow::deleteSelectedObject() {
 void MainWindow::openNewProjectDialog() {
     NewProjectDialog dlg(this);
     if (dlg.exec() != QDialog::Accepted) return;
-    doc_ = document::TemplateFactory::createDocument(
+    doc_ = document::TemplateFactory::createDocumentWithConfig(
         dlg.selectedTemplateId().toStdString(),
         dlg.projectTitle().toStdString(),
         dlg.startYear(),
         dlg.startMonth(),
-        dlg.monthCount(),
+        dlg.pageConfig(),
         dlg.companyName().toStdString(),
         dlg.contactLine().toStdString()
     );

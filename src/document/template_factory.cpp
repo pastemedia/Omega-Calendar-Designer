@@ -110,12 +110,316 @@ std::vector<TemplateInfo> TemplateFactory::builtInTemplates() {
     };
 }
 
+namespace {
+
+Page makeFrontCoverPage(
+    const TemplateInfo& tpl,
+    const std::string& title,
+    int startYear,
+    const std::string& companyName,
+    const std::string& contactLine,
+    const Color& accent
+) {
+    double wMm = umToMm(tpl.trimWidthUm);
+    double hMm = umToMm(tpl.trimHeightUm);
+    double safeMm = umToMm(tpl.safeUm);
+    bool isLandscape = wMm > hMm;
+
+    Page page;
+    page.id = "page-cover-front";
+    page.name = "Cover";
+    page.role = "cover";
+    page.boxes.trimBox = {0, 0, tpl.trimWidthUm, tpl.trimHeightUm};
+    page.boxes.bleedUm = tpl.bleedUm;
+    page.boxes.safeUm = tpl.safeUm;
+    page.boxes.bindingEdge = "top";
+
+    DocObject band;
+    band.id = "cover-accent";
+    band.kind = ObjectKind::Rect;
+    band.name = "Cover Accent Band";
+    band.bounds = {mmToUm(-umToMm(tpl.bleedUm)), mmToUm(-umToMm(tpl.bleedUm)),
+                   mmToUm(wMm + 2 * umToMm(tpl.bleedUm)), mmToUm(isLandscape ? 24.0 : 34.0)};
+    band.fill = accent;
+    band.zOrder = 1;
+    page.objects.push_back(band);
+
+    DocObject yrTitle;
+    yrTitle.id = "cover-title";
+    yrTitle.kind = ObjectKind::VariableText;
+    yrTitle.variableKey = "company_name";
+    yrTitle.name = "Cover Title / Company";
+    yrTitle.text = companyName + "  •  " + std::to_string(startYear);
+    yrTitle.mandatoryLabel = true;
+    yrTitle.bounds = {mmToUm(safeMm + 2.0), mmToUm(isLandscape ? 12.0 : 16.0),
+                      mmToUm(wMm - 2 * safeMm - 4.0), mmToUm(isLandscape ? 9.0 : 12.0)};
+    yrTitle.fill = rgbColor(255, 255, 255);
+    yrTitle.zOrder = 10;
+    page.objects.push_back(yrTitle);
+
+    double topY = isLandscape ? 27.0 : 38.0;
+    double bodyH = hMm - topY - safeMm - 10.0;
+    if (isLandscape) {
+        double photoW = (wMm - 2 * safeMm - 6.0) * 0.48;
+        DocObject hero;
+        hero.id = "cover-photo";
+        hero.kind = ObjectKind::Image;
+        hero.name = "Cover Hero Artwork / Photo";
+        hero.bounds = {mmToUm(safeMm), mmToUm(topY), mmToUm(photoW), mmToUm(bodyH)};
+        hero.zOrder = 5;
+        page.objects.push_back(hero);
+
+        DocObject holTable;
+        holTable.id = "cover-holidays";
+        holTable.kind = ObjectKind::Legend;
+        holTable.name = "List of General Holidays";
+        holTable.bounds = {mmToUm(safeMm + photoW + 6.0), mmToUm(topY),
+                           mmToUm((wMm - 2 * safeMm - 6.0) * 0.52), mmToUm(bodyH)};
+        holTable.zOrder = 6;
+        page.objects.push_back(holTable);
+        addWireOHoles(page, wMm, 5.5, 16);
+    } else {
+        DocObject hero;
+        hero.id = "cover-photo";
+        hero.kind = ObjectKind::Image;
+        hero.name = "Cover Hero Artwork / Photo";
+        hero.bounds = {mmToUm(safeMm), mmToUm(topY), mmToUm(wMm - 2 * safeMm), mmToUm(bodyH * 0.72)};
+        hero.zOrder = 5;
+        page.objects.push_back(hero);
+
+        DocObject subtitle;
+        subtitle.id = "cover-subtitle";
+        subtitle.kind = ObjectKind::Text;
+        subtitle.name = "Cover Subtitle";
+        subtitle.text = title;
+        subtitle.bounds = {mmToUm(safeMm), mmToUm(topY + bodyH * 0.76),
+                           mmToUm(wMm - 2 * safeMm), mmToUm(14.0)};
+        subtitle.fill = accent;
+        subtitle.zOrder = 10;
+        page.objects.push_back(subtitle);
+        addWireOHoles(page, wMm, 6.0, 20);
+    }
+
+    DocObject footer;
+    footer.id = "cover-contact";
+    footer.kind = ObjectKind::VariableText;
+    footer.variableKey = "contact_line";
+    footer.name = "Cover Footer";
+    footer.text = contactLine;
+    footer.bounds = {mmToUm(safeMm), mmToUm(hMm - safeMm - 7.0),
+                     mmToUm(wMm - 2 * safeMm), mmToUm(6.0)};
+    footer.fill = rgbColor(71, 85, 105);
+    footer.zOrder = 10;
+    page.objects.push_back(footer);
+    return page;
+}
+
+Page makeBackCoverPage(
+    const TemplateInfo& tpl,
+    const std::string& companyName,
+    const std::string& contactLine,
+    const Color& accent
+) {
+    double wMm = umToMm(tpl.trimWidthUm);
+    double hMm = umToMm(tpl.trimHeightUm);
+    double safeMm = umToMm(tpl.safeUm);
+    bool isLandscape = wMm > hMm;
+
+    Page page;
+    page.id = "page-cover-back";
+    page.name = "Back Cover";
+    page.role = "back";
+    page.boxes.trimBox = {0, 0, tpl.trimWidthUm, tpl.trimHeightUm};
+    page.boxes.bleedUm = tpl.bleedUm;
+    page.boxes.safeUm = tpl.safeUm;
+    page.boxes.bindingEdge = "top";
+
+    DocObject bg;
+    bg.id = "back-accent";
+    bg.kind = ObjectKind::Rect;
+    bg.name = "Back Header Band";
+    bg.bounds = {mmToUm(-umToMm(tpl.bleedUm)), mmToUm(-umToMm(tpl.bleedUm)),
+                 mmToUm(wMm + 2 * umToMm(tpl.bleedUm)), mmToUm(isLandscape ? 20.0 : 28.0)};
+    bg.fill = accent;
+    bg.zOrder = 1;
+    page.objects.push_back(bg);
+
+    DocObject logo;
+    logo.id = "back-logo";
+    logo.kind = ObjectKind::Image;
+    logo.name = "Company Logo / QR Code Slot";
+    double lw = isLandscape ? 55.0 : 80.0;
+    double lh = isLandscape ? 45.0 : 60.0;
+    logo.bounds = {mmToUm((wMm - lw) / 2.0), mmToUm(hMm * 0.30), mmToUm(lw), mmToUm(lh)};
+    logo.zOrder = 5;
+    page.objects.push_back(logo);
+
+    DocObject name;
+    name.id = "back-company";
+    name.kind = ObjectKind::VariableText;
+    name.variableKey = "company_name";
+    name.name = "Company Name";
+    name.text = companyName;
+    name.bounds = {mmToUm(safeMm), mmToUm(hMm * 0.68), mmToUm(wMm - 2 * safeMm), mmToUm(10.0)};
+    name.fill = accent;
+    name.zOrder = 10;
+    page.objects.push_back(name);
+
+    DocObject contact;
+    contact.id = "back-contact";
+    contact.kind = ObjectKind::VariableText;
+    contact.variableKey = "contact_line";
+    contact.name = "Address / Phone / Website";
+    contact.text = contactLine;
+    contact.bounds = {mmToUm(safeMm), mmToUm(hMm * 0.78), mmToUm(wMm - 2 * safeMm), mmToUm(7.0)};
+    contact.fill = rgbColor(71, 85, 105);
+    contact.zOrder = 10;
+    page.objects.push_back(contact);
+
+    addWireOHoles(page, wMm, isLandscape ? 5.5 : 6.0, isLandscape ? 16 : 20);
+    return page;
+}
+
+Page makePlannerPage(
+    const TemplateInfo& tpl,
+    const std::string& label,
+    const std::string& pageId,
+    const Color& accent
+) {
+    double wMm = umToMm(tpl.trimWidthUm);
+    double hMm = umToMm(tpl.trimHeightUm);
+    double safeMm = umToMm(tpl.safeUm);
+    bool isLandscape = wMm > hMm;
+
+    Page page;
+    page.id = pageId;
+    page.name = label + " Planner";
+    page.role = "planner";
+    page.boxes.trimBox = {0, 0, tpl.trimWidthUm, tpl.trimHeightUm};
+    page.boxes.bleedUm = tpl.bleedUm;
+    page.boxes.safeUm = tpl.safeUm;
+    page.boxes.bindingEdge = "top";
+
+    DocObject band;
+    band.id = pageId + "-accent";
+    band.kind = ObjectKind::Rect;
+    band.name = "Planner Header Band";
+    band.bounds = {mmToUm(-umToMm(tpl.bleedUm)), mmToUm(-umToMm(tpl.bleedUm)),
+                   mmToUm(wMm + 2 * umToMm(tpl.bleedUm)), mmToUm(isLandscape ? 19.0 : 24.0)};
+    band.fill = accent;
+    band.zOrder = 1;
+    page.objects.push_back(band);
+
+    DocObject heading;
+    heading.id = pageId + "-heading";
+    heading.kind = ObjectKind::Text;
+    heading.name = "Planner Title";
+    heading.text = label + " — Monthly Planner & Notes";
+    heading.bounds = {mmToUm(safeMm + 2.0), mmToUm(isLandscape ? 10.5 : 13.0),
+                      mmToUm(wMm - 2 * safeMm - 4.0), mmToUm(7.5)};
+    heading.fill = rgbColor(255, 255, 255);
+    heading.zOrder = 10;
+    page.objects.push_back(heading);
+
+    double topY = isLandscape ? 23.0 : 29.0;
+    double usableW = wMm - 2 * safeMm;
+    double usableH = hMm - topY - safeMm - 6.0;
+
+    // Goals / Priorities box + Notes ruled box
+    double leftW = isLandscape ? usableW * 0.34 : usableW;
+    double leftH = isLandscape ? usableH : usableH * 0.28;
+    DocObject goals;
+    goals.id = pageId + "-goals";
+    goals.kind = ObjectKind::Rect;
+    goals.name = "Top Priorities / Goals";
+    goals.bounds = {mmToUm(safeMm), mmToUm(topY), mmToUm(leftW), mmToUm(leftH)};
+    goals.fill = rgbColor(248, 250, 252);
+    goals.stroke = accent;
+    goals.strokeWidthUm = mmToUm(0.35);
+    goals.zOrder = 4;
+    page.objects.push_back(goals);
+
+    DocObject goalsLbl;
+    goalsLbl.id = pageId + "-goals-lbl";
+    goalsLbl.kind = ObjectKind::Text;
+    goalsLbl.name = "Priorities Header";
+    goalsLbl.text = "TOP PRIORITIES & KEY DATES";
+    goalsLbl.bounds = {mmToUm(safeMm + 2.5), mmToUm(topY + 2.0), mmToUm(leftW - 5.0), mmToUm(6.0)};
+    goalsLbl.fill = accent;
+    goalsLbl.zOrder = 10;
+    page.objects.push_back(goalsLbl);
+
+    double notesX = isLandscape ? (safeMm + leftW + 4.5) : safeMm;
+    double notesY = isLandscape ? topY : (topY + leftH + 4.5);
+    double notesW = isLandscape ? (usableW - leftW - 4.5) : usableW;
+    double notesH = isLandscape ? usableH : (usableH - leftH - 4.5);
+
+    DocObject notesBox;
+    notesBox.id = pageId + "-notes";
+    notesBox.kind = ObjectKind::Rect;
+    notesBox.name = "Notes & Schedule Box";
+    notesBox.bounds = {mmToUm(notesX), mmToUm(notesY), mmToUm(notesW), mmToUm(notesH)};
+    notesBox.fill = rgbColor(255, 255, 255);
+    notesBox.stroke = rgbColor(203, 213, 225);
+    notesBox.strokeWidthUm = mmToUm(0.3);
+    notesBox.zOrder = 4;
+    page.objects.push_back(notesBox);
+
+    // Subtle ruled lines inside notes box
+    int lineCount = std::max(4, static_cast<int>((notesH - 12.0) / 8.0));
+    for (int ln = 0; ln < lineCount; ++ln) {
+        DocObject rule;
+        rule.id = pageId + "-rule-" + std::to_string(ln);
+        rule.kind = ObjectKind::Rect;
+        rule.name = "Planner Line";
+        rule.bounds = {mmToUm(notesX + 3.0), mmToUm(notesY + 11.0 + ln * 8.0),
+                       mmToUm(notesW - 6.0), mmToUm(0.2)};
+        rule.fill = rgbColor(226, 232, 240);
+        rule.zOrder = 5;
+        page.objects.push_back(rule);
+    }
+
+    DocObject notesLbl;
+    notesLbl.id = pageId + "-notes-lbl";
+    notesLbl.kind = ObjectKind::Text;
+    notesLbl.name = "Notes Header";
+    notesLbl.text = "NOTES / APPOINTMENTS";
+    notesLbl.bounds = {mmToUm(notesX + 3.0), mmToUm(notesY + 2.0), mmToUm(notesW - 6.0), mmToUm(6.0)};
+    notesLbl.fill = accent;
+    notesLbl.zOrder = 10;
+    page.objects.push_back(notesLbl);
+
+    addWireOHoles(page, wMm, isLandscape ? 5.5 : 6.0, isLandscape ? 16 : 20);
+    return page;
+}
+
+} // namespace
+
 Document TemplateFactory::createDocument(
     const std::string& templateId,
     const std::string& title,
     int startYear,
     int startMonth,
     int monthCount,
+    const std::string& companyName,
+    const std::string& contactLine
+) {
+    PageConfig cfg;
+    if (monthCount == 1) cfg.calendarPages = 1;
+    else if (monthCount == 2) cfg.calendarPages = 2;
+    else if (monthCount == 3) cfg.calendarPages = 3;
+    else if (monthCount == 4) cfg.calendarPages = 4;
+    else if (monthCount == 6) cfg.calendarPages = 6;
+    else cfg.calendarPages = std::max(1, monthCount);
+    return createDocumentWithConfig(templateId, title, startYear, startMonth, cfg, companyName, contactLine);
+}
+
+Document TemplateFactory::createDocumentWithConfig(
+    const std::string& templateId,
+    const std::string& title,
+    int startYear,
+    int startMonth,
+    const PageConfig& config,
     const std::string& companyName,
     const std::string& contactLine
 ) {
@@ -136,9 +440,20 @@ Document TemplateFactory::createDocument(
     double safeMm = umToMm(tpl.safeUm);
     bool isLandscape = wMm > hMm;
 
+    int calPages = std::max(1, config.calendarPages);
+    int monthsPerSheet = (calPages == 1) ? 12
+                       : (calPages == 2) ? 6
+                       : (calPages == 3) ? 4
+                       : (calPages == 4) ? 3
+                       : (calPages == 6) ? 2 : 1;
+
+    if (config.includeCover) {
+        doc.pages.push_back(makeFrontCoverPage(tpl, doc.title, startYear, companyName, contactLine, accent));
+    }
+
     int y = startYear;
     int m = startMonth;
-    for (int i = 0; i < monthCount; ++i) {
+    for (int i = 0; i < calPages; ++i) {
         std::ostringstream keyOss;
         keyOss << y << '-' << (m < 10 ? "0" : "") << m;
         std::string key = keyOss.str();
@@ -296,6 +611,8 @@ Document TemplateFactory::createDocument(
             grid.name = "Calendar Grid";
             grid.bounds = {mmToUm(gridX), mmToUm(topY), mmToUm(gridW), mmToUm(contentH)};
             grid.fill = accent;
+            grid.metadata["monthsPerPage"] = std::to_string(monthsPerSheet);
+            grid.metadata["sheetIndex"] = std::to_string(i);
             grid.zOrder = 8;
             page.objects.push_back(grid);
 
@@ -323,6 +640,8 @@ Document TemplateFactory::createDocument(
             grid.name = "Calendar Grid";
             grid.bounds = {mmToUm(safeMm), mmToUm(gridY), mmToUm(wMm - 2 * safeMm), mmToUm(gridH)};
             grid.fill = accent;
+            grid.metadata["monthsPerPage"] = std::to_string(monthsPerSheet);
+            grid.metadata["sheetIndex"] = std::to_string(i);
             grid.zOrder = 8;
             page.objects.push_back(grid);
 
@@ -350,9 +669,23 @@ Document TemplateFactory::createDocument(
         footer.zOrder = 10;
         page.objects.push_back(footer);
 
+        std::string pageLabel = page.name;
+        std::string plannerId = page.id + "-planner";
         doc.pages.push_back(std::move(page));
-        ++m;
-        if (m > 12) { m = 1; ++y; }
+
+        if (config.includePlannerPages) {
+            doc.pages.push_back(makePlannerPage(tpl, pageLabel, plannerId, accent));
+        }
+
+        int advance = (tpl.type == ProductType::Annual) ? 12 : monthsPerSheet;
+        for (int step = 0; step < advance; ++step) {
+            ++m;
+            if (m > 12) { m = 1; ++y; }
+        }
+    }
+
+    if (config.includeBackCover) {
+        doc.pages.push_back(makeBackCoverPage(tpl, companyName, contactLine, accent));
     }
 
     return doc;

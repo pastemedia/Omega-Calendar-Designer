@@ -100,3 +100,28 @@ OMEGA_TEST(REAL_manipur_dictionaries_loaded) {
     CHECK(mtei.missingKeys({"weekday.0.full", "weekday.1.full", "weekday.6.full"}).empty());
     CHECK(beng.missingKeys({"weekday.0.full", "weekday.1.full", "weekday.6.full"}).empty());
 }
+
+OMEGA_TEST(TPL_page_configs_wall_and_desk_planner_covers) {
+    for (int cp : {1, 2, 3, 4, 6, 12}) {
+        document::PageConfig cfg{cp, false, false, false};
+        auto doc = document::TemplateFactory::createDocumentWithConfig(
+            "wall-monthly-a3-classic", "Wall Test", 2027, 1, cfg);
+        CHECK(static_cast<int>(doc.pages.size()) == cp);
+
+        cfg.includeCover = true;
+        auto docWithCover = document::TemplateFactory::createDocumentWithConfig(
+            "wall-monthly-a3-classic", "Wall + Cover", 2027, 1, cfg);
+        CHECK(static_cast<int>(docWithCover.pages.size()) == cp + 1);
+        CHECK(docWithCover.pages.front().role == "cover");
+    }
+
+    // Table calendar: 12 month pages + 12 paired planner pages + 2 covers = 26 pages
+    document::PageConfig deskCfg{12, true, true, true};
+    auto deskDoc = document::TemplateFactory::createDocumentWithConfig(
+        "desk-8x6-tent", "2027 Table Calendar + Planner", 2027, 1, deskCfg);
+    CHECK(deskDoc.pages.size() == 26);
+    CHECK(deskDoc.pages.front().role == "cover");
+    CHECK(deskDoc.pages[1].role == "month");
+    CHECK(deskDoc.pages[2].role == "planner");
+    CHECK(deskDoc.pages.back().role == "back");
+}

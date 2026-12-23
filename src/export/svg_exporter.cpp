@@ -269,13 +269,29 @@ void drawStackedMonthsSvg(
     const document::Color& accentColor
 ) {
     if (monthCount <= 0) return;
+    int cols = 1;
+    int rows = monthCount;
+    if (monthCount == 6) {
+        cols = (gw > gh) ? 3 : 2;
+        rows = (gw > gh) ? 2 : 3;
+    } else if (monthCount == 4 && gw > gh * 0.75) {
+        cols = 2;
+        rows = 2;
+    } else if (monthCount == 2 && gw > gh * 1.1) {
+        cols = 2;
+        rows = 1;
+    }
     double gap = 3.5;
-    double mh = (gh - gap * (monthCount - 1)) / monthCount;
+    double cellW = (gw - gap * (cols - 1)) / cols;
+    double cellH = (gh - gap * (rows - 1)) / rows;
     for (int i = 0; i < monthCount; ++i) {
         size_t idx = static_cast<size_t>(startMonthIdx + i);
         if (idx >= calendar.months.size()) break;
-        double my = gy + i * (mh + gap);
-        drawCalendarGridSvg(oss, gx, my, gw, mh, calendar.months[idx], opts, accentColor);
+        int r = i / cols;
+        int c = i % cols;
+        double mx = gx + c * (cellW + gap);
+        double my = gy + r * (cellH + gap);
+        drawCalendarGridSvg(oss, mx, my, cellW, cellH, calendar.months[idx], opts, accentColor);
     }
 }
 

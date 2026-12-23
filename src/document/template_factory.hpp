@@ -21,6 +21,13 @@ struct TemplateInfo {
     std::string accentHex = "#1E3A8A";
 };
 
+struct PageConfig {
+    int calendarPages = 12;          // 1, 2, 3, 4, 6, or 12
+    bool includeCover = false;       // +1 front cover page
+    bool includeBackCover = false;   // +1 back cover page
+    bool includePlannerPages = false;// +1 paired planner/notes page per calendar page
+};
+
 class TemplateFactory {
 public:
     static std::vector<TemplateInfo> builtInTemplates();
@@ -30,6 +37,15 @@ public:
         int startYear,
         int startMonth = 1,
         int monthCount = 12,
+        const std::string& companyName = "Omega Offset Printers",
+        const std::string& contactLine = "Imphal, Manipur • www.omegaoffset.local"
+    );
+    static Document createDocumentWithConfig(
+        const std::string& templateId,
+        const std::string& title,
+        int startYear,
+        int startMonth,
+        const PageConfig& config,
         const std::string& companyName = "Omega Offset Printers",
         const std::string& contactLine = "Imphal, Manipur • www.omegaoffset.local"
     );

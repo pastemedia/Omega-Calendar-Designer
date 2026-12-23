@@ -65,9 +65,21 @@ NewProjectDialog::NewProjectDialog(QWidget* parent) : QDialog(parent) {
     startMonthSpin_ = new QSpinBox(this);
     startMonthSpin_->setRange(1, 12);
     startMonthSpin_->setValue(1);
-    countSpin_ = new QSpinBox(this);
-    countSpin_->setRange(1, 24);
-    countSpin_->setValue(12);
+    calPagesCombo_ = new QComboBox(this);
+    calPagesCombo_->addItem("1 page (12 months/sheet)", 1);
+    calPagesCombo_->addItem("2 pages (6 months/sheet)", 2);
+    calPagesCombo_->addItem("3 pages (4 months/sheet)", 3);
+    calPagesCombo_->addItem("4 pages (3 months/sheet)", 4);
+    calPagesCombo_->addItem("6 pages (2 months/sheet)", 6);
+    calPagesCombo_->addItem("12 pages (1 month/sheet)", 12);
+    calPagesCombo_->setCurrentIndex(5);
+
+    coverChk_ = new QCheckBox("Front Cover Page (+1)", this);
+    backCoverChk_ = new QCheckBox("Back Cover Page (+1)", this);
+    plannerChk_ = new QCheckBox("Monthly Planner / Notes Pages (+1 per calendar page)", this);
+    pageSummaryLabel_ = new QLabel(this);
+    pageSummaryLabel_->setStyleSheet("color: #60a5fa; font-weight: 600;");
+
     weekStartCombo_ = new QComboBox(this);
     weekStartCombo_->addItems({"Sunday", "Monday"});
     numeralCombo_ = new QComboBox(this);
@@ -78,11 +90,33 @@ NewProjectDialog::NewProjectDialog(QWidget* parent) : QDialog(parent) {
     form->addRow("Footer Contact:", contactEdit_);
     form->addRow("Start Year:", yearSpin_);
     form->addRow("Start Month:", startMonthSpin_);
-    form->addRow("Months:", countSpin_);
+    form->addRow("Calendar Pages:", calPagesCombo_);
+    form->addRow("", coverChk_);
+    form->addRow("", backCoverChk_);
+    form->addRow("", plannerChk_);
+    form->addRow("Total Output:", pageSummaryLabel_);
     form->addRow("Week Start:", weekStartCombo_);
     form->addRow("Numerals:", numeralCombo_);
     right->addLayout(form);
     right->addStretch(1);
+
+    auto updateSummary = [this]() {
+        int cal = calPagesCombo_->currentData().toInt();
+        int covers = (coverChk_->isChecked() ? 1 : 0) + (backCoverChk_->isChecked() ? 1 : 0);
+        int planners = plannerChk_->isChecked() ? cal : 0;
+        int total = cal + covers + planners;
+        pageSummaryLabel_->setText(
+            QString("%1 page(s)  (%2 cal%3%4)")
+                .arg(total)
+                .arg(cal)
+                .arg(planners > 0 ? QString(" + %1 planner").arg(planners) : "")
+                .arg(covers > 0 ? QString(" + %1 cover").arg(covers) : "")
+        );
+    };
+    connect(calPagesCombo_, QOverload<int>::of(&QComboBox::currentIndexChanged), this, updateSummary);
+    connect(coverChk_, &QCheckBox::toggled, this, updateSummary);
+    connect(backCoverChk_, &QCheckBox::toggled, this, updateSummary);
+    connect(plannerChk_, &QCheckBox::toggled, this, updateSummary);
 
     auto* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, this);
     buttons->button(QDialogButtonBox::Ok)->setText("Create Project");
@@ -91,18 +125,33 @@ NewProjectDialog::NewProjectDialog(QWidget* parent) : QDialog(parent) {
     right->addWidget(buttons);
     main->addLayout(right, 4);
 
-    auto updateDesc = [this]() {
+    auto updateDesc = [this, updateSummary]() {
         int idx = templateList_->currentRow();
         if (idx >= 0 && static_cast<size_t>(idx) < templates_.size()) {
             const auto& t = templates_[static_cast<size_t>(idx)];
             descLabel_->setText(
-                QString("%1\nTrim: %2 × %3 mm • Default %4 month(s)")
+                QString("%1\nTrim: %2 × %3 mm • Default %4 calendar page(s)")
                     .arg(QString::fromStdString(t.description))
                     .arg(document::umToMm(t.trimWidthUm), 0, 'f', 1)
                     .arg(document::umToMm(t.trimHeightUm), 0, 'f', 1)
                     .arg(t.defaultMonths)
             );
-            countSpin_->setValue(t.defaultMonths);
+            int targetIdx = calPagesCombo_->findData(t.defaultMonths);
+            if (targetIdx >= 0) calPagesCombo_->setCurrentIndex(targetIdx);
+            if (t.type == document::ProductType::Desk) {
+                coverChk_->setChecked(true);
+                backCoverChk_->setChecked(true);
+                plannerChk_->setChecked(false);
+            } else if (t.type == document::ProductType::Wall) {
+                coverChk_->setChecked(true);
+                backCoverChk_->setChecked(false);
+                plannerChk_->setChecked(false);
+            } else {
+                coverChk_->setChecked(false);
+                backCoverChk_->setChecked(false);
+                plannerChk_->setChecked(false);
+            }
+            updateSummary();
         }
     };
     connect(templateList_, &QListWidget::currentRowChanged, this, updateDesc);
@@ -119,7 +168,15 @@ QString NewProjectDialog::companyName() const { return companyEdit_->text(); }
 QString NewProjectDialog::contactLine() const { return contactEdit_->text(); }
 int NewProjectDialog::startYear() const { return yearSpin_->value(); }
 int NewProjectDialog::startMonth() const { return startMonthSpin_->value(); }
-int NewProjectDialog::monthCount() const { return countSpin_->value(); }
+int NewProjectDialog::monthCount() const { return 12; }
+document::PageConfig NewProjectDialog::pageConfig() const {
+    document::PageConfig cfg;
+    cfg.calendarPages = calPagesCombo_->currentData().toInt();
+    cfg.includeCover = coverChk_->isChecked();
+    cfg.includeBackCover = backCoverChk_->isChecked();
+    cfg.includePlannerPages = plannerChk_->isChecked();
+    return cfg;
+}
 calendar::WeekStart NewProjectDialog::weekStart() const {
     return weekStartCombo_->currentIndex() == 1 ? calendar::WeekStart::Monday : calendar::WeekStart::Sunday;
 }
