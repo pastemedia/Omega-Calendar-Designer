@@ -20,9 +20,9 @@ std::string readFixture(const std::string& relPath) {
 }
 } // namespace
 
-OMEGA_TEST(TPL_all_10_templates_generate_valid_docs) {
+OMEGA_TEST(TPL_all_16_templates_generate_valid_docs) {
     auto templates = document::TemplateFactory::builtInTemplates();
-    CHECK(templates.size() == 10);
+    CHECK(templates.size() == 16);
     for (const auto& t : templates) {
         auto doc = document::TemplateFactory::createDocument(t.id, t.name, 2027, 1, t.defaultMonths);
         CHECK(!doc.pages.empty());

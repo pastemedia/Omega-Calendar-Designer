@@ -259,6 +259,26 @@ void drawAnnual12MonthGridSvg(
     }
 }
 
+void drawStackedMonthsSvg(
+    std::ostringstream& oss,
+    double gx, double gy, double gw, double gh,
+    const calendar::CalendarModel& calendar,
+    int startMonthIdx,
+    int monthCount,
+    const SvgExportOptions& opts,
+    const document::Color& accentColor
+) {
+    if (monthCount <= 0) return;
+    double gap = 3.5;
+    double mh = (gh - gap * (monthCount - 1)) / monthCount;
+    for (int i = 0; i < monthCount; ++i) {
+        size_t idx = static_cast<size_t>(startMonthIdx + i);
+        if (idx >= calendar.months.size()) break;
+        double my = gy + i * (mh + gap);
+        drawCalendarGridSvg(oss, gx, my, gw, mh, calendar.months[idx], opts, accentColor);
+    }
+}
+
 } // namespace
 
 std::string SvgExporter::colorToCssHex(const document::Color& col) {
@@ -360,13 +380,20 @@ std::string SvgExporter::exportPage(
                     << "\" text-anchor=\"middle\" font-family=\"sans-serif\" font-size=\"" << std::min(7.0, h * 0.08)
                     << "\" fill=\"#64748B\">" << xmlEscape(obj->name.empty() ? "Image Placeholder" : obj->name) << "</text>\n";
                 break;
-            case document::ObjectKind::CalendarGrid:
-                if (doc.productType == document::ProductType::Annual && calendar.months.size() >= 12) {
+            case document::ObjectKind::CalendarGrid: {
+                auto mpIt = obj->metadata.find("monthsPerPage");
+                int mpp = (mpIt != obj->metadata.end()) ? std::stoi(mpIt->second) : 1;
+                if ((doc.productType == document::ProductType::Annual || mpp == 12) && calendar.months.size() >= 12) {
                     drawAnnual12MonthGridSvg(oss, x, y, w, h, calendar, opts, obj->fill);
+                } else if (mpp > 1 && mpp <= 6 && !calendar.months.empty()) {
+                    auto siIt = obj->metadata.find("sheetIndex");
+                    int sheetIdx = (siIt != obj->metadata.end()) ? std::stoi(siIt->second) : static_cast<int>(pageIndex);
+                    drawStackedMonthsSvg(oss, x, y, w, h, calendar, sheetIdx * mpp, mpp, opts, obj->fill);
                 } else if (month) {
                     drawCalendarGridSvg(oss, x, y, w, h, *month, opts, obj->fill);
                 }
                 break;
+            }
             case document::ObjectKind::Legend: {
                 oss << "    <rect x=\"" << x << "\" y=\"" << y << "\" width=\"" << w << "\" height=\"" << h
                     << "\" fill=\"#F8FAFC\" stroke=\"#CBD5E1\" stroke-width=\"0.25\" rx=\"1\"/>\n";

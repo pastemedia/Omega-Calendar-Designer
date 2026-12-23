@@ -88,7 +88,25 @@ std::vector<TemplateInfo> TemplateFactory::builtInTemplates() {
          ProductType::Desk, inchToUm(10), inchToUm(5), mmToUm(3), mmToUm(4), 12, "#0F172A"},
         {"dual-calendar-bilingual", "Dual-Calendar Bilingual Wall (A3)",
          "Wall calendar designed for side-by-side English & Manipuri (Meitei/Bengali) + Thaban",
-         ProductType::Dual, mmToUm(297), mmToUm(420), mmToUm(3), mmToUm(8), 12, "#7C2D12"}
+         ProductType::Dual, mmToUm(297), mmToUm(420), mmToUm(3), mmToUm(8), 12, "#7C2D12"},
+        {"dc-single-mount-institute", "DC Single Mount Institute (19×29 in)",
+         "1-sheet DC poster with 3-photo collage header, logo band, 3×4 annual grid & dark footer (matches 19×29 in)",
+         ProductType::Annual, inchToUm(19.0), inchToUm(29.0), mmToUm(3), mmToUm(8), 1, "#14532D"},
+        {"dc-hospital-poster", "DC Hospital / Healthcare Annual (19.3×28.5 in)",
+         "1-sheet DC healthcare poster with hero building slot, department icon strip & 3×4 grid (matches 19.3×28.5 in)",
+         ProductType::Annual, inchToUm(19.3), inchToUm(28.5), mmToUm(3), mmToUm(8), 1, "#0369A1"},
+        {"dc-college-club-poster", "DC College / Org Annual (19.3×28.7 in)",
+         "1-sheet DC institutional wall poster with masthead, photo zone & 3×4 annual grid (matches 19.3×28.7 in)",
+         ProductType::Annual, inchToUm(19.3), inchToUm(28.7), mmToUm(3), mmToUm(8), 1, "#3730A3"},
+        {"demy-training-poster", "Demy Training Institute Annual (17×22 in)",
+         "1-sheet Demy poster with left courses/services sidebar, multi-photo zone & 3×4 grid (matches 17×22 in)",
+         ProductType::Annual, inchToUm(17.0), inchToUm(22.0), mmToUm(3), mmToUm(8), 1, "#1E3A8A"},
+        {"slim-quarterly-bilingual", "Tall Slim 4-Sheet Bilingual (9.5×19.5 in)",
+         "4-sheet slim wall calendar with 3 stacked monthly grids per sheet for bilingual/lunar labels",
+         ProductType::Quarterly, inchToUm(9.5), inchToUm(19.5), mmToUm(3), mmToUm(5), 4, "#166534"},
+        {"slim-3sheet-almanac", "Tall Slim 3-Sheet Almanac (9.7×19.5 in)",
+         "3-sheet slim Panjika/Almanac wall calendar with left advisory sidebar & 4 stacked monthly grids",
+         ProductType::Quarterly, inchToUm(9.7), inchToUm(19.5), mmToUm(3), mmToUm(5), 3, "#BE185D"}
     };
 }
 
@@ -160,7 +178,95 @@ Document TemplateFactory::createDocument(
         brand.zOrder = 10;
         page.objects.push_back(brand);
 
-        if (isLandscape) {
+        if (tpl.type == ProductType::Annual) {
+            // 1-sheet Annual Poster (DC / Demy / A3): header photo/collage top + 3x4 12-month grid + footer bar
+            bool hasSidebar = (tpl.id == "demy-training-poster");
+            double topY = 29.0;
+            double photoH = hMm * 0.21;
+            if (hasSidebar) {
+                double sideW = (wMm - 2 * safeMm) * 0.26;
+                DocObject sidebar;
+                sidebar.id = page.id + "-sidebar";
+                sidebar.kind = ObjectKind::Legend;
+                sidebar.name = "Courses / Highlights Sidebar";
+                sidebar.bounds = {mmToUm(safeMm), mmToUm(topY), mmToUm(sideW), mmToUm(photoH)};
+                sidebar.zOrder = 6;
+                page.objects.push_back(sidebar);
+
+                DocObject photo;
+                photo.id = page.id + "-photo";
+                photo.kind = ObjectKind::Image;
+                photo.name = "Photo Collage Slot";
+                photo.bounds = {mmToUm(safeMm + sideW + 4.0), mmToUm(topY),
+                                mmToUm(wMm - 2 * safeMm - sideW - 4.0), mmToUm(photoH)};
+                photo.zOrder = 5;
+                page.objects.push_back(photo);
+            } else {
+                DocObject photo;
+                photo.id = page.id + "-photo";
+                photo.kind = ObjectKind::Image;
+                photo.name = (tpl.id == "dc-hospital-poster") ? "Hero Building & Dept Icons Slot" : "Hero Photo Collage Slot";
+                photo.bounds = {mmToUm(safeMm), mmToUm(topY), mmToUm(wMm - 2 * safeMm), mmToUm(photoH)};
+                photo.zOrder = 5;
+                page.objects.push_back(photo);
+            }
+
+            if (tpl.id == "dc-hospital-poster") {
+                DocObject deptBar;
+                deptBar.id = page.id + "-depts";
+                deptBar.kind = ObjectKind::Rect;
+                deptBar.name = "Department Icons Strip";
+                deptBar.bounds = {mmToUm(safeMm), mmToUm(topY + photoH + 3.0),
+                                  mmToUm(wMm - 2 * safeMm), mmToUm(hMm * 0.055)};
+                deptBar.fill = rgbColor(241, 245, 249);
+                deptBar.stroke = accent;
+                deptBar.strokeWidthUm = mmToUm(0.3);
+                deptBar.zOrder = 4;
+                page.objects.push_back(deptBar);
+                photoH += hMm * 0.055 + 3.0;
+            }
+
+            double gridY = topY + photoH + 5.0;
+            double gridH = hMm - gridY - safeMm - 11.0;
+            DocObject grid;
+            grid.id = page.id + "-annual-grid";
+            grid.kind = ObjectKind::CalendarGrid;
+            grid.name = "Annual 12-Month Grid (3×4)";
+            grid.bounds = {mmToUm(safeMm), mmToUm(gridY), mmToUm(wMm - 2 * safeMm), mmToUm(gridH)};
+            grid.fill = accent;
+            grid.metadata["monthsPerPage"] = "12";
+            grid.zOrder = 8;
+            page.objects.push_back(grid);
+        } else if (tpl.type == ProductType::Quarterly && (tpl.id == "slim-quarterly-bilingual" || tpl.id == "slim-3sheet-almanac")) {
+            // Tall Slim multi-sheet (3 months/sheet for 4-sheet, 4 months/sheet for 3-sheet almanac)
+            bool hasAlmanacSidebar = (tpl.id == "slim-3sheet-almanac");
+            int monthsPerSheet = hasAlmanacSidebar ? 4 : 3;
+            double topY = 27.0;
+            double gridX = safeMm;
+            double gridW = wMm - 2 * safeMm;
+            if (hasAlmanacSidebar) {
+                double sideW = gridW * 0.34;
+                DocObject almanac;
+                almanac.id = page.id + "-almanac";
+                almanac.kind = ObjectKind::Legend;
+                almanac.name = "Almanac / Advisory Sidebar";
+                almanac.bounds = {mmToUm(safeMm), mmToUm(topY), mmToUm(sideW), mmToUm(hMm - topY - safeMm - 10.0)};
+                almanac.zOrder = 6;
+                page.objects.push_back(almanac);
+                gridX = safeMm + sideW + 3.5;
+                gridW = wMm - 2 * safeMm - sideW - 3.5;
+            }
+            DocObject grid;
+            grid.id = page.id + "-stacked-grid";
+            grid.kind = ObjectKind::CalendarGrid;
+            grid.name = hasAlmanacSidebar ? "Stacked 4-Month Grid" : "Stacked 3-Month Grid";
+            grid.bounds = {mmToUm(gridX), mmToUm(topY), mmToUm(gridW), mmToUm(hMm - topY - safeMm - 10.0)};
+            grid.fill = accent;
+            grid.metadata["monthsPerPage"] = std::to_string(monthsPerSheet);
+            grid.metadata["sheetIndex"] = std::to_string(i);
+            grid.zOrder = 8;
+            page.objects.push_back(grid);
+        } else if (isLandscape) {
             // Desk / Landscape: photo left, calendar grid right, footer contact
             double topY = 23.0;
             double contentH = hMm - topY - safeMm - 10.0;

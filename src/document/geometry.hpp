@@ -88,7 +88,12 @@ inline std::vector<ProductPreset> builtInProductPresets() {
         {"desk-10x8", "Desk Calendar 10x8 in", ProductType::Desk, inchToUm(10), inchToUm(8), mmToUm(3), mmToUm(5), 14, "top-wire-o-tent"},
         {"desk-a5-land", "Desk Calendar A5 Landscape", ProductType::Desk, mmToUm(210), mmToUm(148), mmToUm(3), mmToUm(5), 14, "top-wire-o-tent"},
         {"annual-1sheet", "Annual 12-Month Poster (A3)", ProductType::Annual, mmToUm(297), mmToUm(420), mmToUm(3), mmToUm(6), 1, "none"},
-        {"quarterly-panel", "Quarterly 3-Month Panel", ProductType::Quarterly, mmToUm(297), mmToUm(420), mmToUm(3), mmToUm(6), 4, "top-wire-o"}
+        {"annual-dc-single", "Annual DC Single Mount (19×29 in)", ProductType::Annual, inchToUm(19.0), inchToUm(29.0), mmToUm(3), mmToUm(8), 1, "rim"},
+        {"annual-dc-19.3x28.5", "Annual DC Hospital/Org (19.3×28.5 in)", ProductType::Annual, inchToUm(19.3), inchToUm(28.5), mmToUm(3), mmToUm(8), 1, "rim"},
+        {"annual-demy-17x22", "Annual Demy Institute (17×22 in)", ProductType::Annual, inchToUm(17.0), inchToUm(22.0), mmToUm(3), mmToUm(8), 1, "rim"},
+        {"quarterly-panel", "Quarterly 3-Month Panel (A3)", ProductType::Quarterly, mmToUm(297), mmToUm(420), mmToUm(3), mmToUm(6), 4, "top-wire-o"},
+        {"slim-4sheet-9.5x19.5", "Tall Slim 4-Sheet Bilingual (9.5×19.5 in)", ProductType::Quarterly, inchToUm(9.5), inchToUm(19.5), mmToUm(3), mmToUm(5), 4, "top-wire-o"},
+        {"slim-3sheet-9.7x19.5", "Tall Slim 3-Sheet Almanac (9.7×19.5 in)", ProductType::Quarterly, inchToUm(9.7), inchToUm(19.5), mmToUm(3), mmToUm(5), 3, "rim"}
     };
 }
 

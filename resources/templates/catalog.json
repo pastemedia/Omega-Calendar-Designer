@@ -1,15 +1,21 @@
 {
-  "catalogVersion": 1,
+  "catalogVersion": 2,
   "templates": [
-    { "id": "wall-monthly-a3-classic", "name": "Wall Monthly A3 Classic", "productType": "wall", "trimWidthUm": 297000, "trimHeightUm": 420000, "pages": 13 },
-    { "id": "wall-monthly-a4-compact", "name": "Wall Monthly A4 Compact", "productType": "wall", "trimWidthUm": 210000, "trimHeightUm": 297000, "pages": 13 },
-    { "id": "wall-monthly-demy-placeholder", "name": "Wall Monthly Special Demy (Placeholder)", "productType": "wall", "trimWidthUm": 444500, "trimHeightUm": 571500, "pages": 7 },
+    { "id": "wall-monthly-a3-classic", "name": "Wall Monthly A3 Classic", "productType": "wall", "trimWidthUm": 297000, "trimHeightUm": 420000, "pages": 12 },
+    { "id": "wall-monthly-a4-compact", "name": "Wall Monthly A4 Compact", "productType": "wall", "trimWidthUm": 210000, "trimHeightUm": 297000, "pages": 12 },
+    { "id": "wall-monthly-demy-placeholder", "name": "Wall Special Demy (17.5×24.75 in)", "productType": "wall", "trimWidthUm": 444500, "trimHeightUm": 628650, "pages": 12 },
     { "id": "annual-a3-grid", "name": "Annual 12-Month Poster A3", "productType": "annual", "trimWidthUm": 297000, "trimHeightUm": 420000, "pages": 1 },
-    { "id": "annual-20x30-poster", "name": "Annual 12-Month Poster 20x30 in", "productType": "annual", "trimWidthUm": 508000, "trimHeightUm": 762000, "pages": 1 },
+    { "id": "annual-20x30-poster", "name": "Annual Poster 20×30 in (DC)", "productType": "annual", "trimWidthUm": 508000, "trimHeightUm": 762000, "pages": 1 },
     { "id": "quarterly-a3-panel", "name": "Quarterly 3-Month Panel A3", "productType": "quarterly", "trimWidthUm": 297000, "trimHeightUm": 420000, "pages": 4 },
-    { "id": "desk-8x6-tent", "name": "Desk Tent 8x6 in Wire-O", "productType": "desk", "trimWidthUm": 203200, "trimHeightUm": 152400, "pages": 14 },
-    { "id": "desk-a5-landscape", "name": "Desk A5 Landscape Wire-O", "productType": "desk", "trimWidthUm": 210000, "trimHeightUm": 148000, "pages": 14 },
-    { "id": "desk-10x5-slim", "name": "Desk Slim 10x5 in", "productType": "desk", "trimWidthUm": 254000, "trimHeightUm": 127000, "pages": 14 },
-    { "id": "dual-calendar-bilingual", "name": "Dual-Calendar Bilingual Wall", "productType": "dual", "trimWidthUm": 297000, "trimHeightUm": 420000, "pages": 13 }
+    { "id": "desk-8x6-tent", "name": "Desk Table Top 9.55×6.5 in (Omega Standard)", "productType": "desk", "trimWidthUm": 242570, "trimHeightUm": 165100, "pages": 12 },
+    { "id": "desk-a5-landscape", "name": "Desk A5 Landscape Wire-O", "productType": "desk", "trimWidthUm": 210000, "trimHeightUm": 148000, "pages": 12 },
+    { "id": "desk-10x5-slim", "name": "Desk Slim 10×5 in", "productType": "desk", "trimWidthUm": 254000, "trimHeightUm": 127000, "pages": 12 },
+    { "id": "dual-calendar-bilingual", "name": "Dual-Calendar Bilingual Wall (A3)", "productType": "dual", "trimWidthUm": 297000, "trimHeightUm": 420000, "pages": 12 },
+    { "id": "dc-single-mount-institute", "name": "DC Single Mount Institute (19×29 in)", "productType": "annual", "trimWidthUm": 482600, "trimHeightUm": 736600, "pages": 1 },
+    { "id": "dc-hospital-poster", "name": "DC Hospital / Healthcare Annual (19.3×28.5 in)", "productType": "annual", "trimWidthUm": 490220, "trimHeightUm": 723900, "pages": 1 },
+    { "id": "dc-college-club-poster", "name": "DC College / Org Annual (19.3×28.7 in)", "productType": "annual", "trimWidthUm": 490220, "trimHeightUm": 728980, "pages": 1 },
+    { "id": "demy-training-poster", "name": "Demy Training Institute Annual (17×22 in)", "productType": "annual", "trimWidthUm": 431800, "trimHeightUm": 558800, "pages": 1 },
+    { "id": "slim-quarterly-bilingual", "name": "Tall Slim 4-Sheet Bilingual (9.5×19.5 in)", "productType": "quarterly", "trimWidthUm": 241300, "trimHeightUm": 495300, "pages": 4 },
+    { "id": "slim-3sheet-almanac", "name": "Tall Slim 3-Sheet Almanac (9.7×19.5 in)", "productType": "quarterly", "trimWidthUm": 246380, "trimHeightUm": 495300, "pages": 3 }
   ]
 }
