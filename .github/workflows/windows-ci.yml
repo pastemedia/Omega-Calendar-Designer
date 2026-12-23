@@ -48,33 +48,46 @@ jobs:
         run: cmake --build build --parallel
       - name: Test
         run: ctest --test-dir build --output-on-failure
-      - name: Deploy Qt runtime & package zip
+      - name: Deploy Qt & vcpkg runtimes & build Setup installer
         run: |
           mkdir dist
           Copy-Item build/omega-calendar-studio.exe dist/
           Copy-Item build/omega-calendar-cli.exe dist/
+          Copy-Item build/*.dll dist/ -ErrorAction SilentlyContinue
+          $vcpkgBin = "$env:VCPKG_INSTALLATION_ROOT/installed/x64-windows/bin"
+          if (Test-Path $vcpkgBin) {
+            Copy-Item "$vcpkgBin/*.dll" dist/ -ErrorAction SilentlyContinue
+          }
           Copy-Item -Recurse resources dist/resources
           Copy-Item -Recurse schemas dist/schemas
           Copy-Item -Recurse migrations dist/migrations
           Copy-Item docs/USER_GUIDE.md dist/USER_GUIDE.md
-          windeployqt --release --no-translations dist/omega-calendar-studio.exe
+          windeployqt --release --no-translations --compiler-runtime dist/omega-calendar-studio.exe
           Compress-Archive -Path dist/* -DestinationPath omega-calendar-studio-win64.zip -Force
+          $ver = if ("${{ github.ref_name }}".StartsWith("v")) { "${{ github.ref_name }}".Substring(1) } else { "1.0.1" }
+          $iscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
+          if (Test-Path $iscc) {
+            & $iscc "/DMyAppVersion=$ver" installer/omega_calendar_studio.iss
+          } else {
+            choco install innosetup -y --no-progress
+            & "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" "/DMyAppVersion=$ver" installer/omega_calendar_studio.iss
+          }
+          ls release/
       - name: Upload Windows binaries
         uses: actions/upload-artifact@v4
         with:
           name: omega-calendar-studio-win64
           path: |
+            release/*.exe
             omega-calendar-studio-win64.zip
-            dist/omega-calendar-studio.exe
-            dist/omega-calendar-cli.exe
       - name: Publish GitHub Release
         if: startsWith(github.ref, 'refs/tags/v')
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          $setupExe = (Get-ChildItem release/*.exe | Select-Object -First 1).FullName
           gh release create "${{ github.ref_name }}" `
+            "$setupExe" `
             omega-calendar-studio-win64.zip `
-            dist/omega-calendar-studio.exe `
-            dist/omega-calendar-cli.exe `
             --title "Omega Calendar Studio ${{ github.ref_name }}" `
             --generate-notes
