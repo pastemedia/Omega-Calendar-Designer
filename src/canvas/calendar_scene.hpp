@@ -71,6 +71,7 @@ signals:
     void objectMoved(const QString& objectId, int64_t newXUm, int64_t newYUm);
     void objectResized(const QString& objectId, int64_t newXUm, int64_t newYUm, int64_t newWUm, int64_t newHUm);
     void objectTextEdited(const QString& objectId, const QString& newText);
+    void imageEditRequested(const QString& objectId);
     void objectContextMenuRequested(const QString& objectId, const QPoint& screenPos);
     void createObjectRequested(int toolKind, int64_t xUm, int64_t yUm, int64_t wUm, int64_t hUm);
 
@@ -85,6 +86,13 @@ private:
 
     void updateSelectionOverlay();
     void clearSelectionOverlay();
+    void syncHandlesToRect(const QRectF& r);
+    void clearSmartGuides();
+    void showSmartGuides(const QVector<QLineF>& lines, const QVector<bool>& isCenter);
+    void showGeometryHud(const QPointF& anchorScene, const QString& label);
+    void clearGeometryHud();
+    QPointF computeSmartMoveSnap(const QString& movingId, const QRectF& candidateRect, bool disableSnap);
+    QRectF computeSmartResizeSnap(const QString& resizingId, const QRectF& r, HandleId handle, bool disableSnap);
     HandleId hitTestHandle(const QPointF& scenePos) const;
 
     CanvasTool activeTool_ = CanvasTool::Select;
@@ -99,6 +107,15 @@ private:
     HandleId activeHandle_ = HandleId::None;
     QRectF resizeStartRect_;
     bool resizing_ = false;
+
+    // Smart alignment guides & live geometry HUD
+    QVector<class QGraphicsLineItem*> smartGuideLines_;
+    class QGraphicsRectItem* hudBg_ = nullptr;
+    class QGraphicsSimpleTextItem* hudText_ = nullptr;
+    QVector<double> snapXTargets_;
+    QVector<double> snapYTargets_;
+    QVector<double> centerXTargets_;
+    QVector<double> centerYTargets_;
 
     double snapPx_ = 0.0;
     bool rebuilding_ = false;

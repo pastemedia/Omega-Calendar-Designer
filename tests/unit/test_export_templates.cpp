@@ -190,3 +190,37 @@ OMEGA_TEST(EXP_cmyk_pdf_writer_emits_boxes_and_device_cmyk) {
     CHECK(json.find("\"colorSpace\": \"DeviceCMYK\"") != std::string::npos);
 }
 
+OMEGA_TEST(EXP_svg_bilingual_month_header_and_typography) {
+    auto doc = document::TemplateFactory::createDocument("wall-17x24-npcc-13p", "Bilingual Typo Test", 2027, 1, 1);
+    document::DocObject txt;
+    txt.id = "typo-obj";
+    txt.kind = document::ObjectKind::Text;
+    txt.bounds = {document::mmToUm(10), document::mmToUm(10), document::mmToUm(120), document::mmToUm(15)};
+    txt.text = "Imphal 2027 ꯏꯝꯐꯥꯜ";
+    txt.fontFamily = "Noto Sans Meetei Mayek";
+    txt.metadata["fontBold"] = "1";
+    txt.metadata["fontItalic"] = "1";
+    txt.metadata["textAlign"] = "center";
+    doc.pages[0].objects.push_back(txt);
+
+    auto cal = calendar::CalendarService::generate({2027, 1, 1}, {});
+    calendar::LunarEntry le;
+    le.gregorianDate = {2027, 1, 5};
+    le.lunarMonthMtei = "ꯋꯥꯛꯆꯤꯡ";
+    le.lunarMonthBeng = "ৱাকচিং";
+    le.rawLabel = "Wakching 5";
+    calendar::CalendarService::attachDatasets(cal, {}, "", "", {le}, "t", "h");
+
+    export_engine::SvgExportOptions opts;
+    opts.showThaban = true;
+    opts.bilingualWeekdays = true;
+    opts.secondaryWeekdayLocale = localization::LocaleId::MniMtei;
+    std::string svg = export_engine::SvgExporter::exportPage(doc, 0, cal, opts);
+    CHECK(svg.find("ꯖꯥꯅꯨꯋꯥꯔꯤ") != std::string::npos);
+    CHECK(svg.find("ꯋꯥꯛꯆꯤꯡ") != std::string::npos);
+    CHECK(svg.find("font-weight=\"700\"") != std::string::npos);
+    CHECK(svg.find("font-style=\"italic\"") != std::string::npos);
+    CHECK(svg.find("text-anchor=\"middle\"") != std::string::npos);
+}
+
+

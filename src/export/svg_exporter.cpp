@@ -111,6 +111,15 @@ void drawCalendarGridSvg(
     double bodyY = gy + headerH + dowH;
     double bodyH = gh - headerH - dowH;
 
+    static constexpr const char* kMNamesBeng[12] = {
+        "জানুয়ারী","ফেব্রুয়ারী","মার্চ","এপ্রিল","মে","জুন",
+        "জুলাই","আগস্ট","সেপ্টেম্বর","অক্টোবর","নভেম্বর","ডিসেম্বর"
+    };
+    static constexpr const char* kMNamesMtei[12] = {
+        "ꯖꯥꯅꯨꯋꯥꯔꯤ","ꯐꯦꯕ꯭ꯔꯨꯋꯥꯔꯤ","ꯃꯥꯔ꯭ꯆ","ꯑꯦꯄ꯭ꯔꯤꯜ","ꯃꯦ","ꯖꯨꯟ",
+        "ꯖꯨꯂꯥꯏ","ꯑꯣꯒꯁ꯭ꯠ","ꯁꯦꯞꯇꯦꯝꯕꯔ","ꯑꯣꯛꯇꯣꯕꯔ","ꯅꯚꯦꯝꯕꯔ","ꯗꯤꯁꯦꯝꯕꯔ"
+    };
+    bool useMteiHeader = (opts.secondaryWeekdayLocale == localization::LocaleId::MniMtei);
     std::string mKey = "month." + std::to_string(month.month);
     std::string mLabel = opts.primaryDict.lookup(mKey, monthNameFallback(month.month));
     std::string yrLabel = localization::formatInt(month.year, opts.numeralScript);
@@ -119,11 +128,32 @@ void drawCalendarGridSvg(
     oss << "    <rect x=\"" << gx << "\" y=\"" << gy << "\" width=\"" << gw << "\" height=\"" << headerH
         << "\" fill=\"" << accentHex << "\" rx=\"1.2\"/>\n";
     oss << "    <text x=\"" << (gx + 4.0) << "\" y=\"" << (gy + headerH * 0.68)
-        << "\" font-family=\"sans-serif\" font-size=\"" << (headerH * 0.56)
-        << "\" font-weight=\"700\" fill=\"#FFFFFF\">" << xmlEscape(mLabel) << "</text>\n";
-    oss << "    <text x=\"" << (gx + gw - 4.0) << "\" y=\"" << (gy + headerH * 0.68)
-        << "\" text-anchor=\"end\" font-family=\"sans-serif\" font-size=\"" << (headerH * 0.52)
-        << "\" font-weight=\"600\" fill=\"#FFFFFF\" opacity=\"0.92\">" << xmlEscape(yrLabel) << "</text>\n";
+        << "\" font-family=\"Noto Sans, sans-serif\" font-size=\"" << (headerH * 0.56)
+        << "\" font-weight=\"700\" fill=\"#FFFFFF\">" << xmlEscape(mLabel + " " + yrLabel) << "</text>\n";
+    if (opts.bilingualWeekdays && month.month >= 1 && month.month <= 12) {
+        std::string secLabel = useMteiHeader ? kMNamesMtei[month.month - 1] : kMNamesBeng[month.month - 1];
+        if (opts.showThaban) {
+            std::string lunarSub;
+            for (const auto& cell : month.cells) {
+                if (cell.isContext || cell.thaban.empty()) continue;
+                const auto& te = cell.thaban[0];
+                std::string lm = useMteiHeader
+                                     ? (!te.lunarMonthMtei.empty() ? te.lunarMonthMtei : te.lunarMonthBeng)
+                                     : (!te.lunarMonthBeng.empty() ? te.lunarMonthBeng : te.lunarMonthMtei);
+                if (!lm.empty() && lunarSub.find(lm) == std::string::npos) {
+                    if (!lunarSub.empty()) lunarSub += " / ";
+                    lunarSub += lm;
+                }
+            }
+            if (!lunarSub.empty()) secLabel += " • " + lunarSub;
+        }
+        oss << "    <text x=\"" << (gx + gw - 4.0) << "\" y=\"" << (gy + headerH * 0.68)
+            << "\" text-anchor=\"end\" font-family=\""
+            << (useMteiHeader ? "Noto Sans Meetei Mayek, Noto Sans, sans-serif"
+                              : "Noto Sans Bengali, Noto Sans, sans-serif")
+            << "\" font-size=\"" << (headerH * 0.36)
+            << "\" fill=\"#FFFFFF\" opacity=\"0.92\">" << xmlEscape(secLabel) << "</text>\n";
+    }
 
     // Weekday strip (bilingual: English + Manipuri Bengali/Meitei Mayek)
     double weekColW = opts.showIsoWeeks ? gw * 0.08 : 0.0;
@@ -412,10 +442,29 @@ std::string SvgExporter::exportPage(
                 break;
             case document::ObjectKind::Text:
             case document::ObjectKind::VariableText: {
+                auto metaGet = [&](const std::string& k, const std::string& def) {
+                    auto itM = obj->metadata.find(k);
+                    return (itM != obj->metadata.end() && !itM->second.empty()) ? itM->second : def;
+                };
+                bool isBold = (obj->kind == document::ObjectKind::VariableText && obj->variableKey == "company_name") ||
+                              metaGet("fontBold", "0") == "1";
+                bool isItalic = metaGet("fontItalic", "0") == "1";
+                std::string alignStr = metaGet("textAlign", "left");
+                std::string anchor = "start";
+                double tx = x;
+                if (alignStr == "center") { anchor = "middle"; tx = x + w * 0.5; }
+                else if (alignStr == "right") { anchor = "end"; tx = x + w; }
+                std::string fams = obj->fontFamily.empty()
+                                       ? "Noto Sans, Noto Sans Meetei Mayek, Noto Sans Bengali, sans-serif"
+                                       : (obj->fontFamily + ", Noto Sans Meetei Mayek, Noto Sans Bengali, sans-serif");
                 double fsize = std::max(3.0, h * 0.58);
-                oss << "    <text x=\"" << x << "\" y=\"" << (y + fsize * 0.95)
-                    << "\" font-family=\"" << xmlEscape(obj->fontFamily.empty() ? "sans-serif" : obj->fontFamily)
-                    << "\" font-size=\"" << fsize << "\" fill=\"" << fillHex << "\">"
+                oss << "    <text x=\"" << tx << "\" y=\"" << (y + fsize * 0.95)
+                    << "\" text-anchor=\"" << anchor
+                    << "\" font-family=\"" << xmlEscape(fams)
+                    << "\" font-size=\"" << fsize
+                    << "\" font-weight=\"" << (isBold ? "700" : "400")
+                    << "\" font-style=\"" << (isItalic ? "italic" : "normal")
+                    << "\" fill=\"" << fillHex << "\">"
                     << xmlEscape(obj->text) << "</text>\n";
                 break;
             }

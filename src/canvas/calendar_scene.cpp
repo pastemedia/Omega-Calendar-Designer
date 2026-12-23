@@ -1,15 +1,19 @@
 #include "canvas/calendar_scene.hpp"
 
 #include "export/svg_exporter.hpp"
+#include "typography/text_shaper.hpp"
 
+#include <QApplication>
 #include <QCursor>
 #include <QGraphicsEllipseItem>
 #include <QGraphicsItem>
+#include <QGraphicsLineItem>
 #include <QGraphicsPathItem>
 #include <QGraphicsPixmapItem>
 #include <QGraphicsRectItem>
 #include <QGraphicsSceneContextMenuEvent>
 #include <QGraphicsSceneMouseEvent>
+#include <QGraphicsSimpleTextItem>
 #include <QGraphicsTextItem>
 #include <QImage>
 #include <QKeyEvent>
@@ -19,6 +23,7 @@
 #include <QPixmap>
 #include <QSvgRenderer>
 #include <QTextCursor>
+#include <QTextOption>
 #include <algorithm>
 #include <cmath>
 
@@ -84,8 +89,15 @@ private:
 class MovableDocItem : public QGraphicsRectItem {
 public:
     MovableDocItem(const QString& id, bool locked, double snapPx,
-                   std::function<void(const QString&, QPointF)> onMoved)
-        : objId_(id), snapPx_(snapPx), onMoved_(std::move(onMoved)) {
+                   std::function<void(const QString&, QPointF)> onMoved,
+                   std::function<QPointF(const QString&, const QRectF&, bool)> onSnapMove = nullptr,
+                   std::function<void()> onDragFinished = nullptr,
+                   std::function<void(const QString&)> onDoubleClick = nullptr)
+        : objId_(id), snapPx_(snapPx),
+          onMoved_(std::move(onMoved)),
+          onSnapMove_(std::move(onSnapMove)),
+          onDragFinished_(std::move(onDragFinished)),
+          onDoubleClick_(std::move(onDoubleClick)) {
         setData(kObjIdRole, id);
         setFlag(QGraphicsItem::ItemIsSelectable, !locked);
         setFlag(QGraphicsItem::ItemIsMovable, !locked);
@@ -96,11 +108,18 @@ public:
 
 protected:
     QVariant itemChange(GraphicsItemChange change, const QVariant& value) override {
-        if (change == ItemPositionChange && snapPx_ > 0.5) {
+        if (change == ItemPositionChange && scene()) {
             QPointF p = value.toPointF();
-            p.setX(std::round(p.x() / snapPx_) * snapPx_);
-            p.setY(std::round(p.y() / snapPx_) * snapPx_);
-            return p;
+            bool disableSnap = (QApplication::keyboardModifiers() & Qt::AltModifier) != 0;
+            if (onSnapMove_ && isSelected() && QApplication::mouseButtons() == Qt::LeftButton) {
+                QRectF cand(p, rect().size());
+                return onSnapMove_(objId_, cand, disableSnap);
+            }
+            if (snapPx_ > 0.5 && !disableSnap) {
+                p.setX(std::round(p.x() / snapPx_) * snapPx_);
+                p.setY(std::round(p.y() / snapPx_) * snapPx_);
+                return p;
+            }
         }
         return QGraphicsRectItem::itemChange(change, value);
     }
@@ -108,15 +127,28 @@ protected:
     void mouseReleaseEvent(QGraphicsSceneMouseEvent* event) override {
         QPointF before = pos();
         QGraphicsRectItem::mouseReleaseEvent(event);
+        if (onDragFinished_) onDragFinished_();
         if (onMoved_ && (pos() != before || (event->scenePos() != event->buttonDownScenePos(Qt::LeftButton)))) {
             onMoved_(objId_, pos());
         }
+    }
+
+    void mouseDoubleClickEvent(QGraphicsSceneMouseEvent* event) override {
+        if (onDoubleClick_) {
+            onDoubleClick_(objId_);
+            event->accept();
+            return;
+        }
+        QGraphicsRectItem::mouseDoubleClickEvent(event);
     }
 
 private:
     QString objId_;
     double snapPx_;
     std::function<void(const QString&, QPointF)> onMoved_;
+    std::function<QPointF(const QString&, const QRectF&, bool)> onSnapMove_;
+    std::function<void()> onDragFinished_;
+    std::function<void(const QString&)> onDoubleClick_;
 };
 
 } // namespace
@@ -146,6 +178,13 @@ void CalendarScene::renderPage(
     clear();
     rubberBand_ = nullptr;
     selBox_ = nullptr;
+    hudBg_ = nullptr;
+    hudText_ = nullptr;
+    smartGuideLines_.clear();
+    snapXTargets_.clear();
+    snapYTargets_.clear();
+    centerXTargets_.clear();
+    centerYTargets_.clear();
     handles_.clear();
     activeHandle_ = HandleId::None;
     resizing_ = false;
@@ -161,6 +200,11 @@ void CalendarScene::renderPage(
     double h = document::umToMm(page.boxes.trimBox.h) * kPxPerMm;
     double bleed = document::umToMm(page.boxes.bleedUm) * kPxPerMm;
     double safe = document::umToMm(page.boxes.safeUm) * kPxPerMm;
+
+    snapXTargets_ = {0.0, safe, w - safe, w};
+    snapYTargets_ = {0.0, safe, h - safe, h};
+    centerXTargets_ = {w * 0.5};
+    centerYTargets_ = {h * 0.5};
 
     // Subtle drop shadow under paper
     auto* shadow = addRect(6 - bleed, 8 - bleed, w + 2 * bleed, h + 2 * bleed,
@@ -226,6 +270,13 @@ void CalendarScene::renderPage(
         int64_t newYUm = document::mmToUm(newPosPx.y() / kPxPerMm);
         emit objectMoved(id, newXUm, newYUm);
     };
+    auto onSnapMove = [this](const QString& id, const QRectF& cand, bool disableSnap) {
+        return computeSmartMoveSnap(id, cand, disableSnap);
+    };
+    auto onDragDone = [this]() {
+        clearSmartGuides();
+        clearGeometryHud();
+    };
 
     for (const auto* obj : sorted) {
         if (obj->kind == document::ObjectKind::FinishingMark && !opts.showBinding) continue;
@@ -236,7 +287,11 @@ void CalendarScene::renderPage(
         double oh = std::max(8.0, document::umToMm(obj->bounds.h) * kPxPerMm);
 
         QString idStr = QString::fromStdString(obj->id);
-        auto* wrap = new MovableDocItem(idStr, obj->locked, snapPx_, onMoved);
+        std::function<void(const QString&)> onDbl = nullptr;
+        if (obj->kind == document::ObjectKind::Image) {
+            onDbl = [this](const QString& oid) { emit imageEditRequested(oid); };
+        }
+        auto* wrap = new MovableDocItem(idStr, obj->locked, snapPx_, onMoved, onSnapMove, onDragDone, onDbl);
         wrap->setRect(0, 0, ow, oh);
         wrap->setPos(ox, oy);
         wrap->setZValue(obj->zOrder);
@@ -273,13 +328,30 @@ void CalendarScene::renderPage(
                         emit objectTextEdited(oid, updated);
                     });
                 t->setDefaultTextColor(toQColor(obj->fill));
-                QFont f(obj->fontFamily.empty() ? "Sans Serif" : QString::fromStdString(obj->fontFamily));
-                f.setPixelSize(std::max(10, static_cast<int>(oh * 0.56)));
-                if (obj->kind == document::ObjectKind::VariableText && obj->variableKey == "company_name") {
-                    f.setBold(true);
-                }
+                auto metaGet = [&](const std::string& k, const std::string& def) {
+                    auto itM = obj->metadata.find(k);
+                    return (itM != obj->metadata.end() && !itM->second.empty()) ? itM->second : def;
+                };
+                bool isBold = (obj->kind == document::ObjectKind::VariableText && obj->variableKey == "company_name") ||
+                              metaGet("fontBold", "0") == "1";
+                bool isItalic = metaGet("fontItalic", "0") == "1";
+                double tracking = 0.0;
+                try { tracking = std::stod(metaGet("letterSpacing", "0")); } catch (...) {}
+                QFont f = typography::TextShaper::makeBilingualFont(
+                    QString::fromStdString(obj->fontFamily),
+                    std::max(10.0, oh * 0.56),
+                    isBold,
+                    isItalic,
+                    tracking
+                );
                 t->setFont(f);
                 t->setTextWidth(ow);
+                std::string alignStr = metaGet("textAlign", "left");
+                QTextOption topt = t->document()->defaultTextOption();
+                if (alignStr == "center") topt.setAlignment(Qt::AlignHCenter);
+                else if (alignStr == "right") topt.setAlignment(Qt::AlignRight);
+                else topt.setAlignment(Qt::AlignLeft);
+                t->document()->setDefaultTextOption(topt);
                 break;
             }
             case document::ObjectKind::Image: {
@@ -438,16 +510,56 @@ void CalendarScene::renderPage(
                     "January","February","March","April","May","June",
                     "July","August","September","October","November","December"
                 };
+                static constexpr const char* kMNamesBeng[12] = {
+                    "জানুয়ারী","ফেব্রুয়ারী","মার্চ","এপ্রিল","মে","জুন",
+                    "জুলাই","আগস্ট","সেপ্টেম্বর","অক্টোবর","নভেম্বর","ডিসেম্বর"
+                };
+                static constexpr const char* kMNamesMtei[12] = {
+                    "ꯖꯥꯅꯨꯋꯥꯔꯤ","ꯐꯦꯕ꯭ꯔꯨꯋꯥꯔꯤ","ꯃꯥꯔ꯭ꯆ","ꯑꯦꯄ꯭ꯔꯤꯜ","ꯃꯦ","ꯖꯨꯟ",
+                    "ꯖꯨꯂꯥꯏ","ꯑꯣꯒꯁ꯭ꯠ","ꯁꯦꯞꯇꯦꯝꯕꯔ","ꯑꯣꯛꯇꯣꯕꯔ","ꯅꯚꯦꯝꯕꯔ","ꯗꯤꯁꯦꯝꯕꯔ"
+                };
                 std::string mKey = "month." + std::to_string(month->month);
                 std::string mTxt = opts.primaryDict.lookup(
                     mKey, (month->month >= 1 && month->month <= 12) ? kMNames[month->month - 1] : "Month");
                 std::string yTxt = localization::formatInt(month->year, opts.numeralScript);
+                bool useMtei = (opts.secondaryWeekdayLocale == localization::LocaleId::MniMtei);
 
+                // Collect unique lunar month names from Thaban entries for the authentic header subtitle
+                QStringList lunarMonths;
+                if (opts.showThaban) {
+                    for (const auto& cell : month->cells) {
+                        if (cell.isContext || cell.thaban.empty()) continue;
+                        const auto& te = cell.thaban[0];
+                        QString lm = QString::fromStdString(
+                            useMtei ? (!te.lunarMonthMtei.empty() ? te.lunarMonthMtei : te.lunarMonthBeng)
+                                    : (!te.lunarMonthBeng.empty() ? te.lunarMonthBeng : te.lunarMonthMtei));
+                        if (!lm.isEmpty() && !lunarMonths.contains(lm)) lunarMonths.push_back(lm);
+                    }
+                }
+
+                QFont mf = typography::TextShaper::makeBilingualFont("Noto Sans", std::max(11.0, headerH * 0.56), true);
                 auto* mLbl = new QGraphicsTextItem(QString::fromStdString(mTxt + " " + yTxt), wrap);
-                QFont mf; mf.setPixelSize(std::max(11, static_cast<int>(headerH * 0.55))); mf.setBold(true);
                 mLbl->setFont(mf);
                 mLbl->setDefaultTextColor(Qt::white);
-                mLbl->setPos(8, (headerH - mLbl->boundingRect().height()) / 2.0);
+                mLbl->setPos(8, typography::TextShaper::opticalTopOffset(mf, headerH));
+
+                if (opts.bilingualWeekdays && month->month >= 1 && month->month <= 12) {
+                    QString secMonth = QString::fromUtf8(useMtei ? kMNamesMtei[month->month - 1]
+                                                                 : kMNamesBeng[month->month - 1]);
+                    if (!lunarMonths.isEmpty()) {
+                        secMonth += "  •  " + lunarMonths.join(" / ");
+                    }
+                    QFont sfBase = typography::TextShaper::makeBilingualFont(
+                        useMtei ? "Noto Sans Meetei Mayek" : "Noto Sans Bengali",
+                        std::max(8.0, headerH * 0.34), false);
+                    double maxRightW = std::max(30.0, ow - mLbl->boundingRect().width() - 26.0);
+                    QFont sf = typography::TextShaper::fitFontToWidth(secMonth, sfBase, maxRightW, 7.0);
+                    auto* secLbl = new QGraphicsTextItem(secMonth, wrap);
+                    secLbl->setFont(sf);
+                    secLbl->setDefaultTextColor(QColor(255, 255, 255, 235));
+                    secLbl->setPos(ow - secLbl->boundingRect().width() - 10,
+                                   typography::TextShaper::opticalTopOffset(sf, headerH));
+                }
 
                 auto* dBar = new QGraphicsRectItem(0, headerH, ow, dowH, wrap);
                 dBar->setBrush(QColor("#f1f5f9"));
@@ -464,28 +576,28 @@ void CalendarScene::renderPage(
                 for (int c = 0; c < 7; ++c) {
                     int wd = (startDow + c) % 7;
                     std::string wk = "weekday." + std::to_string(wd) + ".short";
-                    auto* wt = new QGraphicsTextItem(
-                        QString::fromStdString(opts.primaryDict.lookup(wk, kWNames[wd])), wrap);
-                    QFont wf;
-                    wf.setPixelSize(std::max(7, static_cast<int>(dowH * (opts.bilingualWeekdays ? 0.36 : 0.48))));
-                    wf.setBold(true);
+                    QString wText = QString::fromStdString(opts.primaryDict.lookup(wk, kWNames[wd]));
+                    QFont wf = typography::TextShaper::makeBilingualFont(
+                        "Noto Sans", std::max(7.0, dowH * (opts.bilingualWeekdays ? 0.36 : 0.48)), true);
+                    auto* wt = new QGraphicsTextItem(wText, wrap);
                     wt->setFont(wf);
                     wt->setDefaultTextColor(wd == 0 ? QColor("#c00000") : QColor("#1e293b"));
                     if (opts.bilingualWeekdays) {
                         wt->setPos(weekColW + c * cellW + (cellW - wt->boundingRect().width()) / 2.0,
-                                   headerH + 0.5);
-                        bool useMtei = (opts.secondaryWeekdayLocale == localization::LocaleId::MniMtei);
-                        auto* st = new QGraphicsTextItem(
-                            QString::fromUtf8(useMtei ? kMteiDow[wd] : kBengDow[wd]), wrap);
-                        QFont sf(useMtei ? "Noto Sans Meetei Mayek" : "Noto Sans Bengali");
-                        sf.setPixelSize(std::max(6, static_cast<int>(std::min(dowH * 0.28, cellW * 0.14))));
+                                   headerH + typography::TextShaper::opticalTopOffset(wf, dowH * 0.48));
+                        QString sText = QString::fromUtf8(useMtei ? kMteiDow[wd] : kBengDow[wd]);
+                        QFont sfBase = typography::TextShaper::makeBilingualFont(
+                            useMtei ? "Noto Sans Meetei Mayek" : "Noto Sans Bengali",
+                            std::max(6.0, std::min(dowH * 0.30, cellW * 0.16)), false);
+                        QFont sf = typography::TextShaper::fitFontToWidth(sText, sfBase, std::max(10.0, cellW - 4.0), 5.5);
+                        auto* st = new QGraphicsTextItem(sText, wrap);
                         st->setFont(sf);
                         st->setDefaultTextColor(wd == 0 ? QColor("#b91c1c") : QColor("#334155"));
                         st->setPos(weekColW + c * cellW + (cellW - st->boundingRect().width()) / 2.0,
-                                   headerH + dowH * 0.45);
+                                   headerH + dowH * 0.46 + typography::TextShaper::opticalTopOffset(sf, dowH * 0.52));
                     } else {
                         wt->setPos(weekColW + c * cellW + (cellW - wt->boundingRect().width()) / 2.0,
-                                   headerH + (dowH - wt->boundingRect().height()) / 2.0);
+                                   headerH + typography::TextShaper::opticalTopOffset(wf, dowH));
                     }
                 }
 
@@ -624,7 +736,192 @@ void CalendarScene::renderPage(
     updateSelectionOverlay();
 }
 
+void CalendarScene::clearSmartGuides() {
+    for (auto* l : smartGuideLines_) {
+        removeItem(l);
+        delete l;
+    }
+    smartGuideLines_.clear();
+}
+
+void CalendarScene::showSmartGuides(const QVector<QLineF>& lines, const QVector<bool>& isCenter) {
+    clearSmartGuides();
+    for (int i = 0; i < lines.size(); ++i) {
+        bool center = (i < isCenter.size()) && isCenter[i];
+        QPen pen(center ? QColor("#ec4899") : QColor("#06b6d4"), 1.0,
+                 center ? Qt::DashDotLine : Qt::DashLine);
+        auto* li = addLine(lines[i], pen);
+        li->setZValue(480);
+        smartGuideLines_.push_back(li);
+    }
+}
+
+void CalendarScene::clearGeometryHud() {
+    if (hudBg_) { removeItem(hudBg_); delete hudBg_; hudBg_ = nullptr; }
+    if (hudText_) { removeItem(hudText_); delete hudText_; hudText_ = nullptr; }
+}
+
+void CalendarScene::showGeometryHud(const QPointF& anchorScene, const QString& label) {
+    if (!hudText_) {
+        hudBg_ = addRect(QRectF(), QPen(QColor(59, 130, 246, 200), 0.9), QBrush(QColor(15, 23, 42, 230)));
+        hudBg_->setZValue(520);
+        hudText_ = addSimpleText(label);
+        hudText_->setBrush(QColor("#f8fafc"));
+        QFont f("Monospace");
+        f.setStyleHint(QFont::TypeWriter);
+        f.setPixelSize(11);
+        f.setBold(true);
+        hudText_->setFont(f);
+        hudText_->setZValue(521);
+    } else {
+        hudText_->setText(label);
+    }
+    QRectF tb = hudText_->boundingRect();
+    double padX = 7.0, padY = 4.0;
+    QPointF pos = anchorScene + QPointF(14.0, 14.0);
+    hudText_->setPos(pos);
+    hudBg_->setRect(pos.x() - padX, pos.y() - padY, tb.width() + padX * 2.0, tb.height() + padY * 2.0);
+}
+
+QPointF CalendarScene::computeSmartMoveSnap(const QString& movingId, const QRectF& cand, bool disableSnap) {
+    QPointF out = cand.topLeft();
+    if (disableSnap) {
+        clearSmartGuides();
+        showGeometryHud(cand.bottomRight(),
+                        QString("X %1 · Y %2 mm")
+                            .arg(out.x() / kPxPerMm, 0, 'f', 1)
+                            .arg(out.y() / kPxPerMm, 0, 'f', 1));
+        return out;
+    }
+
+    constexpr double kTol = 7.5;
+    QVector<double> xs = snapXTargets_;
+    QVector<double> ys = snapYTargets_;
+    QVector<double> cxs = centerXTargets_;
+    QVector<double> cys = centerYTargets_;
+
+    for (auto* it : items()) {
+        QString oid = it->data(kObjIdRole).toString();
+        if (oid.isEmpty() || oid == movingId) continue;
+        QRectF r = it->sceneBoundingRect();
+        xs.push_back(r.left()); xs.push_back(r.right());
+        ys.push_back(r.top()); ys.push_back(r.bottom());
+        cxs.push_back(r.center().x());
+        cys.push_back(r.center().y());
+    }
+
+    double bestDx = kTol + 1.0, snapX = 0.0;
+    bool snapXIsCenter = false;
+    auto testX = [&](double edge, const QVector<double>& targets, bool isCenter) {
+        for (double t : targets) {
+            double d = std::abs(t - edge);
+            if (d < bestDx) { bestDx = d; snapX = t; snapXIsCenter = isCenter; out.setX(cand.left() + (t - edge)); }
+        }
+    };
+    testX(cand.left(), xs, false);
+    testX(cand.right(), xs, false);
+    testX(cand.center().x(), cxs, true);
+
+    double bestDy = kTol + 1.0, snapY = 0.0;
+    bool snapYIsCenter = false;
+    auto testY = [&](double edge, const QVector<double>& targets, bool isCenter) {
+        for (double t : targets) {
+            double d = std::abs(t - edge);
+            if (d < bestDy) { bestDy = d; snapY = t; snapYIsCenter = isCenter; out.setY(cand.top() + (t - edge)); }
+        }
+    };
+    testY(cand.top(), ys, false);
+    testY(cand.bottom(), ys, false);
+    testY(cand.center().y(), cys, true);
+
+    if (bestDx > kTol && snapPx_ > 0.5) out.setX(std::round(out.x() / snapPx_) * snapPx_);
+    if (bestDy > kTol && snapPx_ > 0.5) out.setY(std::round(out.y() / snapPx_) * snapPx_);
+
+    QVector<QLineF> lines;
+    QVector<bool> centers;
+    QRectF sr = sceneRect();
+    if (bestDx <= kTol) {
+        lines.push_back(QLineF(snapX, sr.top(), snapX, sr.bottom()));
+        centers.push_back(snapXIsCenter);
+    }
+    if (bestDy <= kTol) {
+        lines.push_back(QLineF(sr.left(), snapY, sr.right(), snapY));
+        centers.push_back(snapYIsCenter);
+    }
+    if (lines.isEmpty()) clearSmartGuides();
+    else showSmartGuides(lines, centers);
+
+    showGeometryHud(QPointF(out.x() + cand.width(), out.y() + cand.height()),
+                    QString("X %1 · Y %2 mm")
+                        .arg(out.x() / kPxPerMm, 0, 'f', 1)
+                        .arg(out.y() / kPxPerMm, 0, 'f', 1));
+    return out;
+}
+
+QRectF CalendarScene::computeSmartResizeSnap(const QString& /*resizingId*/, const QRectF& r, HandleId handle, bool disableSnap) {
+    if (disableSnap) {
+        clearSmartGuides();
+        return r;
+    }
+    QRectF out = r;
+    QVector<QLineF> lines;
+    QVector<bool> centers;
+    QRectF sr = sceneRect();
+    constexpr double kTol = 7.0;
+
+    auto snapCoord = [&](double val, const QVector<double>& targets, bool isCenter, bool isX) -> std::pair<bool, double> {
+        double bestD = kTol + 1.0, bestT = val;
+        for (double t : targets) {
+            double d = std::abs(t - val);
+            if (d < bestD) { bestD = d; bestT = t; }
+        }
+        if (bestD <= kTol) {
+            lines.push_back(isX ? QLineF(bestT, sr.top(), bestT, sr.bottom())
+                                : QLineF(sr.left(), bestT, sr.right(), bestT));
+            centers.push_back(isCenter);
+            return {true, bestT};
+        }
+        return {false, val};
+    };
+
+    if (handle == NW || handle == W || handle == SW) {
+        auto s = snapCoord(out.left(), snapXTargets_, false, true);
+        if (s.first) out.setLeft(s.second);
+    }
+    if (handle == NE || handle == E || handle == SE) {
+        auto s = snapCoord(out.right(), snapXTargets_, false, true);
+        if (s.first) out.setRight(s.second);
+    }
+    if (handle == NW || handle == N || handle == NE) {
+        auto s = snapCoord(out.top(), snapYTargets_, false, false);
+        if (s.first) out.setTop(s.second);
+    }
+    if (handle == SW || handle == S || handle == SE) {
+        auto s = snapCoord(out.bottom(), snapYTargets_, false, false);
+        if (s.first) out.setBottom(s.second);
+    }
+
+    if (lines.isEmpty()) clearSmartGuides();
+    else showSmartGuides(lines, centers);
+    return out;
+}
+
+void CalendarScene::syncHandlesToRect(const QRectF& r) {
+    if (handles_.size() != 8) return;
+    const QPointF pts[8] = {
+        {r.left(), r.top()}, {r.center().x(), r.top()}, {r.right(), r.top()},
+        {r.right(), r.center().y()}, {r.right(), r.bottom()},
+        {r.center().x(), r.bottom()}, {r.left(), r.bottom()}, {r.left(), r.center().y()}
+    };
+    double hs = kHandleSize;
+    for (int i = 0; i < 8; ++i) {
+        handles_[i]->setRect(pts[i].x() - hs / 2.0, pts[i].y() - hs / 2.0, hs, hs);
+    }
+}
+
 void CalendarScene::clearSelectionOverlay() {
+    clearSmartGuides();
+    clearGeometryHud();
     if (selBox_) {
         removeItem(selBox_);
         delete selBox_;
@@ -654,25 +951,20 @@ void CalendarScene::updateSelectionOverlay() {
     selBox_ = addRect(r, QPen(QColor("#3b82f6"), 1.6), Qt::NoBrush);
     selBox_->setZValue(400);
 
-    const QPointF pts[8] = {
-        {r.left(), r.top()}, {r.center().x(), r.top()}, {r.right(), r.top()},
-        {r.right(), r.center().y()}, {r.right(), r.bottom()},
-        {r.center().x(), r.bottom()}, {r.left(), r.bottom()}, {r.left(), r.center().y()}
-    };
     const Qt::CursorShape cursors[8] = {
         Qt::SizeFDiagCursor, Qt::SizeVerCursor, Qt::SizeBDiagCursor,
         Qt::SizeHorCursor, Qt::SizeFDiagCursor, Qt::SizeVerCursor,
         Qt::SizeBDiagCursor, Qt::SizeHorCursor
     };
 
-    double hs = kHandleSize;
     for (int i = 0; i < 8; ++i) {
-        auto* h = addRect(pts[i].x() - hs / 2.0, pts[i].y() - hs / 2.0, hs, hs,
+        auto* h = addRect(0, 0, kHandleSize, kHandleSize,
                           QPen(QColor("#2563eb"), 1.4), QBrush(Qt::white));
         h->setZValue(401);
         h->setCursor(QCursor(cursors[i]));
         handles_.push_back(h);
     }
+    syncHandlesToRect(r);
 }
 
 CalendarScene::HandleId CalendarScene::hitTestHandle(const QPointF& scenePos) const {
@@ -729,8 +1021,10 @@ void CalendarScene::mousePressEvent(QGraphicsSceneMouseEvent* event) {
 
 void CalendarScene::mouseMoveEvent(QGraphicsSceneMouseEvent* event) {
     if (resizing_ && selBox_) {
+        bool disableSnap = (event->modifiers() & Qt::AltModifier) != 0;
+        bool lockAspect = (event->modifiers() & Qt::ShiftModifier) != 0;
         QPointF cur = event->scenePos();
-        if (snapPx_ > 0.5) {
+        if (!disableSnap && snapPx_ > 0.5) {
             cur.setX(std::round(cur.x() / snapPx_) * snapPx_);
             cur.setY(std::round(cur.y() / snapPx_) * snapPx_);
         }
@@ -747,15 +1041,33 @@ void CalendarScene::mouseMoveEvent(QGraphicsSceneMouseEvent* event) {
             default: break;
         }
         r = r.normalized();
+        if (lockAspect && resizeStartRect_.height() > 1.0 &&
+            (activeHandle_ == NW || activeHandle_ == NE || activeHandle_ == SE || activeHandle_ == SW)) {
+            double aspect = resizeStartRect_.width() / resizeStartRect_.height();
+            double newH = std::max(12.0, r.width() / aspect);
+            if (activeHandle_ == NW || activeHandle_ == NE) r.setTop(r.bottom() - newH);
+            else r.setBottom(r.top() + newH);
+        }
         if (r.width() < 12) r.setWidth(12);
         if (r.height() < 12) r.setHeight(12);
+        r = computeSmartResizeSnap(selectedObjectId_, r, activeHandle_, disableSnap);
         selBox_->setRect(r);
+        syncHandlesToRect(r);
+        showGeometryHud(r.bottomRight(),
+                        QString("W %1 × H %2 mm%3")
+                            .arg(r.width() / kPxPerMm, 0, 'f', 1)
+                            .arg(r.height() / kPxPerMm, 0, 'f', 1)
+                            .arg(lockAspect ? "  [ratio]" : ""));
         event->accept();
         return;
     }
     if (draggingCreate_ && rubberBand_) {
         QRectF r = QRectF(dragStartScene_, event->scenePos()).normalized();
         rubberBand_->setRect(r);
+        showGeometryHud(r.bottomRight(),
+                        QString("W %1 × H %2 mm")
+                            .arg(r.width() / kPxPerMm, 0, 'f', 1)
+                            .arg(r.height() / kPxPerMm, 0, 'f', 1));
         return;
     }
     QGraphicsScene::mouseMoveEvent(event);
@@ -766,6 +1078,8 @@ void CalendarScene::mouseReleaseEvent(QGraphicsSceneMouseEvent* event) {
         QRectF r = selBox_->rect().normalized();
         resizing_ = false;
         activeHandle_ = HandleId::None;
+        clearSmartGuides();
+        clearGeometryHud();
         if (!selectedObjectId_.isEmpty()) {
             emit objectResized(
                 selectedObjectId_,
@@ -780,6 +1094,7 @@ void CalendarScene::mouseReleaseEvent(QGraphicsSceneMouseEvent* event) {
     }
     if (draggingCreate_) {
         draggingCreate_ = false;
+        clearGeometryHud();
         QRectF r = QRectF(dragStartScene_, event->scenePos()).normalized();
         if (rubberBand_) {
             removeItem(rubberBand_);
@@ -797,6 +1112,8 @@ void CalendarScene::mouseReleaseEvent(QGraphicsSceneMouseEvent* event) {
         return;
     }
     QGraphicsScene::mouseReleaseEvent(event);
+    clearSmartGuides();
+    clearGeometryHud();
     updateSelectionOverlay();
 }
 

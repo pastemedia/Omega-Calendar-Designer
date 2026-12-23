@@ -155,6 +155,29 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
                 pushDocMutation("Edit Text", before);
                 syncPropertiesPanel(id);
             });
+    connect(scene_, &canvas::CalendarScene::imageEditRequested, this,
+            [this](const QString& id) {
+                if (currentPageIndex_ >= doc_.pages.size()) return;
+                for (auto& o : doc_.pages[currentPageIndex_].objects) {
+                    if (QString::fromStdString(o.id) == id && o.kind == document::ObjectKind::Image) {
+                        QString path = QFileDialog::getOpenFileName(
+                            this, "Select Image", "",
+                            "Images (*.png *.jpg *.jpeg *.webp *.bmp *.svg);;All Files (*)");
+                        if (path.isEmpty()) return;
+                        QFile f(path);
+                        if (!f.open(QIODevice::ReadOnly)) return;
+                        QByteArray data = f.readAll();
+                        std::string key = "assets/" + QFileInfo(path).fileName().toStdString();
+                        auto before = doc_;
+                        doc_.assets[key] = std::string(data.constData(), static_cast<size_t>(data.size()));
+                        o.assetPath = key;
+                        doc_.invalidateApproval();
+                        pushDocMutation("Replace Image", before);
+                        refreshCanvas();
+                        return;
+                    }
+                }
+            });
     connect(scene_, &canvas::CalendarScene::objectContextMenuRequested, this,
             [this](const QString& id, const QPoint& screenPos) {
                 QMenu menu(this);
@@ -343,6 +366,13 @@ void MainWindow::setupToolbar() {
     topBar->addAction("−", this, [this]() { view_->scale(1.0 / 1.2, 1.0 / 1.2); if (hRuler_) hRuler_->update(); if (vRuler_) vRuler_->update(); updateStatusBar(); });
     topBar->addAction("Fit", this, [this]() { fitPage(); updateStatusBar(); });
     topBar->addAction("+", this, [this]() { view_->scale(1.2, 1.2); if (hRuler_) hRuler_->update(); if (vRuler_) vRuler_->update(); updateStatusBar(); });
+    topBar->addSeparator();
+    topBar->addAction("Align L", this, [this]() { alignSelected(0); });
+    topBar->addAction("Center H", this, [this]() { alignSelected(1); });
+    topBar->addAction("Align R", this, [this]() { alignSelected(2); });
+    topBar->addAction("Center V", this, [this]() { alignSelected(4); });
+    topBar->addAction("Front", this, [this]() { reorderSelected(true); });
+    topBar->addAction("Back", this, [this]() { reorderSelected(false); });
 }
 
 void MainWindow::setupDocks() {
@@ -393,6 +423,27 @@ void MainWindow::setupDocks() {
     pForm->addRow("Width:", propW_);
     pForm->addRow("Height:", propH_);
     pForm->addRow("Text:", propText_);
+    propFont_ = new QComboBox(propsWidget);
+    propFont_->addItems({
+        "Noto Sans", "Noto Sans Meetei Mayek", "Noto Sans Bengali",
+        "Noto Sans Devanagari", "DejaVu Sans", "Liberation Serif"
+    });
+    propBold_ = new QCheckBox("Bold", propsWidget);
+    propItalic_ = new QCheckBox("Italic", propsWidget);
+    auto* biRow = new QHBoxLayout();
+    biRow->addWidget(propBold_); biRow->addWidget(propItalic_);
+    propAlign_ = new QComboBox(propsWidget);
+    propAlign_->addItem("Left", "left");
+    propAlign_->addItem("Center", "center");
+    propAlign_->addItem("Right", "right");
+    propTracking_ = new QSpinBox(propsWidget);
+    propTracking_->setRange(-10, 40);
+    propTracking_->setSuffix("%");
+    auto* atRow = new QHBoxLayout();
+    atRow->addWidget(propAlign_, 1); atRow->addWidget(propTracking_);
+    pForm->addRow("Font:", propFont_);
+    pForm->addRow("Style:", biRow);
+    pForm->addRow("Align / Track:", atRow);
     pForm->addRow("Opacity:", propOpacity_);
     pForm->addRow("", propLock_);
     pForm->addRow("", fillBtn);
@@ -437,6 +488,11 @@ void MainWindow::setupDocks() {
         obj->bounds.w = document::mmToUm(propW_->value());
         obj->bounds.h = document::mmToUm(propH_->value());
         obj->text = propText_->text().toStdString();
+        obj->fontFamily = propFont_->currentText().toStdString();
+        obj->metadata["fontBold"] = propBold_->isChecked() ? "1" : "0";
+        obj->metadata["fontItalic"] = propItalic_->isChecked() ? "1" : "0";
+        obj->metadata["textAlign"] = propAlign_->currentData().toString().toStdString();
+        obj->metadata["letterSpacing"] = std::to_string(propTracking_->value());
         obj->opacity = propOpacity_->value();
         obj->locked = propLock_->isChecked();
         obj->metadata["gradientMask"] = imgGradMode_->currentData().toString().toStdString();
@@ -456,6 +512,11 @@ void MainWindow::setupDocks() {
     connect(propW_, &QDoubleSpinBox::editingFinished, this, applyProp);
     connect(propH_, &QDoubleSpinBox::editingFinished, this, applyProp);
     connect(propText_, &QLineEdit::editingFinished, this, applyProp);
+    connect(propFont_, QOverload<int>::of(&QComboBox::currentIndexChanged), this, applyProp);
+    connect(propBold_, &QCheckBox::toggled, this, applyProp);
+    connect(propItalic_, &QCheckBox::toggled, this, applyProp);
+    connect(propAlign_, QOverload<int>::of(&QComboBox::currentIndexChanged), this, applyProp);
+    connect(propTracking_, &QSpinBox::editingFinished, this, applyProp);
     connect(propOpacity_, &QDoubleSpinBox::editingFinished, this, applyProp);
     connect(propLock_, &QCheckBox::toggled, this, applyProp);
     connect(imgGradMode_, QOverload<int>::of(&QComboBox::currentIndexChanged), this, applyProp);
@@ -758,6 +819,17 @@ void MainWindow::syncPropertiesPanel(const QString& /*objectId*/) {
     propW_->setValue(document::umToMm(obj->bounds.w));
     propH_->setValue(document::umToMm(obj->bounds.h));
     propText_->setText(QString::fromStdString(obj->text));
+    if (propFont_) {
+        int fi = propFont_->findText(QString::fromStdString(obj->fontFamily));
+        propFont_->setCurrentIndex(fi >= 0 ? fi : 0);
+        propBold_->setChecked(metaInt("fontBold", 0) != 0);
+        propItalic_->setChecked(metaInt("fontItalic", 0) != 0);
+        std::string al = "left";
+        if (auto it = obj->metadata.find("textAlign"); it != obj->metadata.end()) al = it->second;
+        int ai = propAlign_->findData(QString::fromStdString(al));
+        propAlign_->setCurrentIndex(ai >= 0 ? ai : 0);
+        propTracking_->setValue(metaInt("letterSpacing", 0));
+    }
     propOpacity_->setValue(obj->opacity);
     propLock_->setChecked(obj->locked);
     if (imgGradMode_) {
@@ -904,6 +976,46 @@ void MainWindow::deleteSelectedObject() {
                               [&](const document::DocObject& o) { return o.id == target; }),
                objs.end());
     pushDocMutation("Delete Object", before);
+    refreshCanvas();
+}
+
+void MainWindow::alignSelected(int mode) {
+    auto* obj = findSelectedObject();
+    if (!obj || currentPageIndex_ >= doc_.pages.size()) return;
+    const auto& boxes = doc_.pages[currentPageIndex_].boxes;
+    int64_t trimW = boxes.trimBox.w;
+    int64_t trimH = boxes.trimBox.h;
+    int64_t safe = boxes.safeUm;
+    auto before = doc_;
+    switch (mode) {
+        case 0: obj->bounds.x = safe; break;                                   // Align Left (safe margin)
+        case 1: obj->bounds.x = (trimW - obj->bounds.w) / 2; break;            // Center Horizontally
+        case 2: obj->bounds.x = trimW - safe - obj->bounds.w; break;           // Align Right (safe margin)
+        case 3: obj->bounds.y = safe; break;                                   // Align Top
+        case 4: obj->bounds.y = (trimH - obj->bounds.h) / 2; break;            // Center Vertically
+        case 5: obj->bounds.y = trimH - safe - obj->bounds.h; break;           // Align Bottom
+        default: break;
+    }
+    doc_.invalidateApproval();
+    pushDocMutation("Align Object", before);
+    refreshCanvas();
+    syncPropertiesPanel(QString::fromStdString(obj->id));
+}
+
+void MainWindow::reorderSelected(bool toFront) {
+    auto* obj = findSelectedObject();
+    if (!obj || currentPageIndex_ >= doc_.pages.size()) return;
+    auto& objs = doc_.pages[currentPageIndex_].objects;
+    int minZ = objs.front().zOrder;
+    int maxZ = objs.front().zOrder;
+    for (const auto& o : objs) {
+        minZ = std::min(minZ, o.zOrder);
+        maxZ = std::max(maxZ, o.zOrder);
+    }
+    auto before = doc_;
+    obj->zOrder = toFront ? (maxZ + 1) : (minZ - 1);
+    doc_.invalidateApproval();
+    pushDocMutation(toFront ? "Bring to Front" : "Send to Back", before);
     refreshCanvas();
 }
 

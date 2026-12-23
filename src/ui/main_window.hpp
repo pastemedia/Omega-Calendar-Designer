@@ -62,6 +62,8 @@ private:
     void insertImagePath(const QString& path, int64_t xUm, int64_t yUm, int64_t wUm, int64_t hUm);
     void duplicateSelectedObject();
     void deleteSelectedObject();
+    void alignSelected(int mode);
+    void reorderSelected(bool toFront);
     void insertModule(const QString& moduleId);
     void updateStatusBar();
 
@@ -113,6 +115,11 @@ private:
     QDoubleSpinBox* propW_ = nullptr;
     QDoubleSpinBox* propH_ = nullptr;
     QLineEdit* propText_ = nullptr;
+    QComboBox* propFont_ = nullptr;
+    QCheckBox* propBold_ = nullptr;
+    QCheckBox* propItalic_ = nullptr;
+    QComboBox* propAlign_ = nullptr;
+    QSpinBox* propTracking_ = nullptr;
     QDoubleSpinBox* propOpacity_ = nullptr;
     QCheckBox* propLock_ = nullptr;
 
