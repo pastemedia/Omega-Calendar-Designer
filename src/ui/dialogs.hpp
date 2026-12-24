@@ -3,6 +3,7 @@
 #include "batch/batch_service.hpp"
 #include "calendar/civil_date.hpp"
 #include "datasets/dataset_service.hpp"
+#include "document/calendar_table_generator.hpp"
 #include "document/document_model.hpp"
 #include "document/template_factory.hpp"
 #include "export/svg_exporter.hpp"
@@ -14,6 +15,7 @@
 
 class QCheckBox;
 class QComboBox;
+class QDoubleSpinBox;
 class QLabel;
 class QLineEdit;
 class QListWidget;
@@ -27,34 +29,41 @@ class NewProjectDialog : public QDialog {
 public:
     explicit NewProjectDialog(QWidget* parent = nullptr);
 
+    document::BlankDocumentOptions blankDocumentOptions() const;
+    int startYear() const;
+    int startMonth() const;
+    calendar::WeekStart weekStart() const;
+    bool fixedSixRows() const;
+    bool compactFiveRowWrap() const;
+
+    // Compatibility getters
     QString selectedTemplateId() const;
     QString projectTitle() const;
     QString companyName() const;
     QString contactLine() const;
-    int startYear() const;
-    int startMonth() const;
     int monthCount() const;
     document::PageConfig pageConfig() const;
-    calendar::WeekStart weekStart() const;
     localization::NumeralScript numeralScript() const;
 
 private:
-    QComboBox* categoryCombo_ = nullptr;
-    QListWidget* templateList_ = nullptr;
-    QLabel* descLabel_ = nullptr;
+    QListWidget* presetList_ = nullptr;
+    QDoubleSpinBox* widthMmSpin_ = nullptr;
+    QDoubleSpinBox* heightMmSpin_ = nullptr;
+    QDoubleSpinBox* bleedMmSpin_ = nullptr;
+    QDoubleSpinBox* safeMmSpin_ = nullptr;
+    QComboBox* orientCombo_ = nullptr;
     QLineEdit* titleEdit_ = nullptr;
-    QLineEdit* companyEdit_ = nullptr;
-    QLineEdit* contactEdit_ = nullptr;
-    QSpinBox* yearSpin_ = nullptr;
-    QSpinBox* startMonthSpin_ = nullptr;
     QComboBox* calPagesCombo_ = nullptr;
     QCheckBox* coverChk_ = nullptr;
     QCheckBox* backCoverChk_ = nullptr;
-    QCheckBox* plannerChk_ = nullptr;
-    QLabel* pageSummaryLabel_ = nullptr;
+    QCheckBox* autoInsertChk_ = nullptr;
+    QSpinBox* yearSpin_ = nullptr;
+    QSpinBox* startMonthSpin_ = nullptr;
     QComboBox* weekStartCombo_ = nullptr;
     QComboBox* numeralCombo_ = nullptr;
-    std::vector<document::TemplateInfo> templates_;
+    QComboBox* thabanScriptCombo_ = nullptr;
+    QComboBox* gridModeCombo_ = nullptr;
+    QLabel* pageSummaryLabel_ = nullptr;
 };
 
 class DatasetManagerDialog : public QDialog {
@@ -201,6 +210,49 @@ public:
 private:
     QLineEdit* searchEdit_ = nullptr;
     QTableWidget* table_ = nullptr;
+};
+
+class InsertCalendarTableDialog : public QDialog {
+    Q_OBJECT
+public:
+    explicit InsertCalendarTableDialog(
+        int defaultYear = 2027,
+        int defaultStartMonth = 1,
+        int defaultMonthCount = 1,
+        QWidget* parent = nullptr
+    );
+
+    document::CalendarTableOptions tableOptions() const;
+    int startYear() const;
+    int startMonth() const;
+    calendar::WeekStart weekStart() const;
+    bool fixedSixRows() const;
+    bool compactFiveRowWrap() const;
+    bool applyAllPages() const;
+
+private:
+    QSpinBox* yearSpin_ = nullptr;
+    QSpinBox* startMonthSpin_ = nullptr;
+    QComboBox* monthCountCombo_ = nullptr;
+    QComboBox* layoutCombo_ = nullptr;
+    QComboBox* weekStartCombo_ = nullptr;
+    QComboBox* rowModeCombo_ = nullptr;
+    QComboBox* numeralCombo_ = nullptr;
+    QComboBox* thabanScriptCombo_ = nullptr;
+    QComboBox* gridModeCombo_ = nullptr;
+    QComboBox* targetCombo_ = nullptr;
+
+    QCheckBox* chkMonthTitle_ = nullptr;
+    QCheckBox* chkBilingMonth_ = nullptr;
+    QCheckBox* chkWeekdayRow_ = nullptr;
+    QCheckBox* chkBilingWeekdays_ = nullptr;
+    QCheckBox* chkDateNumbers_ = nullptr;
+    QCheckBox* chkCellBoxes_ = nullptr;
+    QCheckBox* chkHolidays_ = nullptr;
+    QCheckBox* chkThaban_ = nullptr;
+    QCheckBox* chkIsoWeeks_ = nullptr;
+    QCheckBox* chkAdjacentDates_ = nullptr;
+    QCheckBox* chkLegend_ = nullptr;
 };
 
 } // namespace omega::ui

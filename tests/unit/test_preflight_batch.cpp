@@ -162,5 +162,43 @@ OMEGA_TEST(COLOR_fogra39_lut_palettes_contrast_tac_ase) {
     CHECK(sawHighInk);
 }
 
+OMEGA_TEST(TYPO_preflight_overflow_rich_black_and_missing_font) {
+    auto cal = calendar::CalendarService::generate({2027, 1, 1}, {});
+    document::Document doc;
+    doc.documentId = "pf-typo-doc";
+    document::Page p;
+    p.id = "p1";
+    p.boxes.trimBox = {0, 0, document::mmToUm(210), document::mmToUm(297)};
+
+    document::DocObject overflowObj;
+    overflowObj.id = "ov-1";
+    overflowObj.kind = document::ObjectKind::Text;
+    overflowObj.bounds = {document::mmToUm(10), document::mmToUm(10), document::mmToUm(25), document::mmToUm(6)};
+    overflowObj.fontFamily = "NonExistentOmegaFontXYZ";
+    overflowObj.fill = {document::ColorSpace::CMYK, 0.6, 0.5, 0.5, 0.9, "", 0, 0, 0, 1.0};
+    overflowObj.text = "This is a deliberately long paragraph string that cannot fit inside a tiny 25x6mm box.";
+    overflowObj.metadata["fontSizePt"] = "11";
+    overflowObj.metadata["textMode"] = "paragraph";
+    p.objects.push_back(overflowObj);
+    doc.pages.push_back(p);
+
+    preflight::PreflightOptions pfOpts;
+    pfOpts.blockOnTextOverflow = true;
+    pfOpts.availableFontFamilies = {"Noto Sans", "DejaVu Sans"};
+    auto rep = preflight::PreflightService::check(doc, cal, pfOpts);
+
+    bool sawOverflow = false;
+    bool sawRichBlack = false;
+    bool sawMissingFont = false;
+    for (const auto& f : rep.findings) {
+        if (f.code == "TEXT_OVERFLOW" && f.severity == preflight::FindingSeverity::Error) sawOverflow = true;
+        if (f.code == "RICH_BLACK_SMALL_TEXT") sawRichBlack = true;
+        if (f.code == "MISSING_FONT_FAMILY" && f.severity == preflight::FindingSeverity::Error) sawMissingFont = true;
+    }
+    CHECK(sawOverflow);
+    CHECK(sawRichBlack);
+    CHECK(sawMissingFont);
+}
+
 
 

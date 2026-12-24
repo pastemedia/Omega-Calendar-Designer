@@ -243,6 +243,22 @@ core::JsonValue Document::toJson() const {
     }
     root["dateStyleOverrides"] = std::move(ovr);
 
+    if (!textStyles.empty()) {
+        core::JsonValue tsArr = core::JsonValue::Array{};
+        for (const auto& st : textStyles) {
+            core::JsonValue sj = core::JsonValue::Object{};
+            sj["id"] = st.id;
+            sj["name"] = st.name;
+            sj["fontFamily"] = st.fontFamily;
+            sj["fill"] = colorToJson(st.fill);
+            core::JsonValue pj = core::JsonValue::Object{};
+            for (const auto& [k, v] : st.props) pj[k] = v;
+            sj["props"] = std::move(pj);
+            tsArr.asArray().push_back(std::move(sj));
+        }
+        root["textStyles"] = std::move(tsArr);
+    }
+
     core::JsonValue app = core::JsonValue::Object{};
     app["approved"] = approval.approved;
     app["proofHash"] = approval.proofHash;
@@ -277,6 +293,23 @@ std::optional<Document> Document::fromJson(const core::JsonValue& j, std::string
             doc.pages.push_back(pageFromJson(p));
         }
     }
+    if (j.contains("textStyles") && j.at("textStyles").isArray()) {
+        for (const auto& sj : j.at("textStyles").asArray()) {
+            if (!sj.isObject() || !sj.contains("id")) continue;
+            NamedTextStyle st;
+            st.id = sj.at("id").asStringOr();
+            if (st.id.empty()) continue;
+            if (sj.contains("name")) st.name = sj.at("name").asStringOr();
+            if (sj.contains("fontFamily")) st.fontFamily = sj.at("fontFamily").asStringOr("Noto Sans");
+            if (sj.contains("fill")) st.fill = colorFromJson(sj.at("fill"));
+            if (sj.contains("props") && sj.at("props").isObject()) {
+                for (const auto& [k, v] : sj.at("props").asObject()) {
+                    if (v.isString()) st.props[k] = v.asString();
+                }
+            }
+            doc.textStyles.push_back(std::move(st));
+        }
+    }
     if (j.contains("dateStyleOverrides") && j.at("dateStyleOverrides").isObject()) {
         for (const auto& [dt, sj] : j.at("dateStyleOverrides").asObject()) {
             if (!sj.isObject()) continue;
@@ -293,6 +326,106 @@ std::optional<Document> Document::fromJson(const core::JsonValue& j, std::string
         if (a.contains("timestampIso")) doc.approval.timestampIso = a.at("timestampIso").asStringOr();
     }
     return doc;
+}
+
+namespace {
+bool hasOverrideKey(const DocObject& obj, const std::string& key) {
+    auto it = obj.metadata.find("styleOverrides");
+    if (it == obj.metadata.end() || it->second.empty()) return false;
+    const std::string& list = it->second;
+    size_t pos = 0;
+    while (pos <= list.size()) {
+        size_t comma = list.find(',', pos);
+        size_t len = (comma == std::string::npos) ? (list.size() - pos) : (comma - pos);
+        if (len == key.size() && list.compare(pos, len, key) == 0) return true;
+        if (comma == std::string::npos) break;
+        pos = comma + 1;
+    }
+    return false;
+}
+} // namespace
+
+const NamedTextStyle* Document::findTextStyle(const std::string& styleId) const {
+    for (const auto& st : textStyles) {
+        if (st.id == styleId) return &st;
+    }
+    return nullptr;
+}
+
+NamedTextStyle* Document::findTextStyleMut(const std::string& styleId) {
+    for (auto& st : textStyles) {
+        if (st.id == styleId) return &st;
+    }
+    return nullptr;
+}
+
+bool Document::applyTextStyle(DocObject& obj, const std::string& styleId) const {
+    const NamedTextStyle* st = findTextStyle(styleId);
+    if (!st) return false;
+    obj.fontFamily = st->fontFamily;
+    obj.fill = st->fill;
+    for (const auto& [k, v] : st->props) {
+        obj.metadata[k] = v;
+    }
+    obj.metadata["styleId"] = styleId;
+    obj.metadata.erase("styleOverrides");
+    return true;
+}
+
+int Document::redefineTextStyleFromObject(const std::string& styleId, const DocObject& srcObj) {
+    NamedTextStyle* st = findTextStyleMut(styleId);
+    if (!st) return 0;
+
+    static constexpr const char* kStyleKeys[] = {
+        "fontSizePt", "fontBold", "fontItalic", "fontUnderline", "fontStrike",
+        "letterSpacing", "lineHeightPct", "textAlign", "textVAlign",
+        "textUppercase", "textSmallCaps", "baselineShiftPt",
+        "textHScale", "textVScale", "textMode", "writingMode",
+        "kOnlyBlack", "textPadMm"
+    };
+
+    st->fontFamily = srcObj.fontFamily;
+    st->fill = srcObj.fill;
+    for (const char* key : kStyleKeys) {
+        auto it = srcObj.metadata.find(key);
+        if (it != srcObj.metadata.end() && !it->second.empty()) {
+            st->props[key] = it->second;
+        }
+    }
+
+    int updated = 0;
+    for (auto& page : pages) {
+        for (auto& obj : page.objects) {
+            if (obj.kind != ObjectKind::Text && obj.kind != ObjectKind::VariableText) continue;
+            auto itSid = obj.metadata.find("styleId");
+            if (itSid == obj.metadata.end() || itSid->second != styleId) continue;
+
+            if (!hasOverrideKey(obj, "fontFamily")) {
+                obj.fontFamily = st->fontFamily;
+            }
+            if (!hasOverrideKey(obj, "fill")) {
+                obj.fill = st->fill;
+            }
+            for (const auto& [k, v] : st->props) {
+                if (!hasOverrideKey(obj, k)) {
+                    obj.metadata[k] = v;
+                }
+            }
+            ++updated;
+        }
+    }
+    ++revision;
+    return updated;
+}
+
+void Document::recordStyleOverride(DocObject& obj, const std::string& propKey) {
+    if (propKey.empty()) return;
+    auto itSid = obj.metadata.find("styleId");
+    if (itSid == obj.metadata.end() || itSid->second.empty()) return;
+    if (hasOverrideKey(obj, propKey)) return;
+    auto& cur = obj.metadata["styleOverrides"];
+    if (!cur.empty()) cur += ',';
+    cur += propKey;
 }
 
 RegenerateChangeSet LayoutService::regenerate(Document& doc, const calendar::CalendarModel& model) {

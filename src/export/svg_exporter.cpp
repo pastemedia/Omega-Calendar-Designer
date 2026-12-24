@@ -797,24 +797,29 @@ std::string SvgExporter::exportPage(
 
         switch (obj->kind) {
             case document::ObjectKind::Rect: {
+                bool noFill = (parseMetaStr(*obj, "noFill", "0") == "1");
+                std::string effFill = noFill ? "none" : fillHex;
                 std::string sv = parseMetaStr(*obj, "shapeVariant");
                 std::string sp = sv.empty() ? "" : shapePathSvg(x, y, w, h, sv);
                 if (!sp.empty()) {
-                    oss << "    <path d=\"" << sp << "\" fill=\"" << fillHex
+                    oss << "    <path d=\"" << sp << "\" fill=\"" << effFill
                         << "\" opacity=\"" << obj->opacity << "\"" << strokeAttr << "/>\n";
                 } else {
                     double rx = parseMetaDouble(*obj, "cornerRadiusMm", 0.0);
                     std::string rxAttr = (rx > 0.05) ? (" rx=\"" + std::to_string(rx) + "\" ry=\"" + std::to_string(rx) + "\"") : "";
                     oss << "    <rect x=\"" << x << "\" y=\"" << y << "\" width=\"" << w << "\" height=\"" << h
-                        << "\" fill=\"" << fillHex << "\" opacity=\"" << obj->opacity << "\"" << rxAttr << strokeAttr << "/>\n";
+                        << "\" fill=\"" << effFill << "\" opacity=\"" << obj->opacity << "\"" << rxAttr << strokeAttr << "/>\n";
                 }
                 break;
             }
-            case document::ObjectKind::Ellipse:
+            case document::ObjectKind::Ellipse: {
+                bool noFill = (parseMetaStr(*obj, "noFill", "0") == "1");
+                std::string effFill = noFill ? "none" : fillHex;
                 oss << "    <ellipse cx=\"" << (x + w / 2.0) << "\" cy=\"" << (y + h / 2.0)
                     << "\" rx=\"" << (w / 2.0) << "\" ry=\"" << (h / 2.0)
-                    << "\" fill=\"" << fillHex << "\" opacity=\"" << obj->opacity << "\"" << strokeAttr << "/>\n";
+                    << "\" fill=\"" << effFill << "\" opacity=\"" << obj->opacity << "\"" << strokeAttr << "/>\n";
                 break;
+            }
             case document::ObjectKind::Text:
             case document::ObjectKind::VariableText: {
                 bool isBold = (obj->kind == document::ObjectKind::VariableText && obj->variableKey == "company_name" &&
@@ -941,6 +946,82 @@ std::string SvgExporter::exportPage(
                     startY = y + padMm + fsize * 0.92;
                 } else if (vAlignStr == "bottom") {
                     startY = y + h - padMm - blockH + fsize * 0.85;
+                }
+
+                std::string writingMode = parseMetaStr(*obj, "writingMode", "horizontal-tb");
+                std::string pathMode = parseMetaStr(*obj, "textPathMode", "none");
+                double pathOffPct = std::clamp(parseMetaDouble(*obj, "textPathOffsetPct", 0.0), -50.0, 50.0);
+
+                auto splitUtf8Glyphs = [](const std::string& ln) {
+                    std::vector<std::string> gs;
+                    for (size_t gi = 0; gi < ln.size();) {
+                        unsigned char b0 = static_cast<unsigned char>(ln[gi]);
+                        size_t step = (b0 < 0x80) ? 1 : ((b0 & 0xE0) == 0xC0 ? 2 : ((b0 & 0xF0) == 0xE0 ? 3 : 4));
+                        step = std::min(step, ln.size() - gi);
+                        gs.push_back(ln.substr(gi, step));
+                        gi += step;
+                    }
+                    return gs;
+                };
+
+                if (writingMode == "vertical-rl") {
+                    double colStep = std::max(effFsize * 1.15, lineH);
+                    double startColX = x + w - padMm - effFsize * 0.6;
+                    for (size_t li = 0; li < lines.size(); ++li) {
+                        auto gs = splitUtf8Glyphs(lines[li]);
+                        double colX = startColX - static_cast<double>(li) * colStep;
+                        double gStep = effFsize * (lineHeightPct / 100.0);
+                        double totalColH = static_cast<double>(gs.size()) * gStep;
+                        double gy = y + padMm + effFsize * 0.85;
+                        if (vAlignStr == "middle") gy = y + padMm + (adjH - totalColH) * 0.5 + effFsize * 0.85;
+                        else if (vAlignStr == "bottom") gy = y + h - padMm - totalColH + effFsize * 0.85;
+                        for (size_t idx = 0; idx < gs.size(); ++idx) {
+                            oss << "    <text x=\"" << colX << "\" y=\"" << (gy + static_cast<double>(idx) * gStep)
+                                << "\" text-anchor=\"middle\" font-family=\"" << xmlEscape(fams)
+                                << "\" font-size=\"" << effFsize
+                                << "\" font-weight=\"" << (isBold ? "700" : "400")
+                                << "\" font-style=\"" << (isItalic ? "italic" : "normal") << "\""
+                                << " fill=\"" << fillHex << "\">" << xmlEscape(gs[idx]) << "</text>\n";
+                        }
+                    }
+                    break;
+                }
+
+                if (pathMode != "none" && !lines.empty()) {
+                    auto gs = splitUtf8Glyphs(lines[0]);
+                    if (!gs.empty()) {
+                        constexpr double kPi = 3.14159265358979323846;
+                        double cx = x + w * 0.5;
+                        double cy = y + h * 0.5;
+                        bool isTop = (pathMode == "arc_up" || pathMode == "circle_top");
+                        bool isCircle = (pathMode == "circle_top" || pathMode == "circle_bottom");
+                        double r = isCircle ? std::max(4.0, std::min(adjW, adjH) * 0.42)
+                                            : std::max(8.0, std::max(adjW * 0.58, adjH * 1.1));
+                        double arcCy = isCircle ? cy : (isTop ? (y + h + r - adjH * 0.85) : (y - r + adjH * 0.85));
+                        double gStep = effFsize * (isBold ? 0.62 : 0.55) * hScale + fsize * (trackingPct / 100.0);
+                        double totalLen = static_cast<double>(gs.size()) * gStep;
+                        double totalAng = std::clamp(totalLen / r, 0.05, 1.85 * kPi);
+                        double shiftAng = (pathOffPct / 100.0) * kPi;
+                        double midAng = isTop ? (-kPi * 0.5 + shiftAng) : (kPi * 0.5 + shiftAng);
+                        double startAng = isTop ? (midAng - totalAng * 0.5) : (midAng + totalAng * 0.5);
+                        double dAng = (gs.size() > 1) ? (totalAng / static_cast<double>(gs.size())) : 0.0;
+                        for (size_t idx = 0; idx < gs.size(); ++idx) {
+                            double ang = isTop ? (startAng + (static_cast<double>(idx) + 0.5) * dAng)
+                                               : (startAng - (static_cast<double>(idx) + 0.5) * dAng);
+                            double gx = cx + r * std::cos(ang);
+                            double gy = arcCy + r * std::sin(ang);
+                            double rotDeg = isTop ? ((ang + kPi * 0.5) * 180.0 / kPi)
+                                                  : ((ang - kPi * 0.5) * 180.0 / kPi);
+                            oss << "    <text x=\"0\" y=\"0\" transform=\"translate(" << gx << "," << gy
+                                << ") rotate(" << rotDeg << ") scale(" << hScale << "," << vScale << ")\""
+                                << " text-anchor=\"middle\" font-family=\"" << xmlEscape(fams)
+                                << "\" font-size=\"" << effFsize
+                                << "\" font-weight=\"" << (isBold ? "700" : "400")
+                                << "\" font-style=\"" << (isItalic ? "italic" : "normal") << "\""
+                                << " fill=\"" << fillHex << "\">" << xmlEscape(gs[idx]) << "</text>\n";
+                        }
+                        break;
+                    }
                 }
 
                 if (!warpMode.empty() && warpMode != "none" && std::abs(warpBend) > 0.5 && lines.size() == 1) {

@@ -14,10 +14,12 @@
 #include <QCoreApplication>
 #include <QDateTime>
 #include <QDialogButtonBox>
+#include <QDoubleSpinBox>
 #include <QFile>
 #include <QFileDialog>
 #include <QFileInfo>
 #include <QFormLayout>
+#include <QGridLayout>
 #include <QGroupBox>
 #include <QHBoxLayout>
 #include <QHeaderView>
@@ -121,201 +123,262 @@ export_engine::CmykPdfOptions buildCmykExportOptions(
 // ---------- NewProjectDialog ----------
 
 NewProjectDialog::NewProjectDialog(QWidget* parent) : QDialog(parent) {
-    setWindowTitle("New Calendar Project — Omega Calendar Studio");
-    resize(900, 580);
-    templates_ = document::TemplateFactory::builtInTemplates();
+    setWindowTitle("New Document — Omega Calendar Studio");
+    resize(840, 540);
+
+    struct SizePreset {
+        const char* label;
+        const char* sub;
+        double wMm;
+        double hMm;
+        double bleedMm;
+        double safeMm;
+        document::ProductType type;
+        int defaultPages;
+    };
+    static constexpr SizePreset kPresets[] = {
+        {"A3 Wall Calendar",      "297 × 420 mm  •  Standard Commercial Wall",    297.0, 420.0, 3.0, 10.0, document::ProductType::Wall,      12},
+        {"A4 Wall Calendar",      "210 × 297 mm  •  Compact Wall / Office",       210.0, 297.0, 3.0,  8.0, document::ProductType::Wall,      12},
+        {"15 × 20 in Wall",       "381 × 508 mm  •  Medium Wall Sheet",           381.0, 508.0, 3.0, 12.0, document::ProductType::Wall,      12},
+        {"18 × 23 in Demy Poster","457 × 584 mm  •  Annual Demy Single Sheet",    457.0, 584.0, 3.0, 12.0, document::ProductType::Annual,     1},
+        {"20 × 30 in DC Poster",  "508 × 762 mm  •  Annual Double Crown Poster",  508.0, 762.0, 3.0, 14.0, document::ProductType::Annual,     1},
+        {"Desk Tent 8 × 6 in",    "203 × 152 mm  •  Table Top Wire-O Tent",       203.2, 152.4, 3.0,  7.0, document::ProductType::Desk,      12},
+        {"Desk A5 Landscape",     "210 × 148 mm  •  Table Top A5",                210.0, 148.0, 3.0,  7.0, document::ProductType::Desk,      12},
+        {"Custom Size…",          "Enter any width & height in millimetres",      297.0, 420.0, 3.0, 10.0, document::ProductType::Wall,      12}
+    };
 
     auto* main = new QHBoxLayout(this);
+    main->setSpacing(14);
 
+    // Left column: Print Canvas Presets
     auto* left = new QVBoxLayout();
-    left->addWidget(new QLabel("<b>Choose a Template</b>", this));
-    categoryCombo_ = new QComboBox(this);
-    categoryCombo_->addItem(QString("All Templates (%1)").arg(templates_.size()), "all");
-    categoryCombo_->addItem("Wall Monthly", "wall");
-    categoryCombo_->addItem("Desk / Table Top", "desk");
-    categoryCombo_->addItem("Annual DC / Demy Posters", "annual");
-    categoryCombo_->addItem("Tall Slim Multi-Sheet", "quarterly");
-    left->addWidget(categoryCombo_);
+    left->addWidget(new QLabel("<b>Print Canvas Presets</b>", this));
+    presetList_ = new QListWidget(this);
+    presetList_->setIconSize(QSize(44, 44));
+    presetList_->setSpacing(4);
+    for (size_t i = 0; i < sizeof(kPresets) / sizeof(kPresets[0]); ++i) {
+        const auto& pr = kPresets[i];
+        QPixmap pm(44, 44);
+        pm.fill(Qt::transparent);
+        QPainter p(&pm);
+        p.setRenderHint(QPainter::Antialiasing, true);
+        double aspect = pr.wMm / pr.hMm;
+        double pw = (aspect >= 1.0) ? 34.0 : (34.0 * aspect);
+        double ph = (aspect >= 1.0) ? (34.0 / aspect) : 34.0;
+        QRectF r((44.0 - pw) * 0.5, (44.0 - ph) * 0.5, pw, ph);
+        p.fillRect(r, QColor("#f8fafc"));
+        p.setPen(QPen(QColor("#64748b"), 1.2));
+        p.drawRect(r);
+        p.setPen(QPen(QColor("#94a3b8"), 0.8, Qt::DashLine));
+        p.drawRect(r.adjusted(3, 3, -3, -3));
+        p.end();
+        auto* item = new QListWidgetItem(QIcon(pm),
+                                         QString("%1\n%2").arg(pr.label, pr.sub));
+        item->setData(Qt::UserRole, static_cast<int>(i));
+        presetList_->addItem(item);
+    }
+    left->addWidget(presetList_, 1);
 
-    templateList_ = new QListWidget(this);
-    templateList_->setIconSize(QSize(86, 68));
-    templateList_->setSpacing(4);
-    left->addWidget(templateList_, 1);
-    descLabel_ = new QLabel(this);
-    descLabel_->setWordWrap(true);
-    descLabel_->setStyleSheet("color: #64748b; font-size: 11px;");
-    left->addWidget(descLabel_);
-    main->addLayout(left, 4);
+    // Dimension overrides below presets
+    auto* dimBox = new QGroupBox("CANVAS SIZE (MM)", this);
+    auto* dimGrid = new QGridLayout(dimBox);
+    dimGrid->setSpacing(6);
+    widthMmSpin_ = new QDoubleSpinBox(dimBox);
+    widthMmSpin_->setRange(50.0, 2000.0); widthMmSpin_->setDecimals(1); widthMmSpin_->setSuffix(" mm");
+    widthMmSpin_->setValue(297.0);
+    heightMmSpin_ = new QDoubleSpinBox(dimBox);
+    heightMmSpin_->setRange(50.0, 2000.0); heightMmSpin_->setDecimals(1); heightMmSpin_->setSuffix(" mm");
+    heightMmSpin_->setValue(420.0);
+    orientCombo_ = new QComboBox(dimBox);
+    orientCombo_->addItems({"Portrait", "Landscape"});
+    bleedMmSpin_ = new QDoubleSpinBox(dimBox);
+    bleedMmSpin_->setRange(0.0, 20.0); bleedMmSpin_->setDecimals(1); bleedMmSpin_->setSuffix(" mm");
+    bleedMmSpin_->setValue(3.0);
+    safeMmSpin_ = new QDoubleSpinBox(dimBox);
+    safeMmSpin_->setRange(2.0, 50.0); safeMmSpin_->setDecimals(1); safeMmSpin_->setSuffix(" mm");
+    safeMmSpin_->setValue(10.0);
 
+    dimGrid->addWidget(new QLabel("Width:", dimBox), 0, 0);
+    dimGrid->addWidget(widthMmSpin_, 0, 1);
+    dimGrid->addWidget(new QLabel("Height:", dimBox), 0, 2);
+    dimGrid->addWidget(heightMmSpin_, 0, 3);
+    dimGrid->addWidget(new QLabel("Orientation:", dimBox), 1, 0);
+    dimGrid->addWidget(orientCombo_, 1, 1);
+    dimGrid->addWidget(new QLabel("Bleed:", dimBox), 1, 2);
+    dimGrid->addWidget(bleedMmSpin_, 1, 3);
+    dimGrid->addWidget(new QLabel("Safe Margin:", dimBox), 2, 0);
+    dimGrid->addWidget(safeMmSpin_, 2, 1);
+    left->addWidget(dimBox);
+    main->addLayout(left, 5);
+
+    // Right column: Document pages + optional Data-Only Calendar Table Generation
     auto* right = new QVBoxLayout();
-    auto* form = new QFormLayout();
-    titleEdit_ = new QLineEdit("2027 Commercial Calendar", this);
-    companyEdit_ = new QLineEdit("Omega Offset Printers", this);
-    contactEdit_ = new QLineEdit("Imphal, Manipur • www.omegaoffset.local", this);
-    yearSpin_ = new QSpinBox(this);
-    yearSpin_->setRange(1900, 2199);
-    yearSpin_->setValue(2027);
-    startMonthSpin_ = new QSpinBox(this);
-    startMonthSpin_->setRange(1, 12);
-    startMonthSpin_->setValue(1);
-    calPagesCombo_ = new QComboBox(this);
-    calPagesCombo_->addItem("1 page (12 months/sheet)", 1);
-    calPagesCombo_->addItem("2 pages (6 months/sheet)", 2);
-    calPagesCombo_->addItem("3 pages (4 months/sheet)", 3);
-    calPagesCombo_->addItem("4 pages (3 months/sheet)", 4);
-    calPagesCombo_->addItem("6 pages (2 months/sheet)", 6);
-    calPagesCombo_->addItem("12 pages (1 month/sheet)", 12);
+    auto* docBox = new QGroupBox("DOCUMENT SETUP", this);
+    auto* dForm = new QFormLayout(docBox);
+    dForm->setSpacing(6);
+    titleEdit_ = new QLineEdit("2027 Calendar Design", docBox);
+    calPagesCombo_ = new QComboBox(docBox);
+    calPagesCombo_->addItem("1 page (Annual / Single Sheet)", 1);
+    calPagesCombo_->addItem("2 pages (6 months / page)", 2);
+    calPagesCombo_->addItem("3 pages (4 months / page)", 3);
+    calPagesCombo_->addItem("4 pages (3 months / page)", 4);
+    calPagesCombo_->addItem("6 pages (2 months / page)", 6);
+    calPagesCombo_->addItem("12 pages (1 month / page)", 12);
     calPagesCombo_->setCurrentIndex(5);
-
-    coverChk_ = new QCheckBox("Front Cover Page (+1)", this);
-    backCoverChk_ = new QCheckBox("Back Cover Page (+1)", this);
-    plannerChk_ = new QCheckBox("Monthly Planner / Notes Pages (+1 per calendar page)", this);
-    pageSummaryLabel_ = new QLabel(this);
+    coverChk_ = new QCheckBox("Front Cover Page (+1 blank page)", docBox);
+    backCoverChk_ = new QCheckBox("Back Cover Page (+1 blank page)", docBox);
+    pageSummaryLabel_ = new QLabel(docBox);
     pageSummaryLabel_->setStyleSheet("color: #60a5fa; font-weight: 600;");
 
-    weekStartCombo_ = new QComboBox(this);
-    weekStartCombo_->addItems({"Sunday", "Monday"});
-    numeralCombo_ = new QComboBox(this);
-    numeralCombo_->addItems({"Latin (0-9)", "Meitei Mayek (꯰-꯹)", "Bengali (০-৯)", "Devanagari (०-९)"});
+    dForm->addRow("Title:", titleEdit_);
+    dForm->addRow("Pages:", calPagesCombo_);
+    dForm->addRow("", coverChk_);
+    dForm->addRow("", backCoverChk_);
+    dForm->addRow("Total:", pageSummaryLabel_);
+    right->addWidget(docBox);
 
-    form->addRow("Project Title:", titleEdit_);
-    form->addRow("Company Name:", companyEdit_);
-    form->addRow("Footer Contact:", contactEdit_);
-    form->addRow("Start Year:", yearSpin_);
-    form->addRow("Start Month:", startMonthSpin_);
-    form->addRow("Calendar Pages:", calPagesCombo_);
-    form->addRow("", coverChk_);
-    form->addRow("", backCoverChk_);
-    form->addRow("", plannerChk_);
-    form->addRow("Total Output:", pageSummaryLabel_);
-    form->addRow("Week Start:", weekStartCombo_);
-    form->addRow("Numerals:", numeralCombo_);
-    right->addLayout(form);
-    right->addStretch(1);
+    auto* calBox = new QGroupBox("CALENDAR DATA TABLE (OPTIONAL)", this);
+    auto* cLay = new QVBoxLayout(calBox);
+    cLay->setSpacing(6);
+    autoInsertChk_ = new QCheckBox("Auto-insert editable calendar tables", calBox);
+    autoInsertChk_->setChecked(true);
+    auto* hintLbl = new QLabel(
+        "Creates native, individual Text & Shape layers with zero locked styling.\n"
+        "Uncheck to start with completely blank pages and insert tables later (G).",
+        calBox);
+    hintLbl->setWordWrap(true);
+    hintLbl->setStyleSheet("color: #64748b; font-size: 11px;");
+    cLay->addWidget(autoInsertChk_);
+    cLay->addWidget(hintLbl);
+
+    auto* cForm = new QFormLayout();
+    cForm->setSpacing(5);
+    yearSpin_ = new QSpinBox(calBox); yearSpin_->setRange(1900, 2199); yearSpin_->setValue(2027);
+    startMonthSpin_ = new QSpinBox(calBox); startMonthSpin_->setRange(1, 12); startMonthSpin_->setValue(1);
+    weekStartCombo_ = new QComboBox(calBox); weekStartCombo_->addItems({"Sunday", "Monday"});
+    numeralCombo_ = new QComboBox(calBox);
+    numeralCombo_->addItems({"Latin (0-9)", "Meitei Mayek (꯰-꯹)", "Bengali (০-৯)", "Devanagari (०-९)"});
+    thabanScriptCombo_ = new QComboBox(calBox);
+    thabanScriptCombo_->addItems({"Meitei Mayek", "Bengali", "English"});
+    gridModeCombo_ = new QComboBox(calBox);
+    gridModeCombo_->addItem("Grid Boxes (Hairline, Transparent)", static_cast<int>(document::TableGridMode::GridBoxes));
+    gridModeCombo_->addItem("Horizontal Lines Only", static_cast<int>(document::TableGridMode::HorizontalLines));
+    gridModeCombo_->addItem("Borderless (Text Only)", static_cast<int>(document::TableGridMode::Borderless));
+    cForm->addRow("Year:", yearSpin_);
+    cForm->addRow("Start Month:", startMonthSpin_);
+    cForm->addRow("Week Start:", weekStartCombo_);
+    cForm->addRow("Numerals:", numeralCombo_);
+    cForm->addRow("Thaban Script:", thabanScriptCombo_);
+    cForm->addRow("Table Grid:", gridModeCombo_);
+    cLay->addLayout(cForm);
+    right->addWidget(calBox);
+
+    auto syncAutoEnabled = [this]() {
+        bool en = autoInsertChk_->isChecked();
+        yearSpin_->setEnabled(en);
+        startMonthSpin_->setEnabled(en);
+        weekStartCombo_->setEnabled(en);
+        numeralCombo_->setEnabled(en);
+        thabanScriptCombo_->setEnabled(en);
+        gridModeCombo_->setEnabled(en);
+    };
+    connect(autoInsertChk_, &QCheckBox::toggled, this, syncAutoEnabled);
+    syncAutoEnabled();
 
     auto updateSummary = [this]() {
         int cal = calPagesCombo_->currentData().toInt();
         int covers = (coverChk_->isChecked() ? 1 : 0) + (backCoverChk_->isChecked() ? 1 : 0);
-        int planners = plannerChk_->isChecked() ? cal : 0;
-        int total = cal + covers + planners;
         pageSummaryLabel_->setText(
-            QString("%1 page(s)  (%2 cal%3%4)")
-                .arg(total)
-                .arg(cal)
-                .arg(planners > 0 ? QString(" + %1 planner").arg(planners) : "")
-                .arg(covers > 0 ? QString(" + %1 cover").arg(covers) : "")
+            autoInsertChk_->isChecked()
+                ? QString("%1 print page(s) with editable date tables").arg(cal + covers)
+                : QString("%1 blank print page(s)").arg(cal + covers)
         );
     };
     connect(calPagesCombo_, QOverload<int>::of(&QComboBox::currentIndexChanged), this, updateSummary);
     connect(coverChk_, &QCheckBox::toggled, this, updateSummary);
     connect(backCoverChk_, &QCheckBox::toggled, this, updateSummary);
-    connect(plannerChk_, &QCheckBox::toggled, this, updateSummary);
+    connect(autoInsertChk_, &QCheckBox::toggled, this, updateSummary);
 
+    connect(orientCombo_, QOverload<int>::of(&QComboBox::currentIndexChanged), this, [this](int idx) {
+        double w = widthMmSpin_->value();
+        double h = heightMmSpin_->value();
+        if ((idx == 0 && w > h) || (idx == 1 && h > w)) {
+            widthMmSpin_->setValue(h);
+            heightMmSpin_->setValue(w);
+        }
+    });
+
+    connect(presetList_, &QListWidget::currentRowChanged, this, [this](int row) {
+        if (row < 0 || static_cast<size_t>(row) >= sizeof(kPresets) / sizeof(kPresets[0])) return;
+        const auto& pr = kPresets[row];
+        widthMmSpin_->setValue(pr.wMm);
+        heightMmSpin_->setValue(pr.hMm);
+        bleedMmSpin_->setValue(pr.bleedMm);
+        safeMmSpin_->setValue(pr.safeMm);
+        orientCombo_->blockSignals(true);
+        orientCombo_->setCurrentIndex(pr.wMm > pr.hMm ? 1 : 0);
+        orientCombo_->blockSignals(false);
+        int pi = calPagesCombo_->findData(pr.defaultPages);
+        if (pi >= 0) calPagesCombo_->setCurrentIndex(pi);
+    });
+
+    right->addStretch(1);
     auto* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, this);
-    buttons->button(QDialogButtonBox::Ok)->setText("Create Project");
+    buttons->button(QDialogButtonBox::Ok)->setText("Create Document");
     connect(buttons, &QDialogButtonBox::accepted, this, &QDialog::accept);
     connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);
     right->addWidget(buttons);
-    main->addLayout(right, 3);
+    main->addLayout(right, 4);
 
-    auto updateDesc = [this, updateSummary]() {
-        auto* cur = templateList_->currentItem();
-        int idx = cur ? cur->data(Qt::UserRole).toInt() : -1;
-        if (idx >= 0 && static_cast<size_t>(idx) < templates_.size()) {
-            const auto& t = templates_[static_cast<size_t>(idx)];
-            descLabel_->setText(
-                QString("%1\nTrim: %2 × %3 mm • Default %4 calendar page(s)")
-                    .arg(QString::fromStdString(t.description))
-                    .arg(document::umToMm(t.trimWidthUm), 0, 'f', 1)
-                    .arg(document::umToMm(t.trimHeightUm), 0, 'f', 1)
-                    .arg(t.defaultMonths)
-            );
-            int targetIdx = calPagesCombo_->findData(t.defaultMonths);
-            if (targetIdx >= 0) calPagesCombo_->setCurrentIndex(targetIdx);
-            if (t.id == "desk-8x6-tent") {
-                coverChk_->setChecked(true);
-                backCoverChk_->setChecked(false);
-                plannerChk_->setChecked(false);
-            } else if (t.type == document::ProductType::Desk) {
-                coverChk_->setChecked(true);
-                backCoverChk_->setChecked(true);
-                plannerChk_->setChecked(false);
-            } else if (t.type == document::ProductType::Wall) {
-                coverChk_->setChecked(true);
-                backCoverChk_->setChecked(false);
-                plannerChk_->setChecked(false);
-            } else {
-                coverChk_->setChecked(false);
-                backCoverChk_->setChecked(false);
-                plannerChk_->setChecked(false);
-            }
-            updateSummary();
-        }
-    };
-
-    auto populateList = [this, updateDesc]() {
-        QString cat = categoryCombo_->currentData().toString();
-        templateList_->clear();
-        for (size_t i = 0; i < templates_.size(); ++i) {
-            const auto& t = templates_[i];
-            bool match = (cat == "all") ||
-                         (cat == "wall" && (t.type == document::ProductType::Wall || t.type == document::ProductType::Dual)) ||
-                         (cat == "desk" && t.type == document::ProductType::Desk) ||
-                         (cat == "annual" && t.type == document::ProductType::Annual) ||
-                         (cat == "quarterly" && t.type == document::ProductType::Quarterly);
-            if (!match) continue;
-            QString dim = QString("%1 × %2 mm")
-                              .arg(document::umToMm(t.trimWidthUm), 0, 'f', 0)
-                              .arg(document::umToMm(t.trimHeightUm), 0, 'f', 0);
-            auto* item = new QListWidgetItem(
-                QIcon(renderTemplateThumbnail(t, 86, 68)),
-                QString("%1\n%2  •  %3 sheet(s)").arg(QString::fromStdString(t.name), dim).arg(t.defaultMonths)
-            );
-            item->setData(Qt::UserRole, static_cast<int>(i));
-            templateList_->addItem(item);
-        }
-        if (templateList_->count() > 0) {
-            int defaultRow = 0;
-            for (int r = 0; r < templateList_->count(); ++r) {
-                int tidx = templateList_->item(r)->data(Qt::UserRole).toInt();
-                if (tidx >= 0 && static_cast<size_t>(tidx) < templates_.size() &&
-                    templates_[static_cast<size_t>(tidx)].id == "wall-monthly-a3-classic") {
-                    defaultRow = r;
-                    break;
-                }
-            }
-            templateList_->setCurrentRow(defaultRow);
-        }
-        updateDesc();
-    };
-
-    connect(templateList_, &QListWidget::currentRowChanged, this, updateDesc);
-    connect(categoryCombo_, QOverload<int>::of(&QComboBox::currentIndexChanged), this, populateList);
-    populateList();
+    presetList_->setCurrentRow(0);
+    updateSummary();
 }
 
-QString NewProjectDialog::selectedTemplateId() const {
-    auto* cur = templateList_->currentItem();
-    int idx = cur ? cur->data(Qt::UserRole).toInt() : -1;
-    if (idx < 0 || static_cast<size_t>(idx) >= templates_.size()) return "wall-monthly-demy-placeholder";
-    return QString::fromStdString(templates_[static_cast<size_t>(idx)].id);
+document::BlankDocumentOptions NewProjectDialog::blankDocumentOptions() const {
+    document::BlankDocumentOptions o;
+    o.title = titleEdit_->text().trimmed().isEmpty() ? "Untitled Calendar" : titleEdit_->text().trimmed().toStdString();
+    o.trimWidthMm = widthMmSpin_->value();
+    o.trimHeightMm = heightMmSpin_->value();
+    o.bleedMm = bleedMmSpin_->value();
+    o.safeMarginMm = safeMmSpin_->value();
+    o.calendarPages = calPagesCombo_->currentData().toInt();
+    o.includeFrontCover = coverChk_->isChecked();
+    o.includeBackCover = backCoverChk_->isChecked();
+    o.autoInsertTables = autoInsertChk_->isChecked();
+    if (o.calendarPages == 1) o.productType = document::ProductType::Annual;
+    else if (o.trimWidthMm > o.trimHeightMm) o.productType = document::ProductType::Desk;
+    else o.productType = document::ProductType::Wall;
+
+    auto& to = o.tableOptions;
+    to.gridMode = static_cast<document::TableGridMode>(gridModeCombo_->currentData().toInt());
+    to.numeralScript = static_cast<localization::NumeralScript>(numeralCombo_->currentIndex());
+    int ti = thabanScriptCombo_->currentIndex();
+    to.thabanScript = (ti == 0) ? localization::LocaleId::MniMtei
+                              : (ti == 1 ? localization::LocaleId::MniBeng : localization::LocaleId::En);
+    to.secondaryWeekdayLocale = (ti == 0) ? localization::LocaleId::MniMtei : localization::LocaleId::MniBeng;
+    return o;
 }
-QString NewProjectDialog::projectTitle() const { return titleEdit_->text(); }
-QString NewProjectDialog::companyName() const { return companyEdit_->text(); }
-QString NewProjectDialog::contactLine() const { return contactEdit_->text(); }
+
 int NewProjectDialog::startYear() const { return yearSpin_->value(); }
 int NewProjectDialog::startMonth() const { return startMonthSpin_->value(); }
+calendar::WeekStart NewProjectDialog::weekStart() const {
+    return weekStartCombo_->currentIndex() == 1 ? calendar::WeekStart::Monday : calendar::WeekStart::Sunday;
+}
+bool NewProjectDialog::fixedSixRows() const { return false; }
+bool NewProjectDialog::compactFiveRowWrap() const { return false; }
+
+QString NewProjectDialog::selectedTemplateId() const { return "blank-canvas"; }
+QString NewProjectDialog::projectTitle() const { return titleEdit_->text(); }
+QString NewProjectDialog::companyName() const { return ""; }
+QString NewProjectDialog::contactLine() const { return ""; }
 int NewProjectDialog::monthCount() const { return 12; }
 document::PageConfig NewProjectDialog::pageConfig() const {
     document::PageConfig cfg;
     cfg.calendarPages = calPagesCombo_->currentData().toInt();
     cfg.includeCover = coverChk_->isChecked();
     cfg.includeBackCover = backCoverChk_->isChecked();
-    cfg.includePlannerPages = plannerChk_->isChecked();
+    cfg.includePlannerPages = false;
     return cfg;
-}
-calendar::WeekStart NewProjectDialog::weekStart() const {
-    return weekStartCombo_->currentIndex() == 1 ? calendar::WeekStart::Monday : calendar::WeekStart::Sunday;
 }
 localization::NumeralScript NewProjectDialog::numeralScript() const {
     return static_cast<localization::NumeralScript>(numeralCombo_->currentIndex());
@@ -1123,7 +1186,7 @@ ShortcutsDialog::ShortcutsDialog(QWidget* parent) : QDialog(parent) {
         {"Tools", "Ellipse / Badge Tool", "E"},
         {"Tools", "Image Frame Tool", "I"},
         {"Tools", "Crop / Pan Inside Image", "C"},
-        {"Tools", "Calendar Grid Tool", "G"},
+        {"Tools", "Insert Calendar Table Tool (data-only)", "G"},
         {"Tools", "Hand Tool (Pan Canvas)", "H  (or hold Space)"},
         {"Tools", "Zoom Tool (Alt+click or Right-click to zoom out)", "Z"},
         {"Tools", "Finish Editing / Return to Select", "Esc"},
@@ -1143,9 +1206,7 @@ ShortcutsDialog::ShortcutsDialog(QWidget* parent) : QDialog(parent) {
         {"Typography", "Tracking ±5%", "Alt + Right / Alt + Left"},
         {"Typography", "Leading ±5%", "Alt + Down / Alt + Up"},
         {"Typography", "Copy / Paste Type Style", "Ctrl + Alt + C / Ctrl + Alt + V"},
-        {"Typography", "Sync Brand Text to All Pages", "Button in TYPOGRAPHY card"},
         {"Typography", "Edit Text on Canvas", "Double-click text"},
-        {"Typography", "Style Calendar / Legend Text", "Click text inside Calendar / Legend"},
         {"View", "CMYK Soft Proof (FOGRA39L)", "Ctrl + Shift + Y"},
 
         // Selection & Editing
@@ -1155,7 +1216,10 @@ ShortcutsDialog::ShortcutsDialog(QWidget* parent) : QDialog(parent) {
         {"Edit", "Cut Selected Object", "Ctrl + X"},
         {"Edit", "Paste Object (+6 mm offset)", "Ctrl + V"},
         {"Edit", "Duplicate Layer / Object", "Ctrl + J  /  Ctrl + D"},
+        {"Edit", "Group Selected Layers", "Ctrl + G"},
+        {"Edit", "Ungroup Selected Layers", "Ctrl + Shift + G"},
         {"Edit", "Clone-Drag Object", "Alt + Drag"},
+        {"Edit", "Select Single Member Inside Group", "Alt + Click"},
         {"Edit", "Axis-Lock Drag / 15° Snap Rotate", "Shift + Drag"},
         {"Edit", "Select All Unlocked Objects", "Ctrl + A"},
         {"Edit", "Deselect All", "Ctrl + Shift + A"},
@@ -1225,6 +1289,178 @@ ShortcutsDialog::ShortcutsDialog(QWidget* parent) : QDialog(parent) {
     closeBtn->setObjectName("secondaryBtn");
     connect(closeBtn, &QPushButton::clicked, this, &QDialog::accept);
     lay->addWidget(closeBtn, 0, Qt::AlignRight);
+}
+
+// ---------- InsertCalendarTableDialog ----------
+
+InsertCalendarTableDialog::InsertCalendarTableDialog(
+    int defaultYear,
+    int defaultStartMonth,
+    int defaultMonthCount,
+    QWidget* parent
+) : QDialog(parent) {
+    setWindowTitle("Insert Calendar Table — Data Generator");
+    resize(560, 500);
+
+    auto* lay = new QVBoxLayout(this);
+    lay->setSpacing(10);
+
+    auto* info = new QLabel(
+        "Generates native, individual Text & Shape layers. "
+        "Customize fonts, colors, spacing, and layout freely with standard design tools.",
+        this);
+    info->setWordWrap(true);
+    info->setStyleSheet("color: #60a5fa; background: rgba(59,130,246,0.10); border: 1px solid rgba(96,165,250,0.30); border-radius: 6px; padding: 8px; font-size: 11px;");
+    lay->addWidget(info);
+
+    auto* rangeBox = new QGroupBox("CALENDAR DATA", this);
+    auto* rf = new QFormLayout(rangeBox);
+    rf->setSpacing(6);
+    yearSpin_ = new QSpinBox(rangeBox); yearSpin_->setRange(1900, 2199); yearSpin_->setValue(defaultYear);
+    startMonthSpin_ = new QSpinBox(rangeBox); startMonthSpin_->setRange(1, 12); startMonthSpin_->setValue(std::clamp(defaultStartMonth, 1, 12));
+    monthCountCombo_ = new QComboBox(rangeBox);
+    monthCountCombo_->addItem("1 month", 1);
+    monthCountCombo_->addItem("2 months", 2);
+    monthCountCombo_->addItem("3 months", 3);
+    monthCountCombo_->addItem("4 months", 4);
+    monthCountCombo_->addItem("6 months", 6);
+    monthCountCombo_->addItem("12 months (Full Year)", 12);
+    int mi = monthCountCombo_->findData(defaultMonthCount);
+    monthCountCombo_->setCurrentIndex(mi >= 0 ? mi : 0);
+
+    layoutCombo_ = new QComboBox(rangeBox);
+    layoutCombo_->addItem("1 × 1 (Single Month)", "1x1");
+    layoutCombo_->addItem("2 × 1 (Two Columns)", "2x1");
+    layoutCombo_->addItem("3 × 1 (Quarter Strip)", "3x1");
+    layoutCombo_->addItem("2 × 2 (Four Months)", "2x2");
+    layoutCombo_->addItem("3 × 2 (Half Year)", "3x2");
+    layoutCombo_->addItem("4 × 3 (Annual Grid)", "4x3");
+
+    weekStartCombo_ = new QComboBox(rangeBox);
+    weekStartCombo_->addItems({"Sunday", "Monday"});
+
+    rowModeCombo_ = new QComboBox(rangeBox);
+    rowModeCombo_->addItem("Auto (5 or 6 rows)", "auto");
+    rowModeCombo_->addItem("Fixed 6 Rows", "fixed6");
+    rowModeCombo_->addItem("Compact 5-Row Wrap (24/31)", "compact5");
+
+    numeralCombo_ = new QComboBox(rangeBox);
+    numeralCombo_->addItems({"Latin (0-9)", "Meitei Mayek (꯰-꯹)", "Bengali (০-৯)", "Devanagari (०-९)"});
+
+    thabanScriptCombo_ = new QComboBox(rangeBox);
+    thabanScriptCombo_->addItems({"Meitei Mayek", "Bengali", "English"});
+
+    gridModeCombo_ = new QComboBox(rangeBox);
+    gridModeCombo_->addItem("Grid Boxes (Transparent, Hairline)", static_cast<int>(document::TableGridMode::GridBoxes));
+    gridModeCombo_->addItem("Horizontal Lines Only", static_cast<int>(document::TableGridMode::HorizontalLines));
+    gridModeCombo_->addItem("Borderless (Text Only)", static_cast<int>(document::TableGridMode::Borderless));
+
+    targetCombo_ = new QComboBox(rangeBox);
+    targetCombo_->addItem("Insert on Current Page", "current");
+    targetCombo_->addItem("Generate Across All Pages", "all");
+
+    auto* row1 = new QHBoxLayout();
+    row1->addWidget(yearSpin_);
+    row1->addWidget(new QLabel("Start Month:", rangeBox));
+    row1->addWidget(startMonthSpin_);
+    rf->addRow("Year:", row1);
+    rf->addRow("Months:", monthCountCombo_);
+    rf->addRow("Arrangement:", layoutCombo_);
+    rf->addRow("Week Start:", weekStartCombo_);
+    rf->addRow("Row Mode:", rowModeCombo_);
+    rf->addRow("Numerals:", numeralCombo_);
+    rf->addRow("Thaban Script:", thabanScriptCombo_);
+    rf->addRow("Grid Structure:", gridModeCombo_);
+    rf->addRow("Placement:", targetCombo_);
+    lay->addWidget(rangeBox);
+
+    auto syncLayoutForCount = [this]() {
+        int mc = monthCountCombo_->currentData().toInt();
+        QString key = "1x1";
+        if (mc == 2) key = "2x1";
+        else if (mc == 3) key = "3x1";
+        else if (mc == 4) key = "2x2";
+        else if (mc == 6) key = "3x2";
+        else if (mc >= 12) key = "4x3";
+        int idx = layoutCombo_->findData(key);
+        if (idx >= 0) layoutCombo_->setCurrentIndex(idx);
+    };
+    connect(monthCountCombo_, QOverload<int>::of(&QComboBox::currentIndexChanged), this, syncLayoutForCount);
+    syncLayoutForCount();
+
+    auto* incBox = new QGroupBox("DATA ELEMENTS TO GENERATE", this);
+    auto* ig = new QGridLayout(incBox);
+    ig->setSpacing(6);
+    chkMonthTitle_     = new QCheckBox("Month Header", incBox); chkMonthTitle_->setChecked(true);
+    chkBilingMonth_    = new QCheckBox("Bilingual Month / Lunar Range", incBox); chkBilingMonth_->setChecked(true);
+    chkWeekdayRow_     = new QCheckBox("Weekday Row", incBox); chkWeekdayRow_->setChecked(true);
+    chkBilingWeekdays_ = new QCheckBox("Bilingual Weekdays", incBox); chkBilingWeekdays_->setChecked(true);
+    chkDateNumbers_    = new QCheckBox("Date Numbers", incBox); chkDateNumbers_->setChecked(true);
+    chkCellBoxes_      = new QCheckBox("Cell Boxes / Rules", incBox); chkCellBoxes_->setChecked(true);
+    chkHolidays_       = new QCheckBox("Holidays (in cell)", incBox); chkHolidays_->setChecked(true);
+    chkThaban_         = new QCheckBox("Thaban Lunar Labels", incBox); chkThaban_->setChecked(true);
+    chkIsoWeeks_       = new QCheckBox("ISO Week Numbers", incBox); chkIsoWeeks_->setChecked(false);
+    chkAdjacentDates_  = new QCheckBox("Adjacent Month Dates", incBox); chkAdjacentDates_->setChecked(false);
+    chkLegend_         = new QCheckBox("Holiday Legend List", incBox); chkLegend_->setChecked(false);
+
+    ig->addWidget(chkMonthTitle_,     0, 0); ig->addWidget(chkBilingMonth_,    0, 1);
+    ig->addWidget(chkWeekdayRow_,     1, 0); ig->addWidget(chkBilingWeekdays_, 1, 1);
+    ig->addWidget(chkDateNumbers_,    2, 0); ig->addWidget(chkCellBoxes_,      2, 1);
+    ig->addWidget(chkHolidays_,       3, 0); ig->addWidget(chkThaban_,         3, 1);
+    ig->addWidget(chkIsoWeeks_,       4, 0); ig->addWidget(chkAdjacentDates_,  4, 1);
+    ig->addWidget(chkLegend_,         5, 0);
+    lay->addWidget(incBox);
+
+    auto* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, this);
+    buttons->button(QDialogButtonBox::Ok)->setText("Insert Table Layers");
+    connect(buttons, &QDialogButtonBox::accepted, this, &QDialog::accept);
+    connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);
+    lay->addWidget(buttons);
+}
+
+document::CalendarTableOptions InsertCalendarTableDialog::tableOptions() const {
+    document::CalendarTableOptions o;
+    o.monthCount = monthCountCombo_->currentData().toInt();
+    QString lk = layoutCombo_->currentData().toString();
+    if (lk == "2x1")      { o.cols = 2; o.rows = 1; }
+    else if (lk == "3x1") { o.cols = 3; o.rows = 1; }
+    else if (lk == "2x2") { o.cols = 2; o.rows = 2; }
+    else if (lk == "3x2") { o.cols = 3; o.rows = 2; }
+    else if (lk == "4x3") { o.cols = 4; o.rows = 3; }
+    else                  { o.cols = 1; o.rows = 1; }
+    o.gridMode = static_cast<document::TableGridMode>(gridModeCombo_->currentData().toInt());
+    o.includeMonthTitle = chkMonthTitle_->isChecked();
+    o.includeBilingualMonth = chkBilingMonth_->isChecked();
+    o.includeWeekdayRow = chkWeekdayRow_->isChecked();
+    o.includeBilingualWeekdays = chkBilingWeekdays_->isChecked();
+    o.includeDateNumbers = chkDateNumbers_->isChecked();
+    o.includeCellBoxes = chkCellBoxes_->isChecked();
+    o.includeHolidays = chkHolidays_->isChecked();
+    o.includeThaban = chkThaban_->isChecked();
+    o.includeIsoWeeks = chkIsoWeeks_->isChecked();
+    o.includeAdjacentDates = chkAdjacentDates_->isChecked();
+    o.includeLegend = chkLegend_->isChecked();
+    o.numeralScript = static_cast<localization::NumeralScript>(numeralCombo_->currentIndex());
+    int ti = thabanScriptCombo_->currentIndex();
+    o.thabanScript = (ti == 0) ? localization::LocaleId::MniMtei
+                               : (ti == 1 ? localization::LocaleId::MniBeng : localization::LocaleId::En);
+    o.secondaryWeekdayLocale = (ti == 0) ? localization::LocaleId::MniMtei : localization::LocaleId::MniBeng;
+    return o;
+}
+
+int InsertCalendarTableDialog::startYear() const { return yearSpin_->value(); }
+int InsertCalendarTableDialog::startMonth() const { return startMonthSpin_->value(); }
+calendar::WeekStart InsertCalendarTableDialog::weekStart() const {
+    return weekStartCombo_->currentIndex() == 1 ? calendar::WeekStart::Monday : calendar::WeekStart::Sunday;
+}
+bool InsertCalendarTableDialog::fixedSixRows() const {
+    return rowModeCombo_->currentData().toString() == "fixed6";
+}
+bool InsertCalendarTableDialog::compactFiveRowWrap() const {
+    return rowModeCombo_->currentData().toString() == "compact5";
+}
+bool InsertCalendarTableDialog::applyAllPages() const {
+    return targetCombo_->currentData().toString() == "all";
 }
 
 } // namespace omega::ui

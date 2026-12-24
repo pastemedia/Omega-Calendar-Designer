@@ -87,6 +87,14 @@ struct ApprovalRecord {
     std::string timestampIso;
 };
 
+struct NamedTextStyle {
+    std::string id;
+    std::string name;
+    std::string fontFamily = "Noto Sans";
+    Color fill;
+    std::map<std::string, std::string> props;
+};
+
 struct Document {
     std::string documentId;
     std::string title;
@@ -100,6 +108,7 @@ struct Document {
     bool thabanRequired = false;
     std::vector<Page> masterPages;
     std::vector<Page> pages;
+    std::vector<NamedTextStyle> textStyles;
     // Keyed by ISO date "YYYY-MM-DD" for date-specific style overrides across regeneration
     std::map<std::string, std::map<std::string, std::string>> dateStyleOverrides;
     std::map<std::string, std::string> assets; // logical path -> raw bytes
@@ -109,6 +118,12 @@ struct Document {
         approval.approved = false;
         approval.proofHash.clear();
     }
+
+    const NamedTextStyle* findTextStyle(const std::string& styleId) const;
+    NamedTextStyle* findTextStyleMut(const std::string& styleId);
+    bool applyTextStyle(DocObject& obj, const std::string& styleId) const;
+    int redefineTextStyleFromObject(const std::string& styleId, const DocObject& srcObj);
+    static void recordStyleOverride(DocObject& obj, const std::string& propKey);
 
     core::JsonValue toJson() const;
     static std::optional<Document> fromJson(const core::JsonValue& json, std::string& errorOut);

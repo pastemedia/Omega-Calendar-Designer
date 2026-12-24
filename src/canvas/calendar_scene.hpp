@@ -77,7 +77,9 @@ public:
 
     QString selectedObjectId() const { return selectedObjectId_; }
     QStringList selectedObjectIds() const;
+    bool lastTextCreateWasPoint() const { return lastTextCreateWasPoint_; }
     void selectObjectById(const QString& id);
+    void selectObjectsByIds(const QStringList& ids);
     void selectAllObjects();
     void clearSelectionAndModes();
     void exitCropMode();
@@ -101,6 +103,7 @@ signals:
     void objectMoved(const QString& objectId, int64_t newXUm, int64_t newYUm);
     void objectsMoved(const QStringList& ids, const QList<QPointF>& newPositionsMm);
     void objectResized(const QString& objectId, int64_t newXUm, int64_t newYUm, int64_t newWUm, int64_t newHUm);
+    void objectsResized(const QStringList& ids, const QList<QRectF>& newBoundsMm, double scaleFactor);
     void objectRotated(const QString& objectId, double angleDeg);
     void objectClonedTo(const QString& srcId, int64_t newXUm, int64_t newYUm);
     void objectTextEdited(const QString& objectId, const QString& newText);
@@ -142,6 +145,8 @@ private:
 
     CanvasTool activeTool_ = CanvasTool::Select;
     QString selectedObjectId_;
+    QStringList selectedObjectIds_;
+    bool lastTextCreateWasPoint_ = false;
     QString activeSubPartObjId_;
     QString activeSubPartKey_;
     bool draggingCreate_ = false;
@@ -170,6 +175,7 @@ private:
     HandleId activeHandle_ = HandleId::None;
     QGraphicsItem* resizeTarget_ = nullptr;
     QRectF resizeStartRect_;
+    QHash<QString, QRectF> multiResizeStartRects_;
     double resizeStartRotDeg_ = 0.0;
     double currentRotAngleDeg_ = 0.0;
     bool resizing_ = false;
@@ -196,6 +202,7 @@ private:
     QHash<QString, std::array<int, 4>> imageCrops_;
     QHash<QString, bool> imageHasAsset_;
     QHash<QString, double> objectRotations_;
+    QHash<QString, QString> objectGroups_;
 
     // Smart alignment guides & live geometry HUD
     QVector<class QGraphicsLineItem*> smartGuideLines_;

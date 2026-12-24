@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.24)
 
 project(OmegaCalendarStudio
-    VERSION 1.4.0
+    VERSION 2.0.0
     DESCRIPTION "Offline-first desktop calendar designer and print production studio"
     LANGUAGES CXX
 )
@@ -15,6 +15,20 @@ option(OMEGA_BUILD_TESTS "Build the unit and acceptance test suite" ON)
 
 find_package(SQLite3 REQUIRED)
 find_package(ZLIB REQUIRED)
+
+# Optional HarfBuzz shaping for accurate GSUB/GPOS Indic & Meitei Mayek PDF export
+find_package(harfbuzz CONFIG QUIET)
+if(harfbuzz_FOUND)
+    set(OMEGA_HARFBUZZ_TARGET harfbuzz::harfbuzz)
+else()
+    find_package(PkgConfig QUIET)
+    if(PkgConfig_FOUND)
+        pkg_check_modules(HARFBUZZ QUIET IMPORTED_TARGET harfbuzz)
+        if(HARFBUZZ_FOUND)
+            set(OMEGA_HARFBUZZ_TARGET PkgConfig::HARFBUZZ)
+        endif()
+    endif()
+endif()
 
 function(omega_enable_warnings target_name)
     if(MSVC)
@@ -36,6 +50,7 @@ add_library(omega_core STATIC
     src/datasets/csv_parser.cpp
     src/datasets/dataset_service.cpp
     src/document/document_model.cpp
+    src/document/calendar_table_generator.cpp
     src/document/template_factory.cpp
     src/document/ocal_archive.cpp
     src/export/svg_exporter.cpp
@@ -55,6 +70,14 @@ target_link_libraries(omega_core PUBLIC
     SQLite::SQLite3
     ZLIB::ZLIB
 )
+
+if(DEFINED OMEGA_HARFBUZZ_TARGET)
+    target_link_libraries(omega_core PUBLIC ${OMEGA_HARFBUZZ_TARGET})
+    target_compile_definitions(omega_core PUBLIC OMEGA_HAS_HARFBUZZ=1)
+    message(STATUS "HarfBuzz enabled for PDF Indic/Meitei shaping: ${OMEGA_HARFBUZZ_TARGET}")
+else()
+    message(STATUS "HarfBuzz not found — falling back to built-in Bengali visual ordering")
+endif()
 
 omega_enable_warnings(omega_core)
 

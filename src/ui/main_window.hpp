@@ -4,6 +4,7 @@
 #include "canvas/calendar_scene.hpp"
 #include "core/cmyk_palettes.hpp"
 #include "datasets/dataset_service.hpp"
+#include "document/calendar_table_generator.hpp"
 #include "document/document_model.hpp"
 #include "localization/locale.hpp"
 #include "ui/commands.hpp"
@@ -24,6 +25,7 @@ class QGroupBox;
 class QLabel;
 class QLineEdit;
 class QListWidget;
+class QMenu;
 class QPlainTextEdit;
 class QPushButton;
 class QSlider;
@@ -33,6 +35,7 @@ class QTabWidget;
 class QTimer;
 class QToolBar;
 class QToolButton;
+class QTreeWidget;
 
 namespace omega::ui {
 
@@ -84,6 +87,22 @@ public:
     void toggleTextSuperSub(int mode);
     void copySelectedTextStyle();
     void pasteSelectedTextStyle();
+    void openInsertCalendarTableDialog(int64_t xUm = -1, int64_t yUm = -1, int64_t wUm = -1, int64_t hUm = -1);
+    void insertCalendarTableOnCurrentPage(const document::CalendarTableOptions& opts, bool replaceSameTable = false);
+    void explodeSelectedLegacyObject();
+    void groupSelectedObjects();
+    void ungroupSelectedObjects();
+    void selectTableSubset(const QString& mode);
+    void openCalendarDataTab() { openCalendarTab(); }
+    void setSelectedTextMode(const QString& mode);
+    void setSelectedWritingMode(const QString& mode);
+    void setTextPathMode(const QString& mode, int offsetPct);
+    bool fitSelectedTextToFrame();
+    void saveSelectionAsTextStyle(const QString& styleName = "");
+    void applyTextStyleById(const QString& styleId);
+    void redefineSelectedTextStyle();
+    void detachSelectedTextStyle();
+    void openPreflightAuditDialog();
 
 protected:
     void showEvent(QShowEvent* event) override;
@@ -103,6 +122,14 @@ private:
     bool activeTextSubSelection(QString& oidOut, int& selStartOut, int& selLenOut, int& totalLenOut, bool& fromPropBoxOut);
     void applyFillColorToSelected(const document::Color& c);
     void pickColorForSelected();
+    void toggleShapeFill(bool hasFill);
+    void toggleShapeStroke(bool hasStroke);
+    void pickShapeStrokeColor();
+    void setShapeStrokeWidthMm(double mm);
+    void populateSelectMenu(QMenu* menu);
+    void generateTablesAcrossAllPages();
+    void refreshTableDataPreserveStyles();
+    document::CalendarTableOptions currentTableTabOptions() const;
     void pickCalPartColor(bool secondary);
     void pickCalHeaderAccentColor();
     void setCalPartAlign(const QString& align);
@@ -162,6 +189,7 @@ private:
     void updateStatusBar();
 
     document::DocObject* findSelectedObject();
+    std::vector<document::DocObject*> findSelectedObjects();
 
     document::Document doc_;
     calendar::CalendarModel calendar_;
@@ -252,17 +280,25 @@ private:
     QComboBox* ctxWarp_ = nullptr;
     QToolButton* ctxOutline_ = nullptr;
     QToolButton* ctxShadow_ = nullptr;
+    QLabel* ctxTextCountLbl_ = nullptr;
+    QToolButton* ctxTextSelectBtn_ = nullptr;
     // Context 2: Image
     QToolButton* ctxCropBtn_ = nullptr;
     QComboBox* ctxClipShape_ = nullptr;
     QComboBox* ctxGradMode_ = nullptr;
     QSpinBox* ctxImgOpacity_ = nullptr;
     // Context 3: Shape
+    QCheckBox* ctxShapeFillChk_ = nullptr;
     QPushButton* ctxShapeColor_ = nullptr;
+    QCheckBox* ctxShapeStrokeChk_ = nullptr;
+    QPushButton* ctxShapeStrokeColor_ = nullptr;
+    QDoubleSpinBox* ctxShapeStrokeWidth_ = nullptr;
     QComboBox* ctxShapeVariant_ = nullptr;
     QSpinBox* ctxShapeOpacity_ = nullptr;
     QToolButton* ctxShapeLock_ = nullptr;
-    // Context 4: Calendar / Legend
+    QLabel* ctxShapeCountLbl_ = nullptr;
+    QToolButton* ctxShapeSelectBtn_ = nullptr;
+    // Context 4: Calendar / Legend (legacy)
     QComboBox* ctxCalPart_ = nullptr;
     QComboBox* ctxCalFont_ = nullptr;
     QComboBox* ctxCalFontSize_ = nullptr;
@@ -276,7 +312,8 @@ private:
 
     // Right dock — contextual Properties cards
     QListWidget* pagesList_ = nullptr;
-    QListWidget* layersList_ = nullptr;
+    QTreeWidget* layersTree_ = nullptr;
+    QLineEdit* layerFilterEdit_ = nullptr;
     QLabel* selLabel_ = nullptr;
     QLabel* selIconLabel_ = nullptr;
     QPushButton* selDupBtn_ = nullptr;
@@ -304,6 +341,7 @@ private:
     QLabel* propOpacityLbl_ = nullptr;
 
     // Text card controls
+    QLabel* propTextContentLbl_ = nullptr;
     QPlainTextEdit* propText_ = nullptr;
     QComboBox* propFont_ = nullptr;
     QComboBox* propFontSize_ = nullptr;
@@ -337,22 +375,36 @@ private:
     QCheckBox* propTextBg_ = nullptr;
     QPushButton* propTextBgColorBtn_ = nullptr;
     QPushButton* propTextColorBtn_ = nullptr;
+    QComboBox* propTextStyleCombo_ = nullptr;
+    QToolButton* propPointModeBtn_ = nullptr;
+    QToolButton* propParaModeBtn_ = nullptr;
+    QToolButton* propHorizBtn_ = nullptr;
+    QToolButton* propVertBtn_ = nullptr;
+    QComboBox* propTextPathMode_ = nullptr;
+    QSpinBox* propTextPathOffset_ = nullptr;
+    QCheckBox* propKOnlyBlack_ = nullptr;
     QDoubleSpinBox* propTxtX_ = nullptr;
     QDoubleSpinBox* propTxtY_ = nullptr;
     QDoubleSpinBox* propTxtRot_ = nullptr;
+    void refreshTextStyleCombo(const document::DocObject* obj = nullptr);
+    void expandPointTextBounds(document::DocObject& obj);
     bool hasCopiedTextStyle_ = false;
     std::string copiedFontFamily_;
     document::Color copiedTextFill_{document::ColorSpace::RGB, 0, 0, 0, 0, "", 15, 23, 42, 1.0};
     std::map<std::string, std::string> copiedTextMeta_;
 
     // Shape card controls
+    QCheckBox* propShapeFillChk_ = nullptr;
     QPushButton* propShapeColorBtn_ = nullptr;
+    QCheckBox* propShapeStrokeChk_ = nullptr;
+    QPushButton* propShapeStrokeColorBtn_ = nullptr;
+    QDoubleSpinBox* propShapeStrokeWidth_ = nullptr;
     QLabel* propShapeVariantLbl_ = nullptr;
     QComboBox* propShapeVariant_ = nullptr;
     QLabel* propCornerRadLbl_ = nullptr;
     QDoubleSpinBox* propCornerRadius_ = nullptr;
 
-    // Calendar / Legend typography card controls
+    // Calendar / Legend typography card controls (legacy)
     QComboBox* propCalPart_ = nullptr;
     QComboBox* propCalFont_ = nullptr;
     QComboBox* propCalFontSize_ = nullptr;
@@ -396,7 +448,7 @@ private:
     QSlider* layerOpacitySlider_ = nullptr;
     QLabel* layerOpacityLbl_ = nullptr;
 
-    // Calendar tab controls
+    // Calendar Data tab controls (data generation only)
     QSpinBox* calYear_ = nullptr;
     QSpinBox* calStartMonth_ = nullptr;
     QSpinBox* calCount_ = nullptr;
@@ -410,18 +462,29 @@ private:
     QCheckBox* calShowHol_ = nullptr;
     QCheckBox* calShowThaban_ = nullptr;
     QCheckBox* calShowAdjacent_ = nullptr;
+    QComboBox* tblGridMode_ = nullptr;
+    QComboBox* tblLayout_ = nullptr;
+    QCheckBox* tblChkMonthTitle_ = nullptr;
+    QCheckBox* tblChkBilingMonth_ = nullptr;
+    QCheckBox* tblChkWeekday_ = nullptr;
+    QCheckBox* tblChkDateNum_ = nullptr;
+    QCheckBox* tblChkCellBoxes_ = nullptr;
+    QCheckBox* tblChkLegend_ = nullptr;
+    QLabel* calHolCountLbl_ = nullptr;
+    QLabel* calThabanCountLbl_ = nullptr;
 
-    // CMYK Soft-Proof & Print Color Themes
+    // CMYK Soft-Proof & Canvas Print Swatches
     color::Fogra39Lut fograLut_;
     bool softProofCmyk_ = false;
     QAction* softProofAct_ = nullptr;
+    QCheckBox* gdSoftProofChk_ = nullptr;
     QComboBox* themeGroup_ = nullptr;
     QComboBox* themePalette_ = nullptr;
     std::array<QLabel*, 6> themeSwatchChips_{};
     QLabel* themeContrastLbl_ = nullptr;
     std::vector<color::PrintPalette> currentThemePalettes_;
 
-    // Insert/Guides tab controls
+    // Canvas/Guides tab controls
     QCheckBox* gdGridChk_ = nullptr;
     QDoubleSpinBox* gdStep_ = nullptr;
     QSpinBox* gdCols_ = nullptr;

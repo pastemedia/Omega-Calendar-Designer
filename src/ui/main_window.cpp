@@ -9,6 +9,7 @@
 #include "export/svg_exporter.hpp"
 #include "localization/mayek_script.hpp"
 #include "preflight/preflight_service.hpp"
+#include "typography/text_shaper.hpp"
 #include "ui/commands.hpp"
 #include "ui/dialogs.hpp"
 #include "ui/icons.hpp"
@@ -29,12 +30,14 @@
 #include <QFileDialog>
 #include <QFileInfo>
 #include <QFontDatabase>
+#include <QInputDialog>
 #include <QFormLayout>
 #include <QGraphicsItem>
 #include <QGraphicsView>
 #include <QGridLayout>
 #include <QGroupBox>
 #include <QHBoxLayout>
+#include <QHeaderView>
 #include <QImage>
 #include <QKeyEvent>
 #include <QKeySequence>
@@ -60,6 +63,7 @@
 #include <QTimer>
 #include <QToolBar>
 #include <QToolButton>
+#include <QTreeWidget>
 #include <QVBoxLayout>
 #include <algorithm>
 #include <cmath>
@@ -274,11 +278,44 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
     std::string dbErr;
     db_.open(":memory:", dbErr);
 
-    doc_ = document::TemplateFactory::createDocument(
-        "wall-monthly-a3-classic", "2027 Manipur Wall Calendar", 2027, 1, 12
-    );
     calendar_ = calendar::CalendarService::generate({2027, 1, 12}, {});
     loadBundledManipur2027Datasets();
+    {
+        document::BlankDocumentOptions bo;
+        bo.title = "2027 Calendar Design";
+        bo.productType = document::ProductType::Wall;
+        bo.trimWidthMm = 297.0;
+        bo.trimHeightMm = 420.0;
+        bo.bleedMm = 3.0;
+        bo.safeMarginMm = 10.0;
+        bo.calendarPages = 12;
+        bo.includeFrontCover = false;
+        bo.includeBackCover = false;
+        bo.autoInsertTables = true;
+        bo.tableOptions.gridMode = document::TableGridMode::GridBoxes;
+        bo.tableOptions.includeMonthTitle = true;
+        bo.tableOptions.includeBilingualMonth = true;
+        bo.tableOptions.includeWeekdayRow = true;
+        bo.tableOptions.includeBilingualWeekdays = true;
+        bo.tableOptions.includeDateNumbers = true;
+        bo.tableOptions.includeCellBoxes = true;
+        bo.tableOptions.includeHolidays = true;
+        bo.tableOptions.includeThaban = true;
+        bo.tableOptions.includeAdjacentDates = false;
+        bo.tableOptions.numeralScript = numeralScript_;
+        bo.tableOptions.thabanScript = thabanScript_;
+        bo.tableOptions.secondaryWeekdayLocale = secondaryWeekdayLocale_;
+        bo.tableOptions.primaryDict = dict_;
+        std::string savedHolCsv = doc_.holidayCsv;
+        std::string savedHolHash = doc_.holidayDatasetHash;
+        std::string savedThCsv = doc_.thabanCsv;
+        std::string savedThHash = doc_.thabanDatasetHash;
+        doc_ = document::CalendarTableGenerator::createBlankDocument(bo, calendar_);
+        doc_.holidayCsv = std::move(savedHolCsv);
+        doc_.holidayDatasetHash = std::move(savedHolHash);
+        doc_.thabanCsv = std::move(savedThCsv);
+        doc_.thabanDatasetHash = std::move(savedThHash);
+    }
     loadFogra39Lut();
 
     auto* autosave = new QTimer(this);
@@ -427,6 +464,32 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
                 refreshCanvas();
                 syncPropertiesPanel(id);
             });
+    connect(scene_, &canvas::CalendarScene::objectsResized, this,
+            [this](const QStringList& ids, const QList<QRectF>& newBoundsMm, double scaleFactor) {
+                if (currentPageIndex_ >= doc_.pages.size() || ids.size() != newBoundsMm.size()) return;
+                auto before = DocumentLayoutSnapshot::capture(doc_);
+                for (int i = 0; i < ids.size(); ++i) {
+                    std::string target = ids[i].toStdString();
+                    for (auto& o : doc_.pages[currentPageIndex_].objects) {
+                        if (o.id == target && !o.locked) {
+                            const QRectF& r = newBoundsMm[i];
+                            o.bounds = {document::mmToUm(r.x()), document::mmToUm(r.y()),
+                                        document::mmToUm(r.width()), document::mmToUm(r.height())};
+                            if ((o.kind == document::ObjectKind::Text || o.kind == document::ObjectKind::VariableText) &&
+                                std::abs(scaleFactor - 1.0) > 0.02) {
+                                double curPt = effectiveTextFontSizePt(o);
+                                double nextPt = std::clamp(curPt * scaleFactor, 4.0, 200.0);
+                                o.metadata["fontSizePt"] = QString::number(nextPt, 'f', 1).toStdString();
+                            }
+                            break;
+                        }
+                    }
+                }
+                doc_.invalidateApproval();
+                pushDocMutation("Resize Selection", before);
+                refreshCanvas();
+                if (!ids.isEmpty()) syncPropertiesPanel(ids.first());
+            });
     connect(scene_, &canvas::CalendarScene::objectRotated, this,
             [this](const QString& id, double angleDeg) {
                 if (currentPageIndex_ >= doc_.pages.size()) return;
@@ -473,6 +536,9 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
                 for (auto& o : doc_.pages[currentPageIndex_].objects) {
                     if (QString::fromStdString(o.id) == id) {
                         o.text = newText.toStdString();
+                        if (parseMetaStrSafe(o, "textMode", "paragraph") == "point") {
+                            expandPointTextBounds(o);
+                        }
                         break;
                     }
                 }
@@ -505,15 +571,30 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
                 QMenu menu(this);
                 bool isImage = false;
                 bool isText = false;
+                bool isLegacyCal = false;
+                bool hasTableId = false;
                 if (currentPageIndex_ < doc_.pages.size()) {
                     for (const auto& o : doc_.pages[currentPageIndex_].objects) {
                         if (QString::fromStdString(o.id) == id) {
                             isImage = (o.kind == document::ObjectKind::Image);
                             isText = (o.kind == document::ObjectKind::Text ||
                                       o.kind == document::ObjectKind::VariableText);
+                            isLegacyCal = (o.kind == document::ObjectKind::CalendarGrid ||
+                                           o.kind == document::ObjectKind::Legend);
+                            hasTableId = (o.metadata.find("tableId") != o.metadata.end() &&
+                                          !o.metadata.at("tableId").empty());
                             break;
                         }
                     }
+                }
+                if (isLegacyCal) {
+                    menu.addAction("Explode to Editable Layers", this, &MainWindow::explodeSelectedLegacyObject);
+                    menu.addSeparator();
+                }
+                if (hasTableId || (scene_ && scene_->selectedObjectIds().size() >= 2)) {
+                    auto* selSub = menu.addMenu("Select");
+                    populateSelectMenu(selSub);
+                    menu.addSeparator();
                 }
                 if (isText) {
                     menu.addAction("Edit Text on Canvas", this, [this, id]() {
@@ -528,6 +609,9 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
                     menu.addAction("Crop / Pan Inside Image\tC", this, [this]() { selectTool(canvas::CanvasTool::Crop); });
                     menu.addSeparator();
                 }
+                menu.addAction("Group\tCtrl+G", this, &MainWindow::groupSelectedObjects);
+                menu.addAction("Ungroup\tCtrl+Shift+G", this, &MainWindow::ungroupSelectedObjects);
+                menu.addSeparator();
                 menu.addAction("Copy\tCtrl+C", this, &MainWindow::copySelected);
                 menu.addAction("Paste\tCtrl+V", this, &MainWindow::pasteClipboard);
                 menu.addAction("Duplicate\tCtrl+J", this, &MainWindow::duplicateSelectedObject);
@@ -550,7 +634,7 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
                 if (tool == canvas::CanvasTool::Rect) insertObject(document::ObjectKind::Rect, x, y, w, h);
                 else if (tool == canvas::CanvasTool::Ellipse) insertObject(document::ObjectKind::Ellipse, x, y, w, h);
                 else if (tool == canvas::CanvasTool::Text) insertObject(document::ObjectKind::Text, x, y, w, h);
-                else if (tool == canvas::CanvasTool::CalendarGrid) insertObject(document::ObjectKind::CalendarGrid, x, y, w, h);
+                else if (tool == canvas::CanvasTool::CalendarGrid) openInsertCalendarTableDialog(x, y, w, h);
                 else if (tool == canvas::CanvasTool::Image) insertImageFromDisk(x, y, w, h);
             });
 
@@ -569,7 +653,7 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
 
 void MainWindow::setupMenus() {
     auto* fileMenu = menuBar()->addMenu("&File");
-    fileMenu->addAction("New Calendar Project…", QKeySequence::New, this, &MainWindow::openNewProjectDialog);
+    fileMenu->addAction("New Document…", QKeySequence::New, this, &MainWindow::openNewProjectDialog);
     fileMenu->addAction("Open .ocal Project…", QKeySequence::Open, this, [this]() { loadOcal(); });
     fileMenu->addAction("Save .ocal", QKeySequence::Save, this, [this]() { saveOcal(currentFilePath_); });
     fileMenu->addAction("Save .ocal As…", QKeySequence::SaveAs, this, [this]() { saveOcal(""); });
@@ -597,6 +681,8 @@ void MainWindow::setupMenus() {
     editMenu->addAction("Delete Selected\tDel", this, &MainWindow::deleteSelectedObject);
 
     auto* layerMenu = menuBar()->addMenu("&Layer");
+    layerMenu->addAction("Insert Calendar Table…", this, [this]() { openInsertCalendarTableDialog(); });
+    layerMenu->addSeparator();
     layerMenu->addAction("Insert Rectangle", this, [this]() {
         insertObject(document::ObjectKind::Rect, document::mmToUm(20), document::mmToUm(30), document::mmToUm(80), document::mmToUm(40));
     });
@@ -609,9 +695,10 @@ void MainWindow::setupMenus() {
     layerMenu->addAction("Insert Image…", this, [this]() {
         insertImageFromDisk(document::mmToUm(20), document::mmToUm(40), document::mmToUm(120), document::mmToUm(80));
     });
-    layerMenu->addAction("Insert Holiday Legend", this, [this]() {
-        insertObject(document::ObjectKind::Legend, document::mmToUm(10), document::mmToUm(320), document::mmToUm(120), document::mmToUm(40));
-    });
+    layerMenu->addSeparator();
+    layerMenu->addAction("Group Selected\tCtrl+G", this, &MainWindow::groupSelectedObjects);
+    layerMenu->addAction("Ungroup Selected\tCtrl+Shift+G", this, &MainWindow::ungroupSelectedObjects);
+    layerMenu->addAction("Explode Legacy Calendar Grid", this, &MainWindow::explodeSelectedLegacyObject);
     layerMenu->addSeparator();
     layerMenu->addAction("Bring Forward", QKeySequence(Qt::CTRL | Qt::Key_BracketRight), this, [this]() { stepLayerOrder(1); });
     layerMenu->addAction("Send Backward", QKeySequence(Qt::CTRL | Qt::Key_BracketLeft), this, [this]() { stepLayerOrder(-1); });
@@ -634,6 +721,11 @@ void MainWindow::setupMenus() {
     typeMenu->addAction("Align Left", QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_L), this, [this]() { setTextAlign("left"); });
     typeMenu->addAction("Align Center", QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_C), this, [this]() { setTextAlign("center"); });
     typeMenu->addAction("Align Right", QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_R), this, [this]() { setTextAlign("right"); });
+    typeMenu->addSeparator();
+    typeMenu->addAction("Convert to Point Text", this, [this]() { setSelectedTextMode("point"); });
+    typeMenu->addAction("Convert to Paragraph Text", this, [this]() { setSelectedTextMode("paragraph"); });
+    typeMenu->addAction("Fit Text to Frame", this, [this]() { fitSelectedTextToFrame(); });
+    typeMenu->addAction("Redefine Linked Style Across Document", this, &MainWindow::redefineSelectedTextStyle);
     typeMenu->addSeparator();
     auto* scriptMenu = typeMenu->addMenu("Script Converter (MayekScript)");
     scriptMenu->addAction("Convert Selected: Bengali → Meitei Mayek", this, [this]() { convertSelectedTextScript("mayek"); });
@@ -687,7 +779,7 @@ void MainWindow::setupMenus() {
     });
     viewMenu->addAction("Focus Layers Panel", QKeySequence(Qt::Key_F7), this, [this]() {
         if (rightDock_) { rightDock_->show(); rightDock_->raise(); }
-        if (layersList_) layersList_->setFocus();
+        if (layersTree_) layersTree_->setFocus();
     });
     viewMenu->addAction("Hide / Show Panels\tTab", this, &MainWindow::togglePanels);
     viewMenu->addSeparator();
@@ -696,11 +788,7 @@ void MainWindow::setupMenus() {
     auto* prodMenu = menuBar()->addMenu("&Production");
     prodMenu->addAction("Print Proof & 2-Up Preview…", this, &MainWindow::openPrintProofDialog);
     prodMenu->addAction("Print Studio & Prepress…", this, &MainWindow::openPrintStudio);
-    prodMenu->addAction("Quick Preflight Audit", this, [this]() {
-        auto rep = preflight::PreflightService::check(doc_, calendar_);
-        QMessageBox::information(this, "Preflight Audit",
-            QString("Blocking errors: %1\nWarnings: %2").arg(rep.errorCount()).arg(rep.warningCount()));
-    });
+    prodMenu->addAction("Quick Preflight Audit…", this, &MainWindow::openPreflightAuditDialog);
 
     auto* helpMenu = menuBar()->addMenu("&Help");
     helpMenu->addAction("Keyboard Shortcuts…", QKeySequence(Qt::Key_F1), this, &MainWindow::openShortcutsDialog);
@@ -737,7 +825,7 @@ void MainWindow::setupToolRail() {
     addTool("ellipse",   "Ellipse / Badge Tool (E)", canvas::CanvasTool::Ellipse);
     addTool("image",     "Image Frame Tool (I)", canvas::CanvasTool::Image);
     addTool("crop",      "Crop / Pan Inside Image (C)", canvas::CanvasTool::Crop);
-    addTool("grid",      "Calendar Grid Tool (G)", canvas::CanvasTool::CalendarGrid);
+    addTool("grid",      "Insert Calendar Table Tool (G) — drag to place editable calendar table", canvas::CanvasTool::CalendarGrid);
     toolsBar_->addSeparator();
     addTool("hand",      "Hand / Pan Canvas (H or hold Space)", canvas::CanvasTool::Hand);
     addTool("zoom_tool", "Zoom Tool — click to zoom in, Alt+click out (Z)", canvas::CanvasTool::Zoom);
@@ -838,6 +926,12 @@ void MainWindow::setupOptionsBar() {
         l->addWidget(ctxGridToggle_);
         l->addWidget(ctxBleedToggle_);
         l->addSpacing(8);
+        auto* insTblBtn = new QToolButton(p0);
+        insTblBtn->setIcon(makeIcon("grid", ic, 15));
+        insTblBtn->setText("+ Insert Table…");
+        insTblBtn->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+        insTblBtn->setToolTip("Insert editable calendar data table (G)");
+        connect(insTblBtn, &QToolButton::clicked, this, [this]() { openInsertCalendarTableDialog(); });
         auto* holBtn = new QToolButton(p0);
         holBtn->setIcon(makeIcon("holidays", ic, 15));
         holBtn->setText("Holidays");
@@ -853,6 +947,7 @@ void MainWindow::setupOptionsBar() {
         batBtn->setText("Batch");
         batBtn->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
         connect(batBtn, &QToolButton::clicked, this, &MainWindow::openBatchDialog);
+        l->addWidget(insTblBtn);
         l->addWidget(holBtn);
         l->addWidget(thBtn);
         l->addWidget(batBtn);
@@ -1052,6 +1147,20 @@ void MainWindow::setupOptionsBar() {
             syncPropertiesPanel(QString::fromStdString(obj->id));
         });
 
+        ctxTextCountLbl_ = new QLabel(p1);
+        ctxTextCountLbl_->setStyleSheet("color: #60a5fa; font-weight: 700; font-size: 11px; padding: 0 3px;");
+        ctxTextCountLbl_->setVisible(false);
+        ctxTextSelectBtn_ = new QToolButton(p1);
+        ctxTextSelectBtn_->setObjectName("ctxToggle");
+        ctxTextSelectBtn_->setText("Select ▾");
+        ctxTextSelectBtn_->setPopupMode(QToolButton::InstantPopup);
+        ctxTextSelectBtn_->setFocusPolicy(Qt::NoFocus);
+        ctxTextSelectBtn_->setToolTip("Select related calendar table elements (all dates, Sundays, holidays, weekdays…)");
+        auto* txtSelMenu = new QMenu(ctxTextSelectBtn_);
+        connect(txtSelMenu, &QMenu::aboutToShow, this, [this, txtSelMenu]() { populateSelectMenu(txtSelMenu); });
+        ctxTextSelectBtn_->setMenu(txtSelMenu);
+
+        l->addWidget(ctxTextCountLbl_);
         l->addWidget(ctxFont_);
         l->addWidget(decBtn);
         l->addWidget(ctxFontSize_);
@@ -1069,6 +1178,7 @@ void MainWindow::setupOptionsBar() {
         l->addWidget(ctxWarp_);
         l->addWidget(ctxOutline_);
         l->addWidget(ctxShadow_);
+        l->addWidget(ctxTextSelectBtn_);
         l->addStretch(1);
     }
 
@@ -1141,71 +1251,101 @@ void MainWindow::setupOptionsBar() {
         l->addStretch(1);
     }
 
-    // Index 3: Shape (Rect / Ellipse)
+    // Index 3: Shape (Rect / Ellipse) — Single & Multi-Selection
     {
         QHBoxLayout* l = nullptr;
         auto* p3 = makeCtxPage(l);
+        ctxShapeCountLbl_ = new QLabel(p3);
+        ctxShapeCountLbl_->setStyleSheet("color: #60a5fa; font-weight: 700; font-size: 11px; padding: 0 3px;");
+        ctxShapeCountLbl_->setVisible(false);
+
+        ctxShapeFillChk_ = new QCheckBox("Fill", p3);
+        ctxShapeFillChk_->setToolTip("Toggle shape fill (transparent when unchecked)");
+        connect(ctxShapeFillChk_, &QCheckBox::toggled, this, [this](bool v) {
+            if (!updatingProps_) toggleShapeFill(v);
+        });
         ctxShapeColor_ = new QPushButton(p3);
         ctxShapeColor_->setObjectName("swatchChip");
-        ctxShapeColor_->setFixedSize(26, 22);
+        ctxShapeColor_->setFixedSize(24, 22);
         ctxShapeColor_->setToolTip("Fill Color");
         connect(ctxShapeColor_, &QPushButton::clicked, this, &MainWindow::pickColorForSelected);
 
+        ctxShapeStrokeChk_ = new QCheckBox("Stroke", p3);
+        ctxShapeStrokeChk_->setToolTip("Toggle shape border / stroke");
+        connect(ctxShapeStrokeChk_, &QCheckBox::toggled, this, [this](bool v) {
+            if (!updatingProps_) toggleShapeStroke(v);
+        });
+        ctxShapeStrokeColor_ = new QPushButton(p3);
+        ctxShapeStrokeColor_->setObjectName("swatchChip");
+        ctxShapeStrokeColor_->setFixedSize(24, 22);
+        ctxShapeStrokeColor_->setToolTip("Stroke / Border Color");
+        connect(ctxShapeStrokeColor_, &QPushButton::clicked, this, &MainWindow::pickShapeStrokeColor);
+        ctxShapeStrokeWidth_ = new QDoubleSpinBox(p3);
+        ctxShapeStrokeWidth_->setRange(0.1, 10.0);
+        ctxShapeStrokeWidth_->setSingleStep(0.1);
+        ctxShapeStrokeWidth_->setDecimals(2);
+        ctxShapeStrokeWidth_->setSuffix(" mm");
+        ctxShapeStrokeWidth_->setFixedWidth(74);
+        ctxShapeStrokeWidth_->setKeyboardTracking(false);
+        ctxShapeStrokeWidth_->setToolTip("Border / Stroke Width (mm)");
+        connect(ctxShapeStrokeWidth_, QOverload<double>::of(&QDoubleSpinBox::valueChanged), this, [this](double w) {
+            if (!updatingProps_) setShapeStrokeWidthMm(w);
+        });
+
         ctxShapeVariant_ = new QComboBox(p3);
         populateShapeVariants(ctxShapeVariant_);
-        ctxShapeVariant_->setFixedWidth(108);
+        ctxShapeVariant_->setFixedWidth(100);
         ctxShapeVariant_->setToolTip("Decorative Shape Style");
         connect(ctxShapeVariant_, QOverload<int>::of(&QComboBox::currentIndexChanged), this, [this](int idx) {
             if (updatingProps_ || idx < 0) return;
-            auto* obj = findSelectedObject();
-            if (!obj) return;
+            auto objs = findSelectedObjects();
+            if (objs.empty()) return;
             auto before = DocumentLayoutSnapshot::capture(doc_);
-            obj->metadata["shapeVariant"] = ctxShapeVariant_->currentData().toString().toStdString();
+            std::string sv = ctxShapeVariant_->currentData().toString().toStdString();
+            for (auto* o : objs) {
+                if (o->kind == document::ObjectKind::Rect) o->metadata["shapeVariant"] = sv;
+            }
             pushDocMutation("Change Shape Style", before);
             refreshCanvas();
-            syncPropertiesPanel(QString::fromStdString(obj->id));
+            syncPropertiesPanel(QString::fromStdString(objs.front()->id));
         });
 
         ctxShapeOpacity_ = new QSpinBox(p3);
         ctxShapeOpacity_->setRange(5, 100);
         ctxShapeOpacity_->setSuffix("%");
-        ctxShapeOpacity_->setFixedWidth(64);
+        ctxShapeOpacity_->setFixedWidth(58);
         ctxShapeOpacity_->setKeyboardTracking(false);
         connect(ctxShapeOpacity_, QOverload<int>::of(&QSpinBox::valueChanged), this, [this](int pct) {
             if (!updatingProps_) setSelectedOpacityPct(pct);
         });
 
-        auto* fwdBtn = new QToolButton(p3);
-        fwdBtn->setIcon(makeIcon("step_fwd", ic, 15));
-        fwdBtn->setText("Forward");
-        fwdBtn->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
-        fwdBtn->setToolTip("Bring Forward (Ctrl+])");
-        connect(fwdBtn, &QToolButton::clicked, this, [this]() { stepLayerOrder(1); });
-
-        auto* bckBtn = new QToolButton(p3);
-        bckBtn->setIcon(makeIcon("step_back", ic, 15));
-        bckBtn->setText("Back");
-        bckBtn->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
-        bckBtn->setToolTip("Send Backward (Ctrl+[)");
-        connect(bckBtn, &QToolButton::clicked, this, [this]() { stepLayerOrder(-1); });
-
         ctxShapeLock_ = new QToolButton(p3);
         ctxShapeLock_->setObjectName("ctxToggle");
-        ctxShapeLock_->setIcon(makeIcon("lock", ic, 15));
-        ctxShapeLock_->setText("Lock");
-        ctxShapeLock_->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+        ctxShapeLock_->setIcon(makeIcon("lock", ic, 14));
         ctxShapeLock_->setCheckable(true);
         ctxShapeLock_->setToolTip("Lock / Unlock (Ctrl+L)");
         connect(ctxShapeLock_, &QToolButton::clicked, this, &MainWindow::toggleSelectedLock);
 
-        l->addWidget(new QLabel("Fill:", p3));
+        ctxShapeSelectBtn_ = new QToolButton(p3);
+        ctxShapeSelectBtn_->setObjectName("ctxToggle");
+        ctxShapeSelectBtn_->setText("Select ▾");
+        ctxShapeSelectBtn_->setPopupMode(QToolButton::InstantPopup);
+        ctxShapeSelectBtn_->setFocusPolicy(Qt::NoFocus);
+        auto* shSelMenu = new QMenu(ctxShapeSelectBtn_);
+        connect(shSelMenu, &QMenu::aboutToShow, this, [this, shSelMenu]() { populateSelectMenu(shSelMenu); });
+        ctxShapeSelectBtn_->setMenu(shSelMenu);
+
+        l->addWidget(ctxShapeCountLbl_);
+        l->addWidget(ctxShapeFillChk_);
         l->addWidget(ctxShapeColor_);
+        l->addWidget(ctxShapeStrokeChk_);
+        l->addWidget(ctxShapeStrokeColor_);
+        l->addWidget(ctxShapeStrokeWidth_);
         l->addWidget(ctxShapeVariant_);
-        l->addWidget(new QLabel("Opacity:", p3));
+        l->addWidget(new QLabel("Op:", p3));
         l->addWidget(ctxShapeOpacity_);
-        l->addWidget(fwdBtn);
-        l->addWidget(bckBtn);
         l->addWidget(ctxShapeLock_);
+        l->addWidget(ctxShapeSelectBtn_);
         l->addStretch(1);
     }
 
@@ -1328,6 +1468,13 @@ void MainWindow::setupOptionsBar() {
             refreshCanvas();
         });
 
+        auto* explodeCtxBtn = new QPushButton("Explode to Editable Layers", p4);
+        explodeCtxBtn->setObjectName("accentToolBtn");
+        explodeCtxBtn->setFixedHeight(24);
+        explodeCtxBtn->setToolTip("Convert this legacy calendar object into individual editable Text & Shape layers");
+        connect(explodeCtxBtn, &QPushButton::clicked, this, &MainWindow::explodeSelectedLegacyObject);
+
+        l->addWidget(explodeCtxBtn);
         l->addWidget(ctxCalPart_);
         l->addWidget(ctxCalFont_);
         l->addWidget(cDec);
@@ -1345,7 +1492,7 @@ void MainWindow::setupOptionsBar() {
         l->addStretch(1);
     }
 
-    // Index 5: Multi-selection (2+ objects)
+    // Index 5: Mixed Multi-selection (2+ objects)
     {
         QHBoxLayout* l = nullptr;
         auto* p5 = makeCtxPage(l);
@@ -1364,7 +1511,32 @@ void MainWindow::setupOptionsBar() {
         addAlignBtn("align_b",  "Align Bottom", [this]() { alignSelected(5); });
         addAlignBtn("dist_h",   "Distribute Horizontally", [this]() { distributeSelected(true); });
         addAlignBtn("dist_v",   "Distribute Vertically", [this]() { distributeSelected(false); });
-        l->addSpacing(6);
+        l->addSpacing(4);
+        auto* grpB = new QToolButton(p5);
+        grpB->setObjectName("ctxToggle");
+        grpB->setText("Group");
+        grpB->setToolTip("Group selected layers (Ctrl+G)");
+        connect(grpB, &QToolButton::clicked, this, &MainWindow::groupSelectedObjects);
+        auto* ungrpB = new QToolButton(p5);
+        ungrpB->setObjectName("ctxToggle");
+        ungrpB->setText("Ungroup");
+        ungrpB->setToolTip("Ungroup selected layers (Ctrl+Shift+G)");
+        connect(ungrpB, &QToolButton::clicked, this, &MainWindow::ungroupSelectedObjects);
+        auto* txtOnlyB = new QToolButton(p5);
+        txtOnlyB->setObjectName("ctxToggle");
+        txtOnlyB->setText("Text Only");
+        txtOnlyB->setToolTip("Filter current selection to Text layers only");
+        connect(txtOnlyB, &QToolButton::clicked, this, [this]() { selectTableSubset("selTextOnly"); });
+        auto* boxOnlyB = new QToolButton(p5);
+        boxOnlyB->setObjectName("ctxToggle");
+        boxOnlyB->setText("Boxes Only");
+        boxOnlyB->setToolTip("Filter current selection to Shape boxes only");
+        connect(boxOnlyB, &QToolButton::clicked, this, [this]() { selectTableSubset("selShapesOnly"); });
+        l->addWidget(grpB);
+        l->addWidget(ungrpB);
+        l->addWidget(txtOnlyB);
+        l->addWidget(boxOnlyB);
+        l->addSpacing(4);
         auto* dupB = new QToolButton(p5);
         dupB->setIcon(makeIcon("duplicate", ic, 15));
         dupB->setText("Duplicate");
@@ -1543,7 +1715,7 @@ void MainWindow::setupDocks() {
     auto* tplBtn = new QPushButton("Change Template…", emptyPropsCard_);
     tplBtn->setObjectName("secondaryBtn");
     connect(tplBtn, &QPushButton::clicked, this, &MainWindow::openNewProjectDialog);
-    auto* thBtn = new QPushButton("Browse CMYK Print Themes →", emptyPropsCard_);
+    auto* thBtn = new QPushButton("Open Calendar Data →", emptyPropsCard_);
     thBtn->setObjectName("secondaryBtn");
     connect(thBtn, &QPushButton::clicked, this, &MainWindow::openCalendarTab);
     auto* shBtn = new QPushButton("Keyboard Shortcuts (F1 / ?)", emptyPropsCard_);
@@ -1554,69 +1726,88 @@ void MainWindow::setupDocks() {
     epLay->addWidget(shBtn);
     pLay->addWidget(emptyPropsCard_);
 
-    // Shared applyProp helper for instant controls
+    // Shared applyProp helper for instant controls (multi-selection safe)
     auto applyProp = [this]() {
         if (updatingProps_) return;
         if (scene_) scene_->commitActiveInlineTextEdit();
-        auto* obj = findSelectedObject();
-        if (!obj) return;
+        auto objs = findSelectedObjects();
+        if (objs.empty()) return;
+        bool multi = (objs.size() > 1);
+        QObject* snd = sender();
         auto before = DocumentLayoutSnapshot::capture(doc_);
-        obj->bounds.x = document::mmToUm(propX_->value());
-        obj->bounds.y = document::mmToUm(propY_->value());
-        obj->bounds.w = document::mmToUm(propW_->value());
-        obj->bounds.h = document::mmToUm(propH_->value());
-        obj->metadata["rotationDeg"] = std::to_string(propRotation_->value());
-        obj->locked = propLock_->isChecked();
-        if (obj->kind == document::ObjectKind::Text || obj->kind == document::ObjectKind::VariableText) {
-            obj->text = propText_->toPlainText().toStdString();
-            QString fam = propFont_->currentText().trimmed();
-            if (!fam.isEmpty()) obj->fontFamily = fam.toStdString();
-            obj->metadata["fontBold"] = propBoldBtn_->isChecked() ? "1" : "0";
-            obj->metadata["fontItalic"] = propItalicBtn_->isChecked() ? "1" : "0";
-            obj->metadata["fontUnderline"] = propUnderlineBtn_->isChecked() ? "1" : "0";
-            obj->metadata["fontStrike"] = propStrikeBtn_->isChecked() ? "1" : "0";
-            obj->metadata["textUppercase"] = propUpperBtn_->isChecked() ? "1" : "0";
-            obj->metadata["textAlign"] = propAlign_->currentData().toString().toStdString();
-            obj->metadata["letterSpacing"] = std::to_string(propTracking_->value());
-            obj->metadata["lineHeightPct"] = std::to_string(propLineHeight_->value());
-            if (propTextOutline_->isChecked()) {
-                if (obj->metadata["textStrokeColor"].empty()) obj->metadata["textStrokeColor"] = "#FFFFFF";
-                obj->metadata["textStrokeWidthMm"] = std::to_string(propStrokeWidth_->value());
+        for (auto* obj : objs) {
+            if (!multi) {
+                obj->bounds.x = document::mmToUm(propX_->value());
+                obj->bounds.y = document::mmToUm(propY_->value());
+                obj->bounds.w = document::mmToUm(propW_->value());
+                obj->bounds.h = document::mmToUm(propH_->value());
+                obj->metadata["rotationDeg"] = std::to_string(propRotation_->value());
+                obj->locked = propLock_->isChecked();
             } else {
-                obj->metadata.erase("textStrokeColor");
-                obj->metadata.erase("textStrokeWidthMm");
+                if (snd == propW_) obj->bounds.w = document::mmToUm(propW_->value());
+                else if (snd == propH_) obj->bounds.h = document::mmToUm(propH_->value());
+                else if (snd == propRotation_) obj->metadata["rotationDeg"] = std::to_string(propRotation_->value());
+                else if (snd == propLock_) obj->locked = propLock_->isChecked();
             }
-            if (propTextShadow_->isChecked()) {
-                if (obj->metadata["textShadowColor"].empty()) obj->metadata["textShadowColor"] = "#0F172A";
-                obj->metadata["textShadowOffsetMm"] = std::to_string(propShadowOffset_->value());
-            } else {
-                obj->metadata.erase("textShadowColor");
-                obj->metadata.erase("textShadowOffsetMm");
+            if (obj->kind == document::ObjectKind::Text || obj->kind == document::ObjectKind::VariableText) {
+                if (!multi) obj->text = propText_->toPlainText().toStdString();
+                if (!multi || snd == propFont_) {
+                    QString fam = propFont_->currentText().trimmed();
+                    if (!fam.isEmpty()) obj->fontFamily = fam.toStdString();
+                }
+                if (!multi || snd == propBoldBtn_) obj->metadata["fontBold"] = propBoldBtn_->isChecked() ? "1" : "0";
+                if (!multi || snd == propItalicBtn_) obj->metadata["fontItalic"] = propItalicBtn_->isChecked() ? "1" : "0";
+                if (!multi || snd == propUnderlineBtn_) obj->metadata["fontUnderline"] = propUnderlineBtn_->isChecked() ? "1" : "0";
+                if (!multi || snd == propStrikeBtn_) obj->metadata["fontStrike"] = propStrikeBtn_->isChecked() ? "1" : "0";
+                if (!multi || snd == propUpperBtn_) obj->metadata["textUppercase"] = propUpperBtn_->isChecked() ? "1" : "0";
+                if (!multi || snd == propAlign_) obj->metadata["textAlign"] = propAlign_->currentData().toString().toStdString();
+                if (!multi || snd == propTracking_) obj->metadata["letterSpacing"] = std::to_string(propTracking_->value());
+                if (!multi || snd == propLineHeight_) obj->metadata["lineHeightPct"] = std::to_string(propLineHeight_->value());
+                if (!multi || snd == propTextOutline_ || snd == propStrokeWidth_) {
+                    if (propTextOutline_->isChecked()) {
+                        if (obj->metadata["textStrokeColor"].empty()) obj->metadata["textStrokeColor"] = "#FFFFFF";
+                        obj->metadata["textStrokeWidthMm"] = std::to_string(propStrokeWidth_->value());
+                    } else {
+                        obj->metadata.erase("textStrokeColor");
+                        obj->metadata.erase("textStrokeWidthMm");
+                    }
+                }
+                if (!multi || snd == propTextShadow_ || snd == propShadowOffset_) {
+                    if (propTextShadow_->isChecked()) {
+                        if (obj->metadata["textShadowColor"].empty()) obj->metadata["textShadowColor"] = "#0F172A";
+                        obj->metadata["textShadowOffsetMm"] = std::to_string(propShadowOffset_->value());
+                    } else {
+                        obj->metadata.erase("textShadowColor");
+                        obj->metadata.erase("textShadowOffsetMm");
+                    }
+                }
+                if (!multi || snd == propTextBg_) {
+                    if (propTextBg_->isChecked()) {
+                        if (obj->metadata["textBgColor"].empty()) obj->metadata["textBgColor"] = "#1E3A8A";
+                    } else {
+                        obj->metadata.erase("textBgColor");
+                    }
+                }
+            } else if (obj->kind == document::ObjectKind::Rect) {
+                if (!multi || snd == propShapeVariant_) obj->metadata["shapeVariant"] = propShapeVariant_->currentData().toString().toStdString();
+                if (!multi || snd == propCornerRadius_) obj->metadata["cornerRadiusMm"] = std::to_string(propCornerRadius_->value());
+            } else if (obj->kind == document::ObjectKind::Image) {
+                obj->metadata["clipShape"] = propClipShape_->currentData().toString().toStdString();
+                obj->metadata["gradientMask"] = imgGradMode_->currentData().toString().toStdString();
+                if (imgPreset_) obj->metadata["photoPreset"] = imgPreset_->currentData().toString().toStdString();
+                if (imgFlipHBtn_) obj->metadata["flipH"] = imgFlipHBtn_->isChecked() ? "1" : "0";
+                if (imgFlipVBtn_) obj->metadata["flipV"] = imgFlipVBtn_->isChecked() ? "1" : "0";
+                obj->metadata["cropLeft"] = std::to_string(imgCropL_->value());
+                obj->metadata["cropTop"] = std::to_string(imgCropT_->value());
+                obj->metadata["cropRight"] = std::to_string(imgCropR_->value());
+                obj->metadata["cropBottom"] = std::to_string(imgCropB_->value());
+                obj->metadata["grayscale"] = imgGray_->isChecked() ? "1" : "0";
             }
-            if (propTextBg_->isChecked()) {
-                if (obj->metadata["textBgColor"].empty()) obj->metadata["textBgColor"] = "#1E3A8A";
-            } else {
-                obj->metadata.erase("textBgColor");
-            }
-        } else if (obj->kind == document::ObjectKind::Rect) {
-            obj->metadata["shapeVariant"] = propShapeVariant_->currentData().toString().toStdString();
-            obj->metadata["cornerRadiusMm"] = std::to_string(propCornerRadius_->value());
-        } else if (obj->kind == document::ObjectKind::Image) {
-            obj->metadata["clipShape"] = propClipShape_->currentData().toString().toStdString();
-            obj->metadata["gradientMask"] = imgGradMode_->currentData().toString().toStdString();
-            if (imgPreset_) obj->metadata["photoPreset"] = imgPreset_->currentData().toString().toStdString();
-            if (imgFlipHBtn_) obj->metadata["flipH"] = imgFlipHBtn_->isChecked() ? "1" : "0";
-            if (imgFlipVBtn_) obj->metadata["flipV"] = imgFlipVBtn_->isChecked() ? "1" : "0";
-            obj->metadata["cropLeft"] = std::to_string(imgCropL_->value());
-            obj->metadata["cropTop"] = std::to_string(imgCropT_->value());
-            obj->metadata["cropRight"] = std::to_string(imgCropR_->value());
-            obj->metadata["cropBottom"] = std::to_string(imgCropB_->value());
-            obj->metadata["grayscale"] = imgGray_->isChecked() ? "1" : "0";
         }
         doc_.invalidateApproval();
-        pushDocMutation("Edit Properties", before);
+        pushDocMutation(multi ? "Edit Selection Properties" : "Edit Properties", before);
         refreshCanvas();
-        syncPropertiesPanel(QString::fromStdString(obj->id));
+        syncPropertiesPanel(QString::fromStdString(objs.front()->id));
     };
 
     // Debounced live text update from multi-line Properties box
@@ -2015,8 +2206,101 @@ void MainWindow::setupDocks() {
     syncAllTextBtn->setToolTip("Apply this brand header, footer, or custom text object across all calendar pages");
     connect(syncAllTextBtn, &QPushButton::clicked, this, &MainWindow::applyTextToAllPages);
 
+    propTextStyleCombo_ = new QComboBox(textPropsCard_);
+    propTextStyleCombo_->setToolTip("Linked Character / Paragraph Style across all pages");
+    connect(propTextStyleCombo_, QOverload<int>::of(&QComboBox::activated), this, [this](int idx) {
+        if (updatingProps_ || idx < 0) return;
+        QString sid = propTextStyleCombo_->itemData(idx).toString();
+        if (sid.isEmpty()) detachSelectedTextStyle();
+        else applyTextStyleById(sid);
+    });
+    auto* stSaveBtn = new QToolButton(textPropsCard_);
+    stSaveBtn->setObjectName("ctxToggle");
+    stSaveBtn->setText("+");
+    stSaveBtn->setToolTip("Save selection formatting as a new linked Text Style");
+    stSaveBtn->setFocusPolicy(Qt::NoFocus);
+    connect(stSaveBtn, &QToolButton::clicked, this, [this]() { saveSelectionAsTextStyle(); });
+    auto* stRedefBtn = new QToolButton(textPropsCard_);
+    stRedefBtn->setObjectName("ctxToggle");
+    stRedefBtn->setText("↻");
+    stRedefBtn->setToolTip("Redefine linked Text Style from selection across all pages (preserves local overrides)");
+    stRedefBtn->setFocusPolicy(Qt::NoFocus);
+    connect(stRedefBtn, &QToolButton::clicked, this, &MainWindow::redefineSelectedTextStyle);
+    auto* stDetachBtn = new QToolButton(textPropsCard_);
+    stDetachBtn->setObjectName("ctxToggle");
+    stDetachBtn->setText("⊘");
+    stDetachBtn->setToolTip("Detach selected layer from linked Text Style");
+    stDetachBtn->setFocusPolicy(Qt::NoFocus);
+    connect(stDetachBtn, &QToolButton::clicked, this, &MainWindow::detachSelectedTextStyle);
+    auto* linkStyleRow = new QHBoxLayout();
+    linkStyleRow->setSpacing(2);
+    linkStyleRow->addWidget(propTextStyleCombo_, 1);
+    linkStyleRow->addWidget(stSaveBtn);
+    linkStyleRow->addWidget(stRedefBtn);
+    linkStyleRow->addWidget(stDetachBtn);
+
+    auto mkModeBtn = [&](const QString& lbl, const QString& tip, bool checkable) {
+        auto* b = new QToolButton(textPropsCard_);
+        b->setObjectName("ctxToggle");
+        b->setText(lbl);
+        b->setToolTip(tip);
+        b->setCheckable(checkable);
+        b->setFocusPolicy(Qt::NoFocus);
+        return b;
+    };
+    propPointModeBtn_ = mkModeBtn("Point", "Point Text: never wraps at box width, auto-expands on edit", true);
+    propParaModeBtn_  = mkModeBtn("Para",  "Paragraph Text: wraps inside frame & shows red [+] overflow badge", true);
+    propHorizBtn_     = mkModeBtn("Horiz", "Horizontal writing direction", true);
+    propVertBtn_      = mkModeBtn("Vert",  "Vertical right-to-left writing direction", true);
+    auto* fitTxtBtn   = mkModeBtn("Fit",   "Auto-fit font size to frame without silent truncation", false);
+    connect(propPointModeBtn_, &QToolButton::clicked, this, [this]() { setSelectedTextMode("point"); });
+    connect(propParaModeBtn_,  &QToolButton::clicked, this, [this]() { setSelectedTextMode("paragraph"); });
+    connect(propHorizBtn_,     &QToolButton::clicked, this, [this]() { setSelectedWritingMode("horizontal-tb"); });
+    connect(propVertBtn_,      &QToolButton::clicked, this, [this]() { setSelectedWritingMode("vertical-rl"); });
+    connect(fitTxtBtn,         &QToolButton::clicked, this, [this]() { fitSelectedTextToFrame(); });
+    auto* modeRow = new QHBoxLayout();
+    modeRow->setSpacing(2);
+    modeRow->addWidget(propPointModeBtn_, 1);
+    modeRow->addWidget(propParaModeBtn_, 1);
+    modeRow->addWidget(propHorizBtn_, 1);
+    modeRow->addWidget(propVertBtn_, 1);
+    modeRow->addWidget(fitTxtBtn);
+
+    propTextPathMode_ = new QComboBox(textPropsCard_);
+    propTextPathMode_->addItem("None", "none");
+    propTextPathMode_->addItem("Arc Up", "arc_up");
+    propTextPathMode_->addItem("Arc Down", "arc_down");
+    propTextPathMode_->addItem("Circle Top", "circle_top");
+    propTextPathMode_->addItem("Circle Bottom", "circle_bottom");
+    propTextPathOffset_ = new QSpinBox(textPropsCard_);
+    propTextPathOffset_->setRange(-50, 50);
+    propTextPathOffset_->setSingleStep(5);
+    propTextPathOffset_->setSuffix("%");
+    propTextPathOffset_->setKeyboardTracking(false);
+    propTextPathOffset_->setToolTip("Path start offset (-50%..+50%)");
+    auto commitPath = [this]() {
+        if (updatingProps_) return;
+        setTextPathMode(propTextPathMode_->currentData().toString(), propTextPathOffset_->value());
+    };
+    connect(propTextPathMode_, QOverload<int>::of(&QComboBox::currentIndexChanged), this, [commitPath](int) { commitPath(); });
+    connect(propTextPathOffset_, QOverload<int>::of(&QSpinBox::valueChanged), this, [commitPath](int) { commitPath(); });
+    auto* pathRow = new QHBoxLayout();
+    pathRow->setSpacing(3);
+    pathRow->addWidget(propTextPathMode_, 1);
+    pathRow->addWidget(propTextPathOffset_);
+
+    propKOnlyBlack_ = new QCheckBox("K-Only 100% Black (offset press)", textPropsCard_);
+    propKOnlyBlack_->setToolTip("Force pure K ink (0/0/0/K) for crisp small type without CMYK misregistration");
+    connect(propKOnlyBlack_, &QCheckBox::toggled, this, [this](bool on) {
+        if (updatingProps_) return;
+        applyTextMetaKey("kOnlyBlack", on ? "1" : "0", "K-Only Black");
+    });
+
+    tForm->addRow("Link:", linkStyleRow);
+    tForm->addRow("Mode:", modeRow);
     tForm->addRow("Preset:", presetRow);
-    tForm->addRow("Text:", propText_);
+    propTextContentLbl_ = new QLabel("Text:", textPropsCard_);
+    tForm->addRow(propTextContentLbl_, propText_);
     tForm->addRow("Script:", scriptRow);
     tForm->addRow("Font:", propFont_);
     tForm->addRow("Size:", szRow);
@@ -2026,7 +2310,9 @@ void MainWindow::setupDocks() {
     tForm->addRow("Space:", spRow);
     tForm->addRow("Scale:", scRow);
     tForm->addRow("Warp:", warpRow);
+    tForm->addRow("Path:", pathRow);
     tForm->addRow("Color:", propTextColorBtn_);
+    tForm->addRow("", propKOnlyBlack_);
     tForm->addRow("", makeSwatchGrid(textPropsCard_));
     tForm->addRow("Pos/R:", prRow);
     tForm->addRow("", outRow);
@@ -2190,14 +2476,38 @@ void MainWindow::setupDocks() {
     iForm->addRow("Crop %:", cropRow);
     pLay->addWidget(imagePropsCard_);
 
-    // Card 3: Shape (Rect / Ellipse)
-    shapePropsCard_ = new QGroupBox("SHAPE", propsBody);
+    // Card 3: Shape (Rect / Ellipse) — Fill & Stroke
+    shapePropsCard_ = new QGroupBox("SHAPE: FILL && STROKE", propsBody);
     auto* shForm = new QFormLayout(shapePropsCard_);
     shForm->setContentsMargins(6, 8, 6, 6);
-    shForm->setSpacing(5);
+    shForm->setSpacing(4);
+    propShapeFillChk_ = new QCheckBox("Fill", shapePropsCard_);
+    propShapeFillChk_->setToolTip("Enable shape fill (transparent when unchecked)");
+    connect(propShapeFillChk_, &QCheckBox::toggled, this, [this](bool v) {
+        if (!updatingProps_) toggleShapeFill(v);
+    });
     propShapeColorBtn_ = new QPushButton("Fill Color…", shapePropsCard_);
     propShapeColorBtn_->setObjectName("secondaryBtn");
     connect(propShapeColorBtn_, &QPushButton::clicked, this, &MainWindow::pickColorForSelected);
+
+    propShapeStrokeChk_ = new QCheckBox("Stroke", shapePropsCard_);
+    propShapeStrokeChk_->setToolTip("Enable border / stroke");
+    connect(propShapeStrokeChk_, &QCheckBox::toggled, this, [this](bool v) {
+        if (!updatingProps_) toggleShapeStroke(v);
+    });
+    propShapeStrokeColorBtn_ = new QPushButton("Stroke Color…", shapePropsCard_);
+    propShapeStrokeColorBtn_->setObjectName("secondaryBtn");
+    connect(propShapeStrokeColorBtn_, &QPushButton::clicked, this, &MainWindow::pickShapeStrokeColor);
+    propShapeStrokeWidth_ = new QDoubleSpinBox(shapePropsCard_);
+    propShapeStrokeWidth_->setRange(0.1, 10.0);
+    propShapeStrokeWidth_->setSingleStep(0.1);
+    propShapeStrokeWidth_->setDecimals(2);
+    propShapeStrokeWidth_->setSuffix(" mm");
+    propShapeStrokeWidth_->setKeyboardTracking(false);
+    connect(propShapeStrokeWidth_, QOverload<double>::of(&QDoubleSpinBox::valueChanged), this, [this](double w) {
+        if (!updatingProps_) setShapeStrokeWidthMm(w);
+    });
+
     propShapeVariantLbl_ = new QLabel("Style:", shapePropsCard_);
     propShapeVariant_ = new QComboBox(shapePropsCard_);
     populateShapeVariants(propShapeVariant_);
@@ -2206,20 +2516,29 @@ void MainWindow::setupDocks() {
     propCornerRadius_->setRange(0.0, 40.0);
     propCornerRadius_->setSuffix(" mm");
     propCornerRadius_->setKeyboardTracking(false);
-    shForm->addRow("Fill:", propShapeColorBtn_);
+
+    shForm->addRow(propShapeFillChk_, propShapeColorBtn_);
     shForm->addRow("", makeSwatchGrid(shapePropsCard_));
+    shForm->addRow(propShapeStrokeChk_, propShapeStrokeColorBtn_);
+    shForm->addRow("Width:", propShapeStrokeWidth_);
     shForm->addRow(propShapeVariantLbl_, propShapeVariant_);
     shForm->addRow(propCornerRadLbl_, propCornerRadius_);
     pLay->addWidget(shapePropsCard_);
 
-    // Card 4: Calendar & Legend Typography
-    calObjPropsCard_ = new QGroupBox("CALENDAR && LEGEND TYPOGRAPHY", propsBody);
+    // Card 4: Legacy Calendar & Legend Object (with Explode action)
+    calObjPropsCard_ = new QGroupBox("LEGACY CALENDAR OBJECT", propsBody);
     auto* coLay = new QFormLayout(calObjPropsCard_);
     coLay->setContentsMargins(6, 8, 6, 6);
-    coLay->setSpacing(5);
+    coLay->setSpacing(4);
 
-    auto* hintLbl = new QLabel("Click any text on the calendar to style it.", calObjPropsCard_);
-    hintLbl->setStyleSheet("color: #9ca3af; font-size: 11px;");
+    auto* explodePropBtn = new QPushButton("Explode to Editable Layers", calObjPropsCard_);
+    explodePropBtn->setObjectName("accentToolBtn");
+    explodePropBtn->setToolTip("Break this legacy calendar grid into individual editable Text & Shape layers");
+    connect(explodePropBtn, &QPushButton::clicked, this, &MainWindow::explodeSelectedLegacyObject);
+    coLay->addRow(explodePropBtn);
+
+    auto* hintLbl = new QLabel("Or style legacy sub-parts below:", calObjPropsCard_);
+    hintLbl->setStyleSheet("color: #9ca3af; font-size: 10px;");
     hintLbl->setWordWrap(true);
     coLay->addRow(hintLbl);
 
@@ -2482,15 +2801,15 @@ void MainWindow::setupDocks() {
             if (propOpacityLbl_) propOpacityLbl_->setText(QString::number(val) + "%");
             if (layerOpacityLbl_) layerOpacityLbl_->setText(QString::number(val) + "%");
             if (updatingProps_) return;
-            auto* obj = findSelectedObject();
-            if (!obj) return;
+            auto objs = findSelectedObjects();
+            if (objs.empty()) return;
             updatingProps_ = true;
             if (propOpacitySlider_ && propOpacitySlider_->value() != val) propOpacitySlider_->setValue(val);
             if (layerOpacitySlider_ && layerOpacitySlider_->value() != val) layerOpacitySlider_->setValue(val);
             if (ctxImgOpacity_ && ctxImgOpacity_->value() != val) ctxImgOpacity_->setValue(val);
             if (ctxShapeOpacity_ && ctxShapeOpacity_->value() != val) ctxShapeOpacity_->setValue(val);
             updatingProps_ = false;
-            obj->opacity = val / 100.0;
+            for (auto* obj : objs) obj->opacity = val / 100.0;
             refreshCanvas();
         });
         connect(sl, &QSlider::sliderReleased, this, [this]() {
@@ -2503,48 +2822,65 @@ void MainWindow::setupDocks() {
     };
     wireOpacitySlider(propOpacitySlider_);
 
-    // Live font size slider for Text / VariableText (single-step undo)
+    // Live font size slider for Text / VariableText (single & multi-selection, single-step undo)
     connect(propFontSizeSlider_, &QSlider::sliderPressed, this, [this]() {
         sliderDragging_ = true;
         sliderBeforeSnap_ = DocumentLayoutSnapshot::capture(doc_);
     });
     connect(propFontSizeSlider_, &QSlider::valueChanged, this, [this](int val) {
         if (updatingProps_) return;
-        QString selOid; int selStart = 0, selLen = 0, totalLen = 0; bool fromPropBox = false;
-        bool hasPartial = activeTextSubSelection(selOid, selStart, selLen, totalLen, fromPropBox) &&
-                          selLen > 0 && selLen < totalLen;
-        auto* obj = findSelectedObject();
-        if (!obj || (obj->kind != document::ObjectKind::Text && obj->kind != document::ObjectKind::VariableText)) return;
-        if (hasPartial && selOid.toStdString() == obj->id) {
-            auto spans = richtext::parseSpans(parseMetaStrSafe(*obj, "richRuns"));
-            richtext::TextSpan patch;
-            patch.sizePt = static_cast<double>(val);
-            auto updated = richtext::applySpanStyle(spans, richtext::utf8CodepointLength(obj->text),
-                                                    selStart, selLen, patch);
-            std::string ser = richtext::serializeSpans(updated);
-            if (ser.empty()) obj->metadata.erase("richRuns");
-            else obj->metadata["richRuns"] = std::move(ser);
-        } else {
-            obj->metadata["fontSizePt"] = std::to_string(val);
-            auto spans = richtext::parseSpans(parseMetaStrSafe(*obj, "richRuns"));
-            if (!spans.empty()) {
-                auto cleared = richtext::clearSpanProperty(spans, false, true, false, false, false);
-                std::string ser = richtext::serializeSpans(cleared);
+        auto objs = findSelectedObjects();
+        if (objs.empty()) return;
+        if (objs.size() == 1) {
+            auto* obj = objs.front();
+            if (obj->kind != document::ObjectKind::Text && obj->kind != document::ObjectKind::VariableText) return;
+            QString selOid; int selStart = 0, selLen = 0, totalLen = 0; bool fromPropBox = false;
+            bool hasPartial = activeTextSubSelection(selOid, selStart, selLen, totalLen, fromPropBox) &&
+                              selLen > 0 && selLen < totalLen;
+            if (hasPartial && selOid.toStdString() == obj->id) {
+                auto spans = richtext::parseSpans(parseMetaStrSafe(*obj, "richRuns"));
+                richtext::TextSpan patch;
+                patch.sizePt = static_cast<double>(val);
+                auto updated = richtext::applySpanStyle(spans, richtext::utf8CodepointLength(obj->text),
+                                                        selStart, selLen, patch);
+                std::string ser = richtext::serializeSpans(updated);
                 if (ser.empty()) obj->metadata.erase("richRuns");
                 else obj->metadata["richRuns"] = std::move(ser);
+            } else {
+                obj->metadata["fontSizePt"] = std::to_string(val);
+                auto spans = richtext::parseSpans(parseMetaStrSafe(*obj, "richRuns"));
+                if (!spans.empty()) {
+                    auto cleared = richtext::clearSpanProperty(spans, false, true, false, false, false);
+                    std::string ser = richtext::serializeSpans(cleared);
+                    if (ser.empty()) obj->metadata.erase("richRuns");
+                    else obj->metadata["richRuns"] = std::move(ser);
+                }
             }
+            updatingProps_ = true;
+            setFontSizeComboText(propFontSize_, val);
+            setFontSizeComboText(ctxFontSize_, val);
+            updatingProps_ = false;
+            refreshCanvas();
+            if (hasPartial && fromPropBox && propText_) {
+                QTextCursor c = propText_->textCursor();
+                c.setPosition(selStart);
+                c.setPosition(selStart + selLen, QTextCursor::KeepAnchor);
+                propText_->setTextCursor(c);
+            }
+            return;
         }
+        bool anyText = false;
+        for (auto* obj : objs) {
+            if (obj->kind != document::ObjectKind::Text && obj->kind != document::ObjectKind::VariableText) continue;
+            obj->metadata["fontSizePt"] = std::to_string(val);
+            anyText = true;
+        }
+        if (!anyText) return;
         updatingProps_ = true;
         setFontSizeComboText(propFontSize_, val);
         setFontSizeComboText(ctxFontSize_, val);
         updatingProps_ = false;
         refreshCanvas();
-        if (hasPartial && fromPropBox && propText_) {
-            QTextCursor c = propText_->textCursor();
-            c.setPosition(selStart);
-            c.setPosition(selStart + selLen, QTextCursor::KeepAnchor);
-            propText_->setTextCursor(c);
-        }
     });
     connect(propFontSizeSlider_, &QSlider::sliderReleased, this, [this]() {
         if (sliderDragging_) {
@@ -2630,36 +2966,61 @@ void MainWindow::setupDocks() {
     connect(imgFlipHBtn_, &QToolButton::clicked, this, applyProp);
     connect(imgFlipVBtn_, &QToolButton::clicked, this, applyProp);
 
-    // ---- Tab 2: Calendar Settings (live toggles!) ----
+    // ---- Tab 2: Calendar Data (data generation & table insert ONLY) ----
     auto* calScroll = new QScrollArea(rightTabs_);
     calScroll->setObjectName("propsScroll");
     calScroll->setWidgetResizable(true);
     calScroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
     auto* calWidget = new QWidget(calScroll);
     calWidget->setObjectName("dockBody");
-    auto* cForm = new QFormLayout(calWidget);
-    cForm->setContentsMargins(8, 8, 8, 8);
-    cForm->setSpacing(5);
-    calYear_ = new QSpinBox(calWidget); calYear_->setRange(1900, 2199); calYear_->setValue(2027);
-    calStartMonth_ = new QSpinBox(calWidget); calStartMonth_->setRange(1, 12); calStartMonth_->setValue(1);
-    calCount_ = new QSpinBox(calWidget); calCount_->setRange(1, 24); calCount_->setValue(12);
-    calWeekStart_ = new QComboBox(calWidget); calWeekStart_->addItems({"Sunday", "Monday"});
-    calNumeral_ = new QComboBox(calWidget);
-    calNumeral_->addItems({"Latin (0-9)", "Meitei Mayek", "Bengali", "Devanagari"});
-    calThabanScript_ = new QComboBox(calWidget);
-    calThabanScript_->addItems({"Meitei Mayek (ꯄꯣꯏꯅꯨ)", "Bengali (পোইনু)", "English (Poinu)"});
-    calFixed6_ = new QCheckBox("Fixed 6-row grid", calWidget);
-    calCompact5_ = new QCheckBox("Compact 5-row wrap (24/31)", calWidget);
-    calBilingualDow_ = new QCheckBox("Bilingual weekday headers", calWidget); calBilingualDow_->setChecked(true);
-    calIso_ = new QCheckBox("Show ISO week numbers", calWidget);
-    calShowHol_ = new QCheckBox("Show holidays", calWidget); calShowHol_->setChecked(true);
-    calShowThaban_ = new QCheckBox("Show Thaban lunar labels", calWidget); calShowThaban_->setChecked(true);
-    calShowAdjacent_ = new QCheckBox("Show adjacent month dates", calWidget);
-    calShowAdjacent_->setChecked(showAdjacentDates_);
-    auto* regenBtn = new QPushButton("Regenerate Calendar Dates", calWidget);
-    connect(regenBtn, &QPushButton::clicked, this, &MainWindow::regenerateCalendarFromInspector);
+    auto* calLay = new QVBoxLayout(calWidget);
+    calLay->setContentsMargins(8, 8, 8, 8);
+    calLay->setSpacing(6);
 
-    // Display options update canvas LIVE
+    auto* dataNote = new QLabel(
+        "Generates independent Text & Shape layers. Style fonts, colors, strokes & layout freely in Properties.",
+        calWidget);
+    dataNote->setWordWrap(true);
+    dataNote->setStyleSheet("color: #60a5fa; font-size: 10px; background: rgba(59,130,246,0.09); border: 1px solid rgba(96,165,250,0.25); border-radius: 5px; padding: 5px;");
+    calLay->addWidget(dataNote);
+
+    auto* srcBox = new QGroupBox("DATE & DATASET SOURCE", calWidget);
+    auto* cForm = new QFormLayout(srcBox);
+    cForm->setContentsMargins(6, 8, 6, 6);
+    cForm->setSpacing(4);
+    calYear_ = new QSpinBox(srcBox); calYear_->setRange(1900, 2199); calYear_->setValue(2027);
+    calStartMonth_ = new QSpinBox(srcBox); calStartMonth_->setRange(1, 12); calStartMonth_->setValue(1);
+    calCount_ = new QSpinBox(srcBox); calCount_->setRange(1, 24); calCount_->setValue(12);
+    calWeekStart_ = new QComboBox(srcBox); calWeekStart_->addItems({"Sunday", "Monday"});
+    calNumeral_ = new QComboBox(srcBox);
+    calNumeral_->addItems({"Latin (0-9)", "Meitei Mayek", "Bengali", "Devanagari"});
+    calThabanScript_ = new QComboBox(srcBox);
+    calThabanScript_->addItems({"Meitei Mayek (ꯄꯣꯏꯅꯨ)", "Bengali (পোইনু)", "English (Poinu)"});
+    calFixed6_ = new QCheckBox("Fixed 6-row grid", srcBox);
+    calCompact5_ = new QCheckBox("Compact 5-row wrap (24/31)", srcBox);
+    calBilingualDow_ = new QCheckBox("Bilingual weekday headers", srcBox); calBilingualDow_->setChecked(true);
+    calIso_ = new QCheckBox("Include ISO week numbers", srcBox);
+    calShowHol_ = new QCheckBox("Include holidays", srcBox); calShowHol_->setChecked(true);
+    calShowThaban_ = new QCheckBox("Include Thaban lunar labels", srcBox); calShowThaban_->setChecked(true);
+    calShowAdjacent_ = new QCheckBox("Include adjacent month dates", srcBox);
+    calShowAdjacent_->setChecked(showAdjacentDates_);
+
+    auto* csvRow = new QHBoxLayout();
+    csvRow->setSpacing(4);
+    auto* holCsvBtn = new QPushButton("Holidays CSV…", srcBox);
+    holCsvBtn->setObjectName("secondaryBtn");
+    connect(holCsvBtn, &QPushButton::clicked, this, [this]() { openDatasetManager(datasets::DatasetKind::Holiday); });
+    auto* thCsvBtn = new QPushButton("Thaban CSV…", srcBox);
+    thCsvBtn->setObjectName("secondaryBtn");
+    connect(thCsvBtn, &QPushButton::clicked, this, [this]() { openDatasetManager(datasets::DatasetKind::Thaban); });
+    csvRow->addWidget(holCsvBtn, 1);
+    csvRow->addWidget(thCsvBtn, 1);
+
+    calHolCountLbl_ = new QLabel(QString("Loaded: %1 holidays").arg(holidays_.size()), srcBox);
+    calHolCountLbl_->setStyleSheet("color: #94a3b8; font-size: 10px;");
+    calThabanCountLbl_ = new QLabel(QString("Loaded: %1 thaban entries").arg(thaban_.size()), srcBox);
+    calThabanCountLbl_->setStyleSheet("color: #94a3b8; font-size: 10px;");
+
     connect(calShowHol_, &QCheckBox::toggled, this, [this](bool v) { showHolidays_ = v; refreshCanvas(); });
     connect(calShowThaban_, &QCheckBox::toggled, this, [this](bool v) { showThaban_ = v; refreshCanvas(); });
     connect(calShowAdjacent_, &QCheckBox::toggled, this, [this](bool v) { showAdjacentDates_ = v; refreshCanvas(); });
@@ -2689,101 +3050,71 @@ void MainWindow::setupDocks() {
     cForm->addRow("", calShowHol_);
     cForm->addRow("", calShowThaban_);
     cForm->addRow("", calShowAdjacent_);
-    cForm->addRow("", regenBtn);
+    cForm->addRow(csvRow);
+    cForm->addRow(calHolCountLbl_);
+    cForm->addRow(calThabanCountLbl_);
+    calLay->addWidget(srcBox);
 
-    // ---- FOGRA39L CMYK Print Color Themes ----
-    auto* themeBox = new QGroupBox("PRINT COLOR THEMES (CMYK)", calWidget);
-    auto* tLay = new QVBoxLayout(themeBox);
-    tLay->setContentsMargins(6, 8, 6, 6);
-    tLay->setSpacing(5);
+    auto* tblBox = new QGroupBox("INSERT CALENDAR TABLE", calWidget);
+    auto* tbLay = new QVBoxLayout(tblBox);
+    tbLay->setContentsMargins(6, 8, 6, 6);
+    tbLay->setSpacing(4);
+    auto* tbForm = new QFormLayout();
+    tbForm->setSpacing(4);
+    tblLayout_ = new QComboBox(tblBox);
+    tblLayout_->addItem("1 × 1 (1 month)", "1x1");
+    tblLayout_->addItem("2 × 1 (2 months)", "2x1");
+    tblLayout_->addItem("3 × 1 (3 months)", "3x1");
+    tblLayout_->addItem("2 × 2 (4 months)", "2x2");
+    tblLayout_->addItem("3 × 2 (6 months)", "3x2");
+    tblLayout_->addItem("4 × 3 (12 months)", "4x3");
+    tblGridMode_ = new QComboBox(tblBox);
+    tblGridMode_->addItem("Grid Boxes (Hairline)", static_cast<int>(document::TableGridMode::GridBoxes));
+    tblGridMode_->addItem("Horizontal Lines", static_cast<int>(document::TableGridMode::HorizontalLines));
+    tblGridMode_->addItem("Borderless (Text)", static_cast<int>(document::TableGridMode::Borderless));
+    tbForm->addRow("Layout:", tblLayout_);
+    tbForm->addRow("Grid:", tblGridMode_);
+    tbLay->addLayout(tbForm);
 
-    auto* thForm = new QFormLayout();
-    thForm->setSpacing(4);
-    themeGroup_ = new QComboBox(themeBox);
-    for (const auto& g : color::paletteGroups()) {
-        themeGroup_->addItem(QString::fromStdString(g));
-    }
-    themePalette_ = new QComboBox(themeBox);
-    themePalette_->setIconSize(QSize(48, 12));
-    thForm->addRow("Group:", themeGroup_);
-    thForm->addRow("Theme:", themePalette_);
-    tLay->addLayout(thForm);
+    auto* tbChkGrid = new QGridLayout();
+    tbChkGrid->setSpacing(3);
+    tblChkMonthTitle_  = new QCheckBox("Header", tblBox); tblChkMonthTitle_->setChecked(true);
+    tblChkBilingMonth_ = new QCheckBox("Lunar Hdr", tblBox); tblChkBilingMonth_->setChecked(true);
+    tblChkWeekday_     = new QCheckBox("Weekdays", tblBox); tblChkWeekday_->setChecked(true);
+    tblChkDateNum_     = new QCheckBox("Dates", tblBox); tblChkDateNum_->setChecked(true);
+    tblChkCellBoxes_   = new QCheckBox("Cells", tblBox); tblChkCellBoxes_->setChecked(true);
+    tblChkLegend_      = new QCheckBox("Holiday List", tblBox); tblChkLegend_->setChecked(false);
+    tbChkGrid->addWidget(tblChkMonthTitle_,  0, 0); tbChkGrid->addWidget(tblChkBilingMonth_, 0, 1);
+    tbChkGrid->addWidget(tblChkWeekday_,     1, 0); tbChkGrid->addWidget(tblChkDateNum_,     1, 1);
+    tbChkGrid->addWidget(tblChkCellBoxes_,   2, 0); tbChkGrid->addWidget(tblChkLegend_,      2, 1);
+    tbLay->addLayout(tbChkGrid);
 
-    auto* chipRow = new QHBoxLayout();
-    chipRow->setSpacing(3);
-    for (int i = 0; i < 6; ++i) {
-        auto* chip = new QLabel(themeBox);
-        chip->setFixedHeight(18);
-        chip->setMinimumWidth(24);
-        chip->setStyleSheet("background: #334155; border: 1px solid #475569; border-radius: 3px;");
-        chipRow->addWidget(chip, 1);
-        themeSwatchChips_[static_cast<size_t>(i)] = chip;
-    }
-    tLay->addLayout(chipRow);
-
-    themeContrastLbl_ = new QLabel("Contrast: —", themeBox);
-    themeContrastLbl_->setStyleSheet("color: #9ca3af; font-size: 11px;");
-    tLay->addWidget(themeContrastLbl_);
-
-    auto* applyRow = new QHBoxLayout();
-    applyRow->setSpacing(4);
-    auto* applyPageBtn = new QPushButton("Apply Page", themeBox);
-    auto* applyThemeAllBtn = new QPushButton("All Pages", themeBox);
-    applyThemeAllBtn->setObjectName("secondaryBtn");
-    auto* aseBtn = new QPushButton(".ASE…", themeBox);
-    aseBtn->setObjectName("secondaryBtn");
-    aseBtn->setToolTip("Export CMYK palette as Adobe Swatch Exchange (.ase)");
-    applyRow->addWidget(applyPageBtn, 1);
-    applyRow->addWidget(applyThemeAllBtn, 1);
-    applyRow->addWidget(aseBtn);
-    tLay->addLayout(applyRow);
-
-    auto populateThemePalettes = [this]() {
-        if (!themeGroup_ || !themePalette_) return;
-        currentThemePalettes_ = color::palettesForGroup(themeGroup_->currentText().toStdString(), 36);
-        themePalette_->blockSignals(true);
-        themePalette_->clear();
-        for (const auto& pal : currentThemePalettes_) {
-            QPixmap pm(48, 12);
-            pm.fill(Qt::transparent);
-            QPainter pp(&pm);
-            const color::CmykColor cols[6] = {pal.heading, pal.subheading, pal.bodyText, pal.accent, pal.background, pal.secondaryBg};
-            for (int i = 0; i < 6; ++i) {
-                auto rgb = fograLut_.cmykToRgb(cols[i]);
-                pp.fillRect(i * 8, 0, 8, 12, QColor(rgb.r, rgb.g, rgb.b));
-            }
-            pp.end();
-            themePalette_->addItem(QIcon(pm), QString::fromStdString(pal.name));
-        }
-        themePalette_->blockSignals(false);
-        refreshPrintThemePreview();
-    };
-    connect(themeGroup_, QOverload<int>::of(&QComboBox::currentIndexChanged), this, [populateThemePalettes](int) {
-        populateThemePalettes();
+    auto* insPageBtn = new QPushButton("Insert Calendar Table on Page", tblBox);
+    insPageBtn->setObjectName("accentToolBtn");
+    connect(insPageBtn, &QPushButton::clicked, this, [this]() {
+        insertCalendarTableOnCurrentPage(currentTableTabOptions(), false);
     });
-    connect(themePalette_, QOverload<int>::of(&QComboBox::currentIndexChanged), this, [this](int) {
-        refreshPrintThemePreview();
-    });
-    connect(applyPageBtn, &QPushButton::clicked, this, [this]() {
-        int idx = themePalette_->currentIndex();
-        if (idx >= 0 && static_cast<size_t>(idx) < currentThemePalettes_.size()) {
-            applyPrintTheme(currentThemePalettes_[static_cast<size_t>(idx)], false);
-        }
-    });
-    connect(applyThemeAllBtn, &QPushButton::clicked, this, [this]() {
-        int idx = themePalette_->currentIndex();
-        if (idx >= 0 && static_cast<size_t>(idx) < currentThemePalettes_.size()) {
-            applyPrintTheme(currentThemePalettes_[static_cast<size_t>(idx)], true);
-        }
-    });
-    connect(aseBtn, &QPushButton::clicked, this, &MainWindow::exportCurrentPrintThemeAse);
-    populateThemePalettes();
+    auto* genAllBtn = new QPushButton("Generate Tables Across All Pages", tblBox);
+    genAllBtn->setObjectName("secondaryBtn");
+    connect(genAllBtn, &QPushButton::clicked, this, &MainWindow::generateTablesAcrossAllPages);
+    auto* refreshTblBtn = new QPushButton("Refresh Table Data (Keep Styles)", tblBox);
+    refreshTblBtn->setObjectName("secondaryBtn");
+    refreshTblBtn->setToolTip("Update dates/holidays/thaban for the selected table while keeping your custom fonts, colors & strokes");
+    connect(refreshTblBtn, &QPushButton::clicked, this, &MainWindow::refreshTableDataPreserveStyles);
+    auto* openDlgBtn = new QPushButton("Open Table Insert Dialog…", tblBox);
+    openDlgBtn->setObjectName("secondaryBtn");
+    connect(openDlgBtn, &QPushButton::clicked, this, [this]() { openInsertCalendarTableDialog(); });
 
-    cForm->addRow(themeBox);
+    tbLay->addWidget(insPageBtn);
+    tbLay->addWidget(genAllBtn);
+    tbLay->addWidget(refreshTblBtn);
+    tbLay->addWidget(openDlgBtn);
+    calLay->addWidget(tblBox);
+    calLay->addStretch(1);
     calScroll->setWidget(calWidget);
-    rightTabs_->addTab(calScroll, makeIcon("tab_cal", ic, 14), "Calendar");
+    rightTabs_->addTab(calScroll, makeIcon("tab_cal", ic, 14), "Calendar Data");
 
-    // ---- Tab 3: Insert Modules & Guides ----
+    // ---- Tab 3: Canvas (Guides, Grid, Soft Proof & CMYK Swatches) ----
     auto* insScroll = new QScrollArea(rightTabs_);
     insScroll->setObjectName("propsScroll");
     insScroll->setWidgetResizable(true);
@@ -2793,31 +3124,6 @@ void MainWindow::setupDocks() {
     auto* insLay = new QVBoxLayout(insBody);
     insLay->setContentsMargins(8, 8, 8, 8);
     insLay->setSpacing(6);
-
-    auto* modBox = new QGroupBox("QUICK MODULES", insBody);
-    auto* mLay = new QGridLayout(modBox);
-    mLay->setContentsMargins(6, 8, 6, 6);
-    mLay->setSpacing(4);
-    struct ModDef { const char* id; const char* label; };
-    static constexpr ModDef kModules[] = {
-        {"header",         "+ Header"},
-        {"footer",         "+ Footer"},
-        {"calendar-month", "+ Month Grid"},
-        {"hero-image",     "+ Hero Image"},
-        {"photo-collage",  "+ 3-Photo Strip"},
-        {"holiday-legend", "+ Holiday Box"},
-        {"branding-block", "+ Brand Block"},
-        {"dept-strip",     "+ Dept Strip"},
-        {"notes-box",      "+ Notes Box"}
-    };
-    for (int i = 0; i < 9; ++i) {
-        auto* btn = new QPushButton(kModules[i].label, modBox);
-        btn->setObjectName("secondaryBtn");
-        QString id = kModules[i].id;
-        connect(btn, &QPushButton::clicked, this, [this, id]() { insertModule(id); });
-        mLay->addWidget(btn, i / 2, i % 2);
-    }
-    insLay->addWidget(modBox);
 
     auto* gdBox = new QGroupBox("GUIDES && GRID", insBody);
     auto* gForm = new QFormLayout(gdBox);
@@ -2831,6 +3137,11 @@ void MainWindow::setupDocks() {
     gdCenter_ = new QCheckBox("Center Guides", gdBox); gdCenter_->setChecked(showCenterGuides_);
     gdSafe_ = new QCheckBox("Safe Margin Box", gdBox); gdSafe_->setChecked(showSafe_);
     gdBleed_ = new QCheckBox("Bleed Box", gdBox); gdBleed_->setChecked(showBleed_);
+    gdSoftProofChk_ = new QCheckBox("CMYK Soft Proof (FOGRA39L)", gdBox);
+    gdSoftProofChk_->setChecked(softProofCmyk_);
+    connect(gdSoftProofChk_, &QCheckBox::toggled, this, [this](bool v) {
+        if (!updatingProps_) setSoftProofEnabled(v);
+    });
 
     auto applyGuides = [this]() {
         showGrid_ = gdGridChk_->isChecked();
@@ -2866,17 +3177,85 @@ void MainWindow::setupDocks() {
     gForm->addRow("", gdCenter_);
     gForm->addRow("", gdSafe_);
     gForm->addRow("", gdBleed_);
+    gForm->addRow("", gdSoftProofChk_);
     insLay->addWidget(gdBox);
+
+    auto* swBox = new QGroupBox("CMYK PRINT SWATCHES", insBody);
+    auto* swLay = new QVBoxLayout(swBox);
+    swLay->setContentsMargins(6, 8, 6, 6);
+    swLay->setSpacing(4);
+    auto* swHint = new QLabel("Click a swatch to color the currently selected layer(s).", swBox);
+    swHint->setStyleSheet("color: #94a3b8; font-size: 10px;");
+    swHint->setWordWrap(true);
+    swLay->addWidget(swHint);
+    auto* swGrid = new QGridLayout();
+    swGrid->setSpacing(4);
+    struct PrintSwatch { const char* name; double c, m, y, k; uint8_t r, g, b; };
+    static constexpr PrintSwatch kPrintSwatches[] = {
+        {"Omega Navy",   0.85, 0.65, 0.15, 0.15,  30,  58, 138},
+        {"Royal Blue",   0.88, 0.56, 0.00, 0.00,  29,  78, 216},
+        {"Crimson",      0.10, 0.98, 0.95, 0.12, 192,   0,   0},
+        {"Deep Maroon",  0.15, 0.95, 0.78, 0.45, 127,  29,  29},
+        {"Forest Green", 0.85, 0.15, 0.85, 0.35,   4, 120,  87},
+        {"Gold Foil",    0.05, 0.25, 0.88, 0.12, 217, 155,  38},
+        {"Amber",        0.00, 0.52, 0.96, 0.05, 217, 119,   6},
+        {"Teal",         0.85, 0.18, 0.38, 0.20,  15, 118, 110},
+        {"Rich Black",   0.60, 0.40, 0.40, 1.00,  15,  23,  42},
+        {"Slate",        0.38, 0.25, 0.18, 0.15, 100, 116, 139},
+        {"Warm Gray",    0.15, 0.14, 0.18, 0.04, 203, 213, 225},
+        {"Paper White",  0.00, 0.00, 0.00, 0.00, 255, 255, 255},
+    };
+    for (int i = 0; i < 12; ++i) {
+        const auto& s = kPrintSwatches[i];
+        auto* b = new QPushButton(swBox);
+        b->setFixedHeight(24);
+        b->setCursor(Qt::PointingHandCursor);
+        b->setToolTip(QString("%1  (C%2 M%3 Y%4 K%5)")
+                          .arg(s.name)
+                          .arg(static_cast<int>(s.c * 100))
+                          .arg(static_cast<int>(s.m * 100))
+                          .arg(static_cast<int>(s.y * 100))
+                          .arg(static_cast<int>(s.k * 100)));
+        b->setStyleSheet(QString("background-color: rgb(%1,%2,%3); border: 1px solid #525252; border-radius: 3px;")
+                             .arg(s.r).arg(s.g).arg(s.b));
+        document::Color col{document::ColorSpace::CMYK, s.c, s.m, s.y, s.k, "", s.r, s.g, s.b, 1.0};
+        connect(b, &QPushButton::clicked, this, [this, col]() { applyFillColorToSelected(col); });
+        swGrid->addWidget(b, i / 4, i % 4);
+    }
+    swLay->addLayout(swGrid);
+    insLay->addWidget(swBox);
+
+    auto* modBox = new QGroupBox("QUICK DESIGN ELEMENTS", insBody);
+    auto* mLay = new QGridLayout(modBox);
+    mLay->setContentsMargins(6, 8, 6, 6);
+    mLay->setSpacing(4);
+    struct ModDef { const char* id; const char* label; };
+    static constexpr ModDef kModules[] = {
+        {"header",         "+ Header Band"},
+        {"footer",         "+ Footer Strip"},
+        {"hero-image",     "+ Hero Image"},
+        {"photo-collage",  "+ 3-Photo Strip"},
+        {"branding-block", "+ Brand Block"},
+        {"notes-box",      "+ Notes Box"}
+    };
+    for (int i = 0; i < 6; ++i) {
+        auto* btn = new QPushButton(kModules[i].label, modBox);
+        btn->setObjectName("secondaryBtn");
+        QString id = kModules[i].id;
+        connect(btn, &QPushButton::clicked, this, [this, id]() { insertModule(id); });
+        mLay->addWidget(btn, i / 2, i % 2);
+    }
+    insLay->addWidget(modBox);
     insLay->addStretch(1);
     insScroll->setWidget(insBody);
-    rightTabs_->addTab(insScroll, makeIcon("tab_modules", ic, 14), "Insert");
+    rightTabs_->addTab(insScroll, makeIcon("tab_modules", ic, 14), "Canvas");
 
-    // ---- Always-Visible Bottom Photoshop Layers Panel ----
+    // ---- Always-Visible Bottom Photoshop Layers Tree Panel ----
     auto* layersPane = new QWidget(splitter);
     layersPane->setObjectName("dockBody");
     auto* lLay = new QVBoxLayout(layersPane);
     lLay->setContentsMargins(8, 6, 8, 6);
-    lLay->setSpacing(5);
+    lLay->setSpacing(4);
 
     auto* lHdr = new QHBoxLayout();
     auto* lTitle = new QLabel("LAYERS", layersPane);
@@ -2895,9 +3274,21 @@ void MainWindow::setupDocks() {
     lHdr->addWidget(layerOpacityLbl_);
     lLay->addLayout(lHdr);
 
-    layersList_ = new QListWidget(layersPane);
-    layersList_->setAlternatingRowColors(true);
-    lLay->addWidget(layersList_, 1);
+    layerFilterEdit_ = new QLineEdit(layersPane);
+    layerFilterEdit_->setPlaceholderText("Filter layers (e.g. Date, Sun, Holiday)…");
+    layerFilterEdit_->setClearButtonEnabled(true);
+    connect(layerFilterEdit_, &QLineEdit::textChanged, this, [this](const QString&) {
+        refreshLayersList();
+    });
+    lLay->addWidget(layerFilterEdit_);
+
+    layersTree_ = new QTreeWidget(layersPane);
+    layersTree_->setHeaderHidden(true);
+    layersTree_->setAlternatingRowColors(true);
+    layersTree_->setIndentation(14);
+    layersTree_->setSelectionMode(QAbstractItemView::ExtendedSelection);
+    layersTree_->setIconSize(QSize(14, 14));
+    lLay->addWidget(layersTree_, 1);
 
     auto* lBar = new QHBoxLayout();
     lBar->setSpacing(3);
@@ -2910,21 +3301,38 @@ void MainWindow::setupDocks() {
         connect(b, &QToolButton::clicked, this, fn);
         lBar->addWidget(b);
     };
-    addLayerBtn("eye",       "Hide / Show Layer (Ctrl+,)", &MainWindow::toggleSelectedVisibility);
-    addLayerBtn("lock",      "Lock / Unlock Layer (Ctrl+L)", &MainWindow::toggleSelectedLock);
+    addLayerBtn("eye",       "Hide / Show Layer(s) (Ctrl+,)", &MainWindow::toggleSelectedVisibility);
+    addLayerBtn("lock",      "Lock / Unlock Layer(s) (Ctrl+L)", &MainWindow::toggleSelectedLock);
     addLayerBtn("up",        "Bring Forward (Ctrl+])", [this]() { stepLayerOrder(1); });
     addLayerBtn("down",      "Send Backward (Ctrl+[)", [this]() { stepLayerOrder(-1); });
-    addLayerBtn("duplicate", "Duplicate Layer (Ctrl+J)", &MainWindow::duplicateSelectedObject);
-    addLayerBtn("trash",     "Delete Layer (Del)", &MainWindow::deleteSelectedObject, true);
+    addLayerBtn("duplicate", "Duplicate Layer(s) (Ctrl+J)", &MainWindow::duplicateSelectedObject);
+    addLayerBtn("trash",     "Delete Layer(s) (Del)", &MainWindow::deleteSelectedObject, true);
     lLay->addLayout(lBar);
 
-    connect(layersList_, &QListWidget::itemClicked, this, [this](QListWidgetItem* item) {
+    connect(layersTree_, &QTreeWidget::itemClicked, this, [this](QTreeWidgetItem* item, int) {
         if (!item || !scene_) return;
-        scene_->selectObjectById(item->data(Qt::UserRole).toString());
+        QString oid = item->data(0, Qt::UserRole).toString();
+        if (!oid.isEmpty()) {
+            scene_->selectObjectById(oid);
+            return;
+        }
+        // Folder node: select all child layer IDs on canvas
+        QStringList childIds;
+        for (int i = 0; i < item->childCount(); ++i) {
+            QString cid = item->child(i)->data(0, Qt::UserRole).toString();
+            if (!cid.isEmpty()) childIds.push_back(cid);
+        }
+        if (!childIds.isEmpty()) {
+            scene_->selectObjectsByIds(childIds);
+        }
     });
-    connect(layersList_, &QListWidget::itemDoubleClicked, this, [this](QListWidgetItem* item) {
+    connect(layersTree_, &QTreeWidget::itemDoubleClicked, this, [this](QTreeWidgetItem* item, int) {
         if (!item || !scene_) return;
-        QString oid = item->data(Qt::UserRole).toString();
+        QString oid = item->data(0, Qt::UserRole).toString();
+        if (oid.isEmpty()) {
+            item->setExpanded(!item->isExpanded());
+            return;
+        }
         scene_->selectObjectById(oid);
         if (!scene_->beginInlineTextEdit(oid)) {
             toggleSelectedVisibility();
@@ -3268,8 +3676,8 @@ void MainWindow::applyRichTextSpan(const QString& objectId, int selStart, int se
 
 void MainWindow::setSelectedObjectRotationDeg(double deg) {
     if (scene_) scene_->commitActiveInlineTextEdit();
-    auto* obj = findSelectedObject();
-    if (!obj) return;
+    auto objs = findSelectedObjects();
+    if (objs.empty()) return;
     double norm = std::remainder(deg, 360.0);
     if (norm <= -180.0) norm += 360.0;
     double rounded = std::round(norm * 10.0) / 10.0;
@@ -3278,12 +3686,14 @@ void MainWindow::setSelectedObjectRotationDeg(double deg) {
                           ? std::to_string(static_cast<int>(std::round(rounded)))
                           : QString::number(rounded, 'f', 1).toStdString();
     auto before = DocumentLayoutSnapshot::capture(doc_);
-    if (rounded == 0.0) obj->metadata.erase("rotationDeg");
-    else obj->metadata["rotationDeg"] = val;
+    for (auto* obj : objs) {
+        if (rounded == 0.0) obj->metadata.erase("rotationDeg");
+        else obj->metadata["rotationDeg"] = val;
+    }
     doc_.invalidateApproval();
-    pushDocMutation("Rotate Object", before);
+    pushDocMutation(objs.size() > 1 ? "Rotate Selection" : "Rotate Object", before);
     refreshCanvas();
-    syncPropertiesPanel(QString::fromStdString(obj->id));
+    syncPropertiesPanel(QString::fromStdString(objs.front()->id));
 }
 
 void MainWindow::applyCalTypographyToAllPages() {
@@ -3317,14 +3727,21 @@ void MainWindow::applyCalTypographyToAllPages() {
 
 void MainWindow::applyTextMetaKey(const std::string& key, const std::string& val, const QString& label) {
     if (scene_) scene_->commitActiveInlineTextEdit();
-    auto* obj = findSelectedObject();
-    if (!obj || (obj->kind != document::ObjectKind::Text && obj->kind != document::ObjectKind::VariableText)) return;
+    auto objs = findSelectedObjects();
+    if (objs.empty()) return;
     auto before = DocumentLayoutSnapshot::capture(doc_);
-    obj->metadata[key] = val;
+    bool any = false;
+    for (auto* obj : objs) {
+        if (obj->kind != document::ObjectKind::Text && obj->kind != document::ObjectKind::VariableText) continue;
+        obj->metadata[key] = val;
+        document::Document::recordStyleOverride(*obj, key);
+        any = true;
+    }
+    if (!any) return;
     doc_.invalidateApproval();
     pushDocMutation(label, before);
     refreshCanvas();
-    syncPropertiesPanel(QString::fromStdString(obj->id));
+    syncPropertiesPanel(QString::fromStdString(objs.front()->id));
 }
 
 void MainWindow::setActiveFontFamily(const QString& fam) {
@@ -3334,47 +3751,61 @@ void MainWindow::setActiveFontFamily(const QString& fam) {
     bool hasPartial = activeTextSubSelection(selOid, selStart, selLen, totalLen, fromPropBox) &&
                       selLen > 0 && selLen < totalLen;
     if (scene_) scene_->commitActiveInlineTextEdit();
-    auto* obj = findSelectedObject();
-    if (!obj || (obj->kind != document::ObjectKind::Text && obj->kind != document::ObjectKind::VariableText)) {
+    auto objs = findSelectedObjects();
+    if (objs.empty()) {
         defaultTextFont_ = clean;
         return;
     }
-    if (hasPartial && selOid.toStdString() == obj->id) {
-        auto before = DocumentLayoutSnapshot::capture(doc_);
-        auto spans = richtext::parseSpans(parseMetaStrSafe(*obj, "richRuns"));
-        richtext::TextSpan patch;
-        patch.fontFamily = clean.toStdString();
-        auto updated = richtext::applySpanStyle(spans, richtext::utf8CodepointLength(obj->text),
-                                                selStart, selLen, patch);
-        std::string ser = richtext::serializeSpans(updated);
-        if (ser.empty()) obj->metadata.erase("richRuns");
-        else obj->metadata["richRuns"] = std::move(ser);
-        doc_.invalidateApproval();
-        pushDocMutation("Font Family (Selection)", before);
-        refreshCanvas();
-        syncPropertiesPanel(QString::fromStdString(obj->id));
-        if (!fromPropBox && scene_) scene_->beginInlineTextEdit(selOid, selStart, selLen);
-        else if (fromPropBox && propText_) {
-            QTextCursor c = propText_->textCursor();
-            c.setPosition(selStart);
-            c.setPosition(selStart + selLen, QTextCursor::KeepAnchor);
-            propText_->setTextCursor(c);
+    if (objs.size() == 1) {
+        auto* obj = objs.front();
+        if (obj->kind != document::ObjectKind::Text && obj->kind != document::ObjectKind::VariableText) {
+            defaultTextFont_ = clean;
+            return;
         }
-        return;
+        if (hasPartial && selOid.toStdString() == obj->id) {
+            auto before = DocumentLayoutSnapshot::capture(doc_);
+            auto spans = richtext::parseSpans(parseMetaStrSafe(*obj, "richRuns"));
+            richtext::TextSpan patch;
+            patch.fontFamily = clean.toStdString();
+            auto updated = richtext::applySpanStyle(spans, richtext::utf8CodepointLength(obj->text),
+                                                    selStart, selLen, patch);
+            std::string ser = richtext::serializeSpans(updated);
+            if (ser.empty()) obj->metadata.erase("richRuns");
+            else obj->metadata["richRuns"] = std::move(ser);
+            doc_.invalidateApproval();
+            pushDocMutation("Font Family (Selection)", before);
+            refreshCanvas();
+            syncPropertiesPanel(QString::fromStdString(obj->id));
+            if (!fromPropBox && scene_) scene_->beginInlineTextEdit(selOid, selStart, selLen);
+            else if (fromPropBox && propText_) {
+                QTextCursor c = propText_->textCursor();
+                c.setPosition(selStart);
+                c.setPosition(selStart + selLen, QTextCursor::KeepAnchor);
+                propText_->setTextCursor(c);
+            }
+            return;
+        }
     }
     auto before = DocumentLayoutSnapshot::capture(doc_);
-    obj->fontFamily = clean.toStdString();
-    auto spans = richtext::parseSpans(parseMetaStrSafe(*obj, "richRuns"));
-    if (!spans.empty()) {
-        auto cleared = richtext::clearSpanProperty(spans, false, false, false, false, false, true);
-        std::string ser = richtext::serializeSpans(cleared);
-        if (ser.empty()) obj->metadata.erase("richRuns");
-        else obj->metadata["richRuns"] = std::move(ser);
+    bool any = false;
+    for (auto* obj : objs) {
+        if (obj->kind != document::ObjectKind::Text && obj->kind != document::ObjectKind::VariableText) continue;
+        obj->fontFamily = clean.toStdString();
+        document::Document::recordStyleOverride(*obj, "fontFamily");
+        auto spans = richtext::parseSpans(parseMetaStrSafe(*obj, "richRuns"));
+        if (!spans.empty()) {
+            auto cleared = richtext::clearSpanProperty(spans, false, false, false, false, false, true);
+            std::string ser = richtext::serializeSpans(cleared);
+            if (ser.empty()) obj->metadata.erase("richRuns");
+            else obj->metadata["richRuns"] = std::move(ser);
+        }
+        any = true;
     }
+    if (!any) return;
     doc_.invalidateApproval();
-    pushDocMutation("Change Font", before);
+    pushDocMutation(objs.size() > 1 ? "Change Font (Selection)" : "Change Font", before);
     refreshCanvas();
-    syncPropertiesPanel(QString::fromStdString(obj->id));
+    syncPropertiesPanel(QString::fromStdString(objs.front()->id));
 }
 
 void MainWindow::applyTextToAllPages() {
@@ -3686,8 +4117,19 @@ void MainWindow::setActiveTextSizePt(double pt) {
     bool hasPartial = activeTextSubSelection(selOid, selStart, selLen, totalLen, fromPropBox) &&
                       selLen > 0 && selLen < totalLen;
     if (scene_) scene_->commitActiveInlineTextEdit();
-    auto* obj = findSelectedObject();
-    if (obj && (obj->kind == document::ObjectKind::Text || obj->kind == document::ObjectKind::VariableText)) {
+    auto objs = findSelectedObjects();
+    if (objs.empty()) {
+        defaultTextSizePt_ = static_cast<int>(std::round(clamped));
+        setFontSizeComboText(ctxFontSize_, defaultTextSizePt_);
+        return;
+    }
+    if (objs.size() == 1) {
+        auto* obj = objs.front();
+        if (obj->kind != document::ObjectKind::Text && obj->kind != document::ObjectKind::VariableText) {
+            defaultTextSizePt_ = static_cast<int>(std::round(clamped));
+            setFontSizeComboText(ctxFontSize_, defaultTextSizePt_);
+            return;
+        }
         if (hasPartial && selOid.toStdString() == obj->id) {
             applyRichTextSpan(selOid, selStart, selLen, "", clamped);
             if (!fromPropBox && scene_) {
@@ -3700,12 +4142,20 @@ void MainWindow::setActiveTextSizePt(double pt) {
             }
             return;
         }
-        auto before = DocumentLayoutSnapshot::capture(doc_);
-        double rounded = std::round(clamped * 10.0) / 10.0;
-        std::string s = (std::abs(rounded - std::round(rounded)) < 0.05)
-                            ? std::to_string(static_cast<int>(std::round(rounded)))
-                            : QString::number(rounded, 'f', 1).toStdString();
+    }
+    double rounded = std::round(clamped * 10.0) / 10.0;
+    std::string s = (std::abs(rounded - std::round(rounded)) < 0.05)
+                        ? std::to_string(static_cast<int>(std::round(rounded)))
+                        : QString::number(rounded, 'f', 1).toStdString();
+    auto before = DocumentLayoutSnapshot::capture(doc_);
+    bool any = false;
+    for (auto* obj : objs) {
+        if (obj->kind != document::ObjectKind::Text && obj->kind != document::ObjectKind::VariableText) continue;
         obj->metadata["fontSizePt"] = s;
+        document::Document::recordStyleOverride(*obj, "fontSizePt");
+        if (parseMetaStrSafe(*obj, "textMode", "paragraph") == "point") {
+            expandPointTextBounds(*obj);
+        }
         auto spans = richtext::parseSpans(parseMetaStrSafe(*obj, "richRuns"));
         if (!spans.empty()) {
             auto cleared = richtext::clearSpanProperty(spans, false, true, false, false, false);
@@ -3713,14 +4163,13 @@ void MainWindow::setActiveTextSizePt(double pt) {
             if (ser.empty()) obj->metadata.erase("richRuns");
             else obj->metadata["richRuns"] = std::move(ser);
         }
-        doc_.invalidateApproval();
-        pushDocMutation("Font Size", before);
-        refreshCanvas();
-        syncPropertiesPanel(QString::fromStdString(obj->id));
-    } else {
-        defaultTextSizePt_ = static_cast<int>(std::round(clamped));
-        setFontSizeComboText(ctxFontSize_, defaultTextSizePt_);
+        any = true;
     }
+    if (!any) return;
+    doc_.invalidateApproval();
+    pushDocMutation(objs.size() > 1 ? "Font Size (Selection)" : "Font Size", before);
+    refreshCanvas();
+    syncPropertiesPanel(QString::fromStdString(objs.front()->id));
 }
 
 void MainWindow::setActiveCalPartSizePt(double pt) {
@@ -3744,8 +4193,8 @@ void MainWindow::applyFillColorToSelected(const document::Color& c) {
     bool hasPartial = activeTextSubSelection(selOid, selStart, selLen, totalLen, fromPropBox) &&
                       selLen > 0 && selLen < totalLen;
     if (scene_) scene_->commitActiveInlineTextEdit();
-    auto* obj = findSelectedObject();
-    if (!obj) {
+    auto objs = findSelectedObjects();
+    if (objs.empty()) {
         if (scene_ && scene_->activeTool() == canvas::CanvasTool::Text) {
             defaultTextColor_ = c;
             syncSwatchButton(ctxTextColor_, c);
@@ -3753,40 +4202,51 @@ void MainWindow::applyFillColorToSelected(const document::Color& c) {
         }
         return;
     }
-    if ((obj->kind == document::ObjectKind::Text || obj->kind == document::ObjectKind::VariableText) &&
-        hasPartial && selOid.toStdString() == obj->id) {
-        QColor qc(c.r, c.g, c.b);
-        applyRichTextSpan(selOid, selStart, selLen, qc.name().toUpper(), 0.0);
-        if (!fromPropBox && scene_) {
-            scene_->beginInlineTextEdit(selOid, selStart, selLen);
-        } else if (fromPropBox && propText_) {
-            QTextCursor tc = propText_->textCursor();
-            tc.setPosition(selStart);
-            tc.setPosition(selStart + selLen, QTextCursor::KeepAnchor);
-            propText_->setTextCursor(tc);
+    if (objs.size() == 1) {
+        auto* obj = objs.front();
+        if ((obj->kind == document::ObjectKind::Text || obj->kind == document::ObjectKind::VariableText) &&
+            hasPartial && selOid.toStdString() == obj->id) {
+            QColor qc(c.r, c.g, c.b);
+            applyRichTextSpan(selOid, selStart, selLen, qc.name().toUpper(), 0.0);
+            if (!fromPropBox && scene_) {
+                scene_->beginInlineTextEdit(selOid, selStart, selLen);
+            } else if (fromPropBox && propText_) {
+                QTextCursor tc = propText_->textCursor();
+                tc.setPosition(selStart);
+                tc.setPosition(selStart + selLen, QTextCursor::KeepAnchor);
+                propText_->setTextCursor(tc);
+            }
+            return;
         }
-        return;
     }
     auto before = DocumentLayoutSnapshot::capture(doc_);
-    if (obj->kind == document::ObjectKind::CalendarGrid || obj->kind == document::ObjectKind::Legend) {
-        QColor qc(c.r, c.g, c.b);
-        obj->metadata[calPartPrefix(activeCalSubPart_) + "Color"] = qc.name().toUpper().toStdString();
-    } else {
-        obj->fill = c;
-        if (obj->kind == document::ObjectKind::Text || obj->kind == document::ObjectKind::VariableText) {
-            auto spans = richtext::parseSpans(parseMetaStrSafe(*obj, "richRuns"));
-            if (!spans.empty()) {
-                auto cleared = richtext::clearSpanProperty(spans, true, false, false, false, false);
-                std::string ser = richtext::serializeSpans(cleared);
-                if (ser.empty()) obj->metadata.erase("richRuns");
-                else obj->metadata["richRuns"] = std::move(ser);
+    for (auto* obj : objs) {
+        if (obj->kind == document::ObjectKind::CalendarGrid || obj->kind == document::ObjectKind::Legend) {
+            QColor qc(c.r, c.g, c.b);
+            obj->metadata[calPartPrefix(activeCalSubPart_) + "Color"] = qc.name().toUpper().toStdString();
+        } else {
+            obj->fill = c;
+            if (obj->kind == document::ObjectKind::Text || obj->kind == document::ObjectKind::VariableText) {
+                document::Document::recordStyleOverride(*obj, "fill");
+            }
+            if (obj->kind == document::ObjectKind::Rect || obj->kind == document::ObjectKind::Ellipse) {
+                obj->metadata.erase("noFill");
+            }
+            if (obj->kind == document::ObjectKind::Text || obj->kind == document::ObjectKind::VariableText) {
+                auto spans = richtext::parseSpans(parseMetaStrSafe(*obj, "richRuns"));
+                if (!spans.empty()) {
+                    auto cleared = richtext::clearSpanProperty(spans, true, false, false, false, false);
+                    std::string ser = richtext::serializeSpans(cleared);
+                    if (ser.empty()) obj->metadata.erase("richRuns");
+                    else obj->metadata["richRuns"] = std::move(ser);
+                }
             }
         }
     }
     doc_.invalidateApproval();
-    pushDocMutation("Change Color", before);
+    pushDocMutation(objs.size() > 1 ? "Change Color (Selection)" : "Change Color", before);
     refreshCanvas();
-    syncPropertiesPanel(QString::fromStdString(obj->id));
+    syncPropertiesPanel(QString::fromStdString(objs.front()->id));
 }
 
 void MainWindow::pickColorForSelected() {
@@ -3794,8 +4254,8 @@ void MainWindow::pickColorForSelected() {
     bool hasPartial = activeTextSubSelection(selOid, selStart, selLen, totalLen, fromPropBox) &&
                       selLen > 0 && selLen < totalLen;
     if (scene_) scene_->commitActiveInlineTextEdit();
-    auto* obj = findSelectedObject();
-    if (!obj) {
+    auto objs = findSelectedObjects();
+    if (objs.empty()) {
         if (scene_ && scene_->activeTool() == canvas::CanvasTool::Text) {
             QColor cur(defaultTextColor_.r, defaultTextColor_.g, defaultTextColor_.b);
             QColor chosen = QColorDialog::getColor(cur, this, "Default Text Color");
@@ -3809,13 +4269,14 @@ void MainWindow::pickColorForSelected() {
         }
         return;
     }
-    if (obj->kind == document::ObjectKind::CalendarGrid || obj->kind == document::ObjectKind::Legend) {
+    auto* obj = objs.front();
+    if (objs.size() == 1 && (obj->kind == document::ObjectKind::CalendarGrid || obj->kind == document::ObjectKind::Legend)) {
         pickCalPartColor(false);
         return;
     }
     bool isText = (obj->kind == document::ObjectKind::Text || obj->kind == document::ObjectKind::VariableText);
     QColor cur(QString::fromStdString(export_engine::SvgExporter::colorToCssHex(obj->fill)));
-    if (isText && hasPartial && selOid.toStdString() == obj->id) {
+    if (objs.size() == 1 && isText && hasPartial && selOid.toStdString() == obj->id) {
         auto spans = richtext::parseSpans(parseMetaStrSafe(*obj, "richRuns"));
         for (const auto& sp : spans) {
             if (selStart >= sp.start && selStart < sp.start + sp.len && !sp.colorHex.empty()) {
@@ -3825,9 +4286,9 @@ void MainWindow::pickColorForSelected() {
             }
         }
     }
-    QColor chosen = QColorDialog::getColor(cur, this, isText ? "Font Color" : "Choose Color");
+    QColor chosen = QColorDialog::getColor(cur, this, isText ? "Font Color" : "Choose Fill Color");
     if (!chosen.isValid()) return;
-    if (isText && hasPartial && selOid.toStdString() == obj->id) {
+    if (objs.size() == 1 && isText && hasPartial && selOid.toStdString() == obj->id) {
         applyRichTextSpan(selOid, selStart, selLen, chosen.name().toUpper(), 0.0);
         if (!fromPropBox && scene_) {
             scene_->beginInlineTextEdit(selOid, selStart, selLen);
@@ -3844,24 +4305,32 @@ void MainWindow::pickColorForSelected() {
                        static_cast<uint8_t>(chosen.green()),
                        static_cast<uint8_t>(chosen.blue()), 1.0};
     auto before = DocumentLayoutSnapshot::capture(doc_);
-    obj->fill = nc;
-    if (isText) {
-        auto spans = richtext::parseSpans(parseMetaStrSafe(*obj, "richRuns"));
-        if (!spans.empty()) {
-            auto cleared = richtext::clearSpanProperty(spans, true, false, false, false, false);
-            std::string ser = richtext::serializeSpans(cleared);
-            if (ser.empty()) obj->metadata.erase("richRuns");
-            else obj->metadata["richRuns"] = std::move(ser);
+    for (auto* o : objs) {
+        o->fill = nc;
+        if (o->kind == document::ObjectKind::Rect || o->kind == document::ObjectKind::Ellipse) {
+            o->metadata.erase("noFill");
+        }
+        if (o->kind == document::ObjectKind::Text || o->kind == document::ObjectKind::VariableText) {
+            auto spans = richtext::parseSpans(parseMetaStrSafe(*o, "richRuns"));
+            if (!spans.empty()) {
+                auto cleared = richtext::clearSpanProperty(spans, true, false, false, false, false);
+                std::string ser = richtext::serializeSpans(cleared);
+                if (ser.empty()) o->metadata.erase("richRuns");
+                else o->metadata["richRuns"] = std::move(ser);
+            }
         }
     }
     doc_.invalidateApproval();
-    pushDocMutation("Change Color", before);
+    pushDocMutation(objs.size() > 1 ? "Change Color (Selection)" : "Change Color", before);
     refreshCanvas();
     syncPropertiesPanel(QString::fromStdString(obj->id));
 }
 
 void MainWindow::syncContextBar(const document::DocObject* obj, int selCount) {
     if (!ctxOptionsStack_) return;
+    if (ctxTextCountLbl_) ctxTextCountLbl_->setVisible(false);
+    if (ctxShapeCountLbl_) ctxShapeCountLbl_->setVisible(false);
+
     if (!obj || selCount == 0) {
         if (scene_ && scene_->activeTool() == canvas::CanvasTool::Text) {
             ctxOptionsStack_->setCurrentIndex(1);
@@ -3888,40 +4357,84 @@ void MainWindow::syncContextBar(const document::DocObject* obj, int selCount) {
         if (ctxBleedToggle_) ctxBleedToggle_->setChecked(showBleed_);
         return;
     }
-    if (selCount >= 2) {
+
+    auto selObjs = findSelectedObjects();
+    bool allText = !selObjs.empty();
+    bool allShapes = !selObjs.empty();
+    for (const auto* o : selObjs) {
+        bool t = (o->kind == document::ObjectKind::Text || o->kind == document::ObjectKind::VariableText);
+        bool s = (o->kind == document::ObjectKind::Rect || o->kind == document::ObjectKind::Ellipse);
+        if (!t) allText = false;
+        if (!s) allShapes = false;
+    }
+
+    if (selCount >= 2 && !allText && !allShapes) {
         ctxOptionsStack_->setCurrentIndex(5);
         return;
     }
-    switch (obj->kind) {
-        case document::ObjectKind::Text:
-        case document::ObjectKind::VariableText: {
-            ctxOptionsStack_->setCurrentIndex(1);
-            QString fam = obj->fontFamily.empty() ? QStringLiteral("Noto Sans") : QString::fromStdString(obj->fontFamily);
-            ctxFont_->setCurrentText(fam);
-            setFontSizeComboText(ctxFontSize_, effectiveTextFontSizePt(*obj));
-            bool isBold = (obj->kind == document::ObjectKind::VariableText && obj->variableKey == "company_name" &&
-                           obj->metadata.find("fontBold") == obj->metadata.end()) ||
-                          (parseMetaIntSafe(*obj, "fontBold", 0) != 0);
-            ctxBold_->setChecked(isBold);
-            ctxItalic_->setChecked(parseMetaIntSafe(*obj, "fontItalic", 0) != 0);
-            if (ctxUnderline_) ctxUnderline_->setChecked(parseMetaIntSafe(*obj, "fontUnderline", 0) != 0);
-            if (ctxUpper_) ctxUpper_->setChecked(parseMetaIntSafe(*obj, "textUppercase", 0) != 0);
-            std::string al = parseMetaStrSafe(*obj, "textAlign", "left");
-            ctxAlignL_->setChecked(al == "left");
-            ctxAlignC_->setChecked(al == "center");
-            ctxAlignR_->setChecked(al == "right");
-            if (ctxAlignJ_) ctxAlignJ_->setChecked(al == "justify");
-            syncSwatchButton(ctxTextColor_, obj->fill);
-            if (ctxTextRot_) { QSignalBlocker b(ctxTextRot_); ctxTextRot_->setValue(parseMetaDoubleSafe(*obj, "rotationDeg", 0.0)); }
-            if (ctxWarp_) {
-                QSignalBlocker b(ctxWarp_);
-                int wi = ctxWarp_->findData(QString::fromStdString(parseMetaStrSafe(*obj, "textWarp", "none")));
-                ctxWarp_->setCurrentIndex(wi >= 0 ? wi : 0);
-            }
-            ctxOutline_->setChecked(parseMetaDoubleSafe(*obj, "textStrokeWidthMm", 0.0) > 0.05);
-            ctxShadow_->setChecked(parseMetaDoubleSafe(*obj, "textShadowOffsetMm", 0.0) > 0.05);
-            break;
+    if (allText) {
+        ctxOptionsStack_->setCurrentIndex(1);
+        if (ctxTextCountLbl_) {
+            ctxTextCountLbl_->setText(QString("%1 Text").arg(selCount));
+            ctxTextCountLbl_->setVisible(selCount >= 2);
         }
+        QString fam = obj->fontFamily.empty() ? QStringLiteral("Noto Sans") : QString::fromStdString(obj->fontFamily);
+        ctxFont_->setCurrentText(fam);
+        setFontSizeComboText(ctxFontSize_, effectiveTextFontSizePt(*obj));
+        bool isBold = (obj->kind == document::ObjectKind::VariableText && obj->variableKey == "company_name" &&
+                       obj->metadata.find("fontBold") == obj->metadata.end()) ||
+                      (parseMetaIntSafe(*obj, "fontBold", 0) != 0);
+        ctxBold_->setChecked(isBold);
+        ctxItalic_->setChecked(parseMetaIntSafe(*obj, "fontItalic", 0) != 0);
+        if (ctxUnderline_) ctxUnderline_->setChecked(parseMetaIntSafe(*obj, "fontUnderline", 0) != 0);
+        if (ctxUpper_) ctxUpper_->setChecked(parseMetaIntSafe(*obj, "textUppercase", 0) != 0);
+        std::string al = parseMetaStrSafe(*obj, "textAlign", "left");
+        ctxAlignL_->setChecked(al == "left");
+        ctxAlignC_->setChecked(al == "center");
+        ctxAlignR_->setChecked(al == "right");
+        if (ctxAlignJ_) ctxAlignJ_->setChecked(al == "justify");
+        syncSwatchButton(ctxTextColor_, obj->fill);
+        if (ctxTextRot_) { QSignalBlocker b(ctxTextRot_); ctxTextRot_->setValue(parseMetaDoubleSafe(*obj, "rotationDeg", 0.0)); }
+        if (ctxWarp_) {
+            QSignalBlocker b(ctxWarp_);
+            int wi = ctxWarp_->findData(QString::fromStdString(parseMetaStrSafe(*obj, "textWarp", "none")));
+            ctxWarp_->setCurrentIndex(wi >= 0 ? wi : 0);
+        }
+        ctxOutline_->setChecked(parseMetaDoubleSafe(*obj, "textStrokeWidthMm", 0.0) > 0.05);
+        ctxShadow_->setChecked(parseMetaDoubleSafe(*obj, "textShadowOffsetMm", 0.0) > 0.05);
+        return;
+    }
+    if (allShapes) {
+        ctxOptionsStack_->setCurrentIndex(3);
+        if (ctxShapeCountLbl_) {
+            ctxShapeCountLbl_->setText(QString("%1 Shapes").arg(selCount));
+            ctxShapeCountLbl_->setVisible(selCount >= 2);
+        }
+        bool hasFill = (parseMetaStrSafe(*obj, "noFill", "0") != "1");
+        if (ctxShapeFillChk_) { QSignalBlocker b(ctxShapeFillChk_); ctxShapeFillChk_->setChecked(hasFill); }
+        syncSwatchButton(ctxShapeColor_, obj->fill);
+        bool hasStroke = obj->stroke.has_value();
+        if (ctxShapeStrokeChk_) { QSignalBlocker b(ctxShapeStrokeChk_); ctxShapeStrokeChk_->setChecked(hasStroke); }
+        document::Color stPreview = hasStroke ? *obj->stroke
+                                              : document::Color{document::ColorSpace::RGB, 0, 0, 0, 0, "", 203, 213, 225, 1.0};
+        syncSwatchButton(ctxShapeStrokeColor_, stPreview);
+        if (ctxShapeStrokeWidth_) {
+            QSignalBlocker b(ctxShapeStrokeWidth_);
+            double wMm = hasStroke ? std::max(0.1, document::umToMm(obj->strokeWidthUm)) : 0.25;
+            ctxShapeStrokeWidth_->setValue(wMm);
+        }
+        bool isRect = (obj->kind == document::ObjectKind::Rect);
+        ctxShapeVariant_->setVisible(isRect);
+        if (isRect) {
+            int si = ctxShapeVariant_->findData(QString::fromStdString(parseMetaStrSafe(*obj, "shapeVariant", "")));
+            ctxShapeVariant_->setCurrentIndex(si >= 0 ? si : 0);
+        }
+        ctxShapeOpacity_->setValue(static_cast<int>(std::round(obj->opacity * 100.0)));
+        ctxShapeLock_->setChecked(obj->locked);
+        return;
+    }
+
+    switch (obj->kind) {
         case document::ObjectKind::Image: {
             ctxOptionsStack_->setCurrentIndex(2);
             int ci = ctxClipShape_->findData(QString::fromStdString(parseMetaStrSafe(*obj, "clipShape", "rect")));
@@ -3929,20 +4442,6 @@ void MainWindow::syncContextBar(const document::DocObject* obj, int selCount) {
             int gi = ctxGradMode_->findData(QString::fromStdString(parseMetaStrSafe(*obj, "gradientMask", "none")));
             ctxGradMode_->setCurrentIndex(gi >= 0 ? gi : 0);
             ctxImgOpacity_->setValue(static_cast<int>(std::round(obj->opacity * 100.0)));
-            break;
-        }
-        case document::ObjectKind::Rect:
-        case document::ObjectKind::Ellipse: {
-            ctxOptionsStack_->setCurrentIndex(3);
-            syncSwatchButton(ctxShapeColor_, obj->fill);
-            bool isRect = (obj->kind == document::ObjectKind::Rect);
-            ctxShapeVariant_->setVisible(isRect);
-            if (isRect) {
-                int si = ctxShapeVariant_->findData(QString::fromStdString(parseMetaStrSafe(*obj, "shapeVariant", "")));
-                ctxShapeVariant_->setCurrentIndex(si >= 0 ? si : 0);
-            }
-            ctxShapeOpacity_->setValue(static_cast<int>(std::round(obj->opacity * 100.0)));
-            ctxShapeLock_->setChecked(obj->locked);
             break;
         }
         case document::ObjectKind::CalendarGrid:
@@ -3963,10 +4462,9 @@ void MainWindow::syncContextBar(const document::DocObject* obj, int selCount) {
 
 void MainWindow::syncPropertiesPanel(const QString& /*objectId*/) {
     updatingProps_ = true;
-    auto* obj = findSelectedObject();
-    QStringList selIds = scene_ ? scene_->selectedObjectIds() : QStringList{};
-    int selCount = static_cast<int>(selIds.size());
-    if (!obj) selCount = 0;
+    auto selObjs = findSelectedObjects();
+    auto* obj = selObjs.empty() ? nullptr : selObjs.front();
+    int selCount = static_cast<int>(selObjs.size());
 
     bool hasObj = (obj != nullptr);
     emptyPropsCard_->setVisible(!hasObj);
@@ -3974,13 +4472,25 @@ void MainWindow::syncPropertiesPanel(const QString& /*objectId*/) {
     selDupBtn_->setEnabled(hasObj);
     selDelBtn_->setEnabled(hasObj);
 
-    bool isText = hasObj && (obj->kind == document::ObjectKind::Text || obj->kind == document::ObjectKind::VariableText);
-    bool isImg  = hasObj && (obj->kind == document::ObjectKind::Image);
-    bool isRect = hasObj && (obj->kind == document::ObjectKind::Rect);
-    bool isEll  = hasObj && (obj->kind == document::ObjectKind::Ellipse);
-    bool isCal  = hasObj && (obj->kind == document::ObjectKind::CalendarGrid || obj->kind == document::ObjectKind::Legend);
+    bool allText = hasObj;
+    bool allShapes = hasObj;
+    bool allRects = hasObj;
+    for (const auto* o : selObjs) {
+        bool t = (o->kind == document::ObjectKind::Text || o->kind == document::ObjectKind::VariableText);
+        bool s = (o->kind == document::ObjectKind::Rect || o->kind == document::ObjectKind::Ellipse);
+        if (!t) allText = false;
+        if (!s) allShapes = false;
+        if (o->kind != document::ObjectKind::Rect) allRects = false;
+    }
+    bool isText = hasObj && allText;
+    bool isImg  = hasObj && selCount == 1 && (obj->kind == document::ObjectKind::Image);
+    bool isRect = hasObj && allRects;
+    bool isEll  = hasObj && allShapes && !allRects;
+    bool isCal  = hasObj && selCount == 1 && (obj->kind == document::ObjectKind::CalendarGrid || obj->kind == document::ObjectKind::Legend);
 
     textPropsCard_->setVisible(isText);
+    if (propTextContentLbl_) propTextContentLbl_->setVisible(isText && selCount == 1);
+    if (propText_) propText_->setVisible(isText && selCount == 1);
     imagePropsCard_->setVisible(isImg);
     shapePropsCard_->setVisible(isRect || isEll);
     calObjPropsCard_->setVisible(isCal);
@@ -4097,6 +4607,19 @@ void MainWindow::syncPropertiesPanel(const QString& /*objectId*/) {
             propWarpMode_->setCurrentIndex(wi >= 0 ? wi : 0);
         }
         if (propWarpBend_) propWarpBend_->setValue(parseMetaDoubleSafe(*obj, "textWarpBend", 0.0));
+        refreshTextStyleCombo(obj);
+        std::string tMode = parseMetaStrSafe(*obj, "textMode", "paragraph");
+        if (propPointModeBtn_) propPointModeBtn_->setChecked(tMode == "point");
+        if (propParaModeBtn_) propParaModeBtn_->setChecked(tMode != "point");
+        std::string wMode = parseMetaStrSafe(*obj, "writingMode", "horizontal-tb");
+        if (propHorizBtn_) propHorizBtn_->setChecked(wMode != "vertical-rl");
+        if (propVertBtn_) propVertBtn_->setChecked(wMode == "vertical-rl");
+        if (propTextPathMode_) {
+            int pmi = propTextPathMode_->findData(QString::fromStdString(parseMetaStrSafe(*obj, "textPathMode", "none")));
+            propTextPathMode_->setCurrentIndex(pmi >= 0 ? pmi : 0);
+        }
+        if (propTextPathOffset_) propTextPathOffset_->setValue(parseMetaIntSafe(*obj, "textPathOffsetPct", 0));
+        if (propKOnlyBlack_) propKOnlyBlack_->setChecked(parseMetaStrSafe(*obj, "kOnlyBlack", "") == "1");
         if (propTxtX_) propTxtX_->setValue(document::umToMm(obj->bounds.x));
         if (propTxtY_) propTxtY_->setValue(document::umToMm(obj->bounds.y));
         if (propTxtRot_) propTxtRot_->setValue(parseMetaDoubleSafe(*obj, "rotationDeg", 0.0));
@@ -4138,7 +4661,18 @@ void MainWindow::syncPropertiesPanel(const QString& /*objectId*/) {
         if (imgFlipVBtn_) imgFlipVBtn_->setChecked(parseMetaStrSafe(*obj, "flipV", "0") == "1");
     }
     if (isRect || isEll) {
+        bool hasFill = (parseMetaStrSafe(*obj, "noFill", "0") != "1");
+        if (propShapeFillChk_) { QSignalBlocker b(propShapeFillChk_); propShapeFillChk_->setChecked(hasFill); }
         syncSwatchButton(propShapeColorBtn_, obj->fill);
+        bool hasStroke = obj->stroke.has_value();
+        if (propShapeStrokeChk_) { QSignalBlocker b(propShapeStrokeChk_); propShapeStrokeChk_->setChecked(hasStroke); }
+        document::Color stPreview = hasStroke ? *obj->stroke
+                                              : document::Color{document::ColorSpace::RGB, 0, 0, 0, 0, "", 203, 213, 225, 1.0};
+        syncSwatchButton(propShapeStrokeColorBtn_, stPreview);
+        if (propShapeStrokeWidth_) {
+            QSignalBlocker b(propShapeStrokeWidth_);
+            propShapeStrokeWidth_->setValue(hasStroke ? std::max(0.1, document::umToMm(obj->strokeWidthUm)) : 0.25);
+        }
         propShapeVariantLbl_->setVisible(isRect);
         propShapeVariant_->setVisible(isRect);
         propCornerRadLbl_->setVisible(isRect);
@@ -4153,15 +4687,29 @@ void MainWindow::syncPropertiesPanel(const QString& /*objectId*/) {
         syncCalTypographyControls(obj);
     }
 
-    if (layersList_) {
-        layersList_->blockSignals(true);
-        for (int i = 0; i < layersList_->count(); ++i) {
-            if (layersList_->item(i)->data(Qt::UserRole).toString().toStdString() == obj->id) {
-                layersList_->setCurrentRow(i);
-                break;
+    if (layersTree_) {
+        layersTree_->blockSignals(true);
+        layersTree_->clearSelection();
+        QStringList selIds = scene_ ? scene_->selectedObjectIds() : QStringList{};
+        QTreeWidgetItem* firstMatch = nullptr;
+        for (int i = 0; i < layersTree_->topLevelItemCount(); ++i) {
+            auto* top = layersTree_->topLevelItem(i);
+            QString topId = top->data(0, Qt::UserRole).toString();
+            if (!topId.isEmpty() && selIds.contains(topId)) {
+                top->setSelected(true);
+                if (!firstMatch) firstMatch = top;
+            }
+            for (int c = 0; c < top->childCount(); ++c) {
+                auto* ch = top->child(c);
+                QString cid = ch->data(0, Qt::UserRole).toString();
+                if (!cid.isEmpty() && selIds.contains(cid)) {
+                    ch->setSelected(true);
+                    if (!firstMatch) firstMatch = ch;
+                }
             }
         }
-        layersList_->blockSignals(false);
+        if (firstMatch) layersTree_->setCurrentItem(firstMatch);
+        layersTree_->blockSignals(false);
     }
 
     syncContextBar(obj, selCount);
@@ -4248,11 +4796,24 @@ void MainWindow::refreshPagesList() {
 }
 
 void MainWindow::refreshLayersList() {
-    if (!layersList_ || currentPageIndex_ >= doc_.pages.size()) return;
-    QString selectedId = scene_ ? scene_->selectedObjectId() : QString();
-    layersList_->setIconSize(QSize(15, 15));
-    layersList_->blockSignals(true);
-    layersList_->clear();
+    if (!layersTree_ || currentPageIndex_ >= doc_.pages.size()) return;
+    QString filterNeedle = layerFilterEdit_ ? layerFilterEdit_->text().trimmed().toLower() : QString();
+    QStringList selIds = scene_ ? scene_->selectedObjectIds() : QStringList{};
+
+    // Remember which folders the user expanded across canvas refreshes
+    QSet<QString> expandedKeys;
+    for (int i = 0; i < layersTree_->topLevelItemCount(); ++i) {
+        auto* top = layersTree_->topLevelItem(i);
+        if (top->isExpanded()) {
+            QString fk = top->data(0, Qt::UserRole + 1).toString();
+            if (!fk.isEmpty()) expandedKeys.insert(fk);
+        }
+    }
+
+    layersTree_->setUpdatesEnabled(false);
+    layersTree_->blockSignals(true);
+    layersTree_->clear();
+
     std::vector<const document::DocObject*> sorted;
     for (const auto& o : doc_.pages[currentPageIndex_].objects) {
         if (o.kind == document::ObjectKind::DateCell ||
@@ -4264,20 +4825,83 @@ void MainWindow::refreshLayersList() {
     std::sort(sorted.begin(), sorted.end(), [](const document::DocObject* a, const document::DocObject* b) {
         return a->zOrder > b->zOrder;
     });
+
+    QHash<QString, QTreeWidgetItem*> folderByKey;
+    QHash<QString, QString> folderBaseLabel;
+    QHash<QString, int> folderChildCount;
+
     for (const auto* o : sorted) {
         QString label = QString::fromStdString(o->name.empty() ? o->id : o->name);
+        if (!filterNeedle.isEmpty()) {
+            QString role = QString::fromStdString(parseMetaStrSafe(*o, "calRole"));
+            QString txt = QString::fromStdString(o->text);
+            if (!label.toLower().contains(filterNeedle) &&
+                !role.toLower().contains(filterNeedle) &&
+                !txt.toLower().contains(filterNeedle)) {
+                continue;
+            }
+        }
         if (!o->visible) label += "  (hidden)";
         if (o->locked) label += "  [L]";
-        auto* item = new QListWidgetItem(layerKindIcon(o->kind), label);
-        item->setData(Qt::UserRole, QString::fromStdString(o->id));
-        item->setToolTip(QString("%1 (z=%2) — double-click to edit/toggle").arg(QString::fromStdString(document::toString(o->kind))).arg(o->zOrder));
-        if (!o->visible) item->setForeground(QColor("#71717a"));
-        layersList_->addItem(item);
-        if (!selectedId.isEmpty() && QString::fromStdString(o->id) == selectedId) {
-            layersList_->setCurrentItem(item);
+
+        std::string tableId = parseMetaStrSafe(*o, "tableId");
+        std::string groupId = parseMetaStrSafe(*o, "groupId");
+        QString folderKey;
+        QString folderTitle;
+        bool isTableFolder = false;
+        if (!tableId.empty()) {
+            folderKey = QStringLiteral("tbl:") + QString::fromStdString(tableId);
+            std::string tblLbl = parseMetaStrSafe(*o, "tableLabel", tableId);
+            folderTitle = QString("Calendar Table: %1").arg(QString::fromStdString(tblLbl));
+            isTableFolder = true;
+        } else if (!groupId.empty()) {
+            folderKey = QStringLiteral("grp:") + QString::fromStdString(groupId);
+            folderTitle = QStringLiteral("Group");
+        }
+
+        auto* item = new QTreeWidgetItem();
+        item->setIcon(0, layerKindIcon(o->kind));
+        item->setText(0, label);
+        item->setData(0, Qt::UserRole, QString::fromStdString(o->id));
+        item->setToolTip(0, QString("%1 (z=%2) — click to select, double-click to edit")
+                                .arg(QString::fromStdString(document::toString(o->kind)))
+                                .arg(o->zOrder));
+        if (!o->visible) item->setForeground(0, QColor("#71717a"));
+
+        if (!folderKey.isEmpty()) {
+            QTreeWidgetItem* folder = folderByKey.value(folderKey, nullptr);
+            if (!folder) {
+                folder = new QTreeWidgetItem(layersTree_);
+                folder->setIcon(0, makeIcon(isTableFolder ? "grid" : "tab_props",
+                                            darkTheme_ ? QColor("#60a5fa") : QColor("#2563eb"), 14));
+                folder->setData(0, Qt::UserRole, QString());
+                folder->setData(0, Qt::UserRole + 1, folderKey);
+                QFont ff = folder->font(0);
+                ff.setBold(true);
+                folder->setFont(0, ff);
+                folderByKey.insert(folderKey, folder);
+                folderBaseLabel.insert(folderKey, folderTitle);
+                folderChildCount.insert(folderKey, 0);
+                folder->setExpanded(!filterNeedle.isEmpty() || expandedKeys.contains(folderKey));
+            }
+            folder->addChild(item);
+            folderChildCount[folderKey] = folderChildCount.value(folderKey) + 1;
+        } else {
+            layersTree_->addTopLevelItem(item);
+        }
+
+        if (selIds.contains(QString::fromStdString(o->id))) {
+            item->setSelected(true);
         }
     }
-    layersList_->blockSignals(false);
+
+    for (auto it = folderByKey.cbegin(); it != folderByKey.cend(); ++it) {
+        int cnt = folderChildCount.value(it.key(), 0);
+        it.value()->setText(0, QString("%1 (%2)").arg(folderBaseLabel.value(it.key())).arg(cnt));
+    }
+
+    layersTree_->blockSignals(false);
+    layersTree_->setUpdatesEnabled(true);
 }
 
 document::DocObject* MainWindow::findSelectedObject() {
@@ -4288,6 +4912,19 @@ document::DocObject* MainWindow::findSelectedObject() {
         if (o.id == target) return &o;
     }
     return nullptr;
+}
+
+std::vector<document::DocObject*> MainWindow::findSelectedObjects() {
+    std::vector<document::DocObject*> out;
+    if (currentPageIndex_ >= doc_.pages.size() || !scene_) return out;
+    QStringList ids = scene_->selectedObjectIds();
+    if (ids.isEmpty()) return out;
+    for (auto& o : doc_.pages[currentPageIndex_].objects) {
+        if (ids.contains(QString::fromStdString(o.id))) {
+            out.push_back(&o);
+        }
+    }
+    return out;
 }
 
 void MainWindow::selectObjectById(const QString& id) {
@@ -4363,6 +5000,7 @@ void MainWindow::insertObject(document::ObjectKind kind, int64_t xUm, int64_t yU
         o.metadata["fontUnderline"] = defaultTextUnderline_ ? "1" : "0";
         o.metadata["textUppercase"] = defaultTextUpper_ ? "1" : "0";
         o.metadata["textAlign"] = defaultTextAlign_.toStdString();
+        o.metadata["textMode"] = (scene_ && scene_->lastTextCreateWasPoint()) ? "point" : "paragraph";
         o.fill = defaultTextColor_;
     }
     std::string newId = o.id;
@@ -4518,34 +5156,35 @@ void MainWindow::toggleTextBold() {
     bool hasPartial = activeTextSubSelection(selOid, selStart, selLen, totalLen, fromPropBox) &&
                       selLen > 0 && selLen < totalLen;
     if (scene_) scene_->commitActiveInlineTextEdit();
-    auto* obj = findSelectedObject();
-    if (!obj) {
+    auto objs = findSelectedObjects();
+    if (objs.empty()) {
         if (scene_ && scene_->activeTool() == canvas::CanvasTool::Text) {
             defaultTextBold_ = !defaultTextBold_;
             if (ctxBold_) ctxBold_->setChecked(defaultTextBold_);
         }
         return;
     }
-    if (obj->kind == document::ObjectKind::CalendarGrid || obj->kind == document::ObjectKind::Legend) {
+    auto* first = objs.front();
+    if (objs.size() == 1 && (first->kind == document::ObjectKind::CalendarGrid || first->kind == document::ObjectKind::Legend)) {
         if (activeCalSubPart_ == "subMonth" || activeCalSubPart_ == "thaban") return;
         std::string key = calPartPrefix(activeCalSubPart_) + "Bold";
         bool defBold = (activeCalSubPart_ != "legendBody");
-        bool cur = (parseMetaStrSafe(*obj, key, defBold ? "1" : "0") == "1");
+        bool cur = (parseMetaStrSafe(*first, key, defBold ? "1" : "0") == "1");
         auto before = DocumentLayoutSnapshot::capture(doc_);
-        obj->metadata[key] = cur ? "0" : "1";
+        first->metadata[key] = cur ? "0" : "1";
         doc_.invalidateApproval();
         pushDocMutation("Toggle Calendar Bold", before);
         refreshCanvas();
-        syncPropertiesPanel(QString::fromStdString(obj->id));
+        syncPropertiesPanel(QString::fromStdString(first->id));
         return;
     }
-    if (obj->kind != document::ObjectKind::Text && obj->kind != document::ObjectKind::VariableText) return;
-    bool defBold = (obj->kind == document::ObjectKind::VariableText && obj->variableKey == "company_name" &&
-                    obj->metadata.find("fontBold") == obj->metadata.end());
-    bool b = defBold || (parseMetaIntSafe(*obj, "fontBold", 0) != 0);
-    if (hasPartial && selOid.toStdString() == obj->id) {
-        auto spans = richtext::parseSpans(parseMetaStrSafe(*obj, "richRuns"));
-        bool curAtSel = b;
+    bool defBold = (first->kind == document::ObjectKind::VariableText && first->variableKey == "company_name" &&
+                    first->metadata.find("fontBold") == first->metadata.end());
+    bool curFirst = defBold || (parseMetaIntSafe(*first, "fontBold", 0) != 0);
+    if (objs.size() == 1 && (first->kind == document::ObjectKind::Text || first->kind == document::ObjectKind::VariableText) &&
+        hasPartial && selOid.toStdString() == first->id) {
+        auto spans = richtext::parseSpans(parseMetaStrSafe(*first, "richRuns"));
+        bool curAtSel = curFirst;
         for (const auto& sp : spans) {
             if (selStart >= sp.start && selStart < sp.start + sp.len && sp.bold >= 0) {
                 curAtSel = (sp.bold != 0);
@@ -4553,29 +5192,34 @@ void MainWindow::toggleTextBold() {
             }
         }
         applyRichTextSpan(selOid, selStart, selLen, "", 0.0, curAtSel ? 0 : 1, -1, -1);
-        if (!fromPropBox && scene_) {
-            scene_->beginInlineTextEdit(selOid, selStart, selLen);
-        } else if (fromPropBox && propText_) {
+        if (!fromPropBox && scene_) scene_->beginInlineTextEdit(selOid, selStart, selLen);
+        else if (fromPropBox && propText_) {
             QTextCursor c = propText_->textCursor();
-            c.setPosition(selStart);
-            c.setPosition(selStart + selLen, QTextCursor::KeepAnchor);
+            c.setPosition(selStart); c.setPosition(selStart + selLen, QTextCursor::KeepAnchor);
             propText_->setTextCursor(c);
         }
         return;
     }
+    const char* nextVal = curFirst ? "0" : "1";
     auto before = DocumentLayoutSnapshot::capture(doc_);
-    obj->metadata["fontBold"] = b ? "0" : "1";
-    auto spans = richtext::parseSpans(parseMetaStrSafe(*obj, "richRuns"));
-    if (!spans.empty()) {
-        auto cleared = richtext::clearSpanProperty(spans, false, false, true, false, false);
-        std::string ser = richtext::serializeSpans(cleared);
-        if (ser.empty()) obj->metadata.erase("richRuns");
-        else obj->metadata["richRuns"] = std::move(ser);
+    bool any = false;
+    for (auto* obj : objs) {
+        if (obj->kind != document::ObjectKind::Text && obj->kind != document::ObjectKind::VariableText) continue;
+        obj->metadata["fontBold"] = nextVal;
+        auto spans = richtext::parseSpans(parseMetaStrSafe(*obj, "richRuns"));
+        if (!spans.empty()) {
+            auto cleared = richtext::clearSpanProperty(spans, false, false, true, false, false);
+            std::string ser = richtext::serializeSpans(cleared);
+            if (ser.empty()) obj->metadata.erase("richRuns");
+            else obj->metadata["richRuns"] = std::move(ser);
+        }
+        any = true;
     }
+    if (!any) return;
     doc_.invalidateApproval();
     pushDocMutation("Toggle Bold", before);
     refreshCanvas();
-    syncPropertiesPanel(QString::fromStdString(obj->id));
+    syncPropertiesPanel(QString::fromStdString(first->id));
 }
 
 void MainWindow::toggleTextItalic() {
@@ -4583,31 +5227,32 @@ void MainWindow::toggleTextItalic() {
     bool hasPartial = activeTextSubSelection(selOid, selStart, selLen, totalLen, fromPropBox) &&
                       selLen > 0 && selLen < totalLen;
     if (scene_) scene_->commitActiveInlineTextEdit();
-    auto* obj = findSelectedObject();
-    if (!obj) {
+    auto objs = findSelectedObjects();
+    if (objs.empty()) {
         if (scene_ && scene_->activeTool() == canvas::CanvasTool::Text) {
             defaultTextItalic_ = !defaultTextItalic_;
             if (ctxItalic_) ctxItalic_->setChecked(defaultTextItalic_);
         }
         return;
     }
-    if (obj->kind == document::ObjectKind::CalendarGrid || obj->kind == document::ObjectKind::Legend) {
+    auto* first = objs.front();
+    if (objs.size() == 1 && (first->kind == document::ObjectKind::CalendarGrid || first->kind == document::ObjectKind::Legend)) {
         if (activeCalSubPart_ == "thaban" || activeCalSubPart_ == "holidayCell") return;
         std::string key = calPartPrefix(activeCalSubPart_) + "Italic";
-        bool cur = (parseMetaStrSafe(*obj, key, "0") == "1");
+        bool cur = (parseMetaStrSafe(*first, key, "0") == "1");
         auto before = DocumentLayoutSnapshot::capture(doc_);
-        obj->metadata[key] = cur ? "0" : "1";
+        first->metadata[key] = cur ? "0" : "1";
         doc_.invalidateApproval();
         pushDocMutation("Toggle Calendar Italic", before);
         refreshCanvas();
-        syncPropertiesPanel(QString::fromStdString(obj->id));
+        syncPropertiesPanel(QString::fromStdString(first->id));
         return;
     }
-    if (obj->kind != document::ObjectKind::Text && obj->kind != document::ObjectKind::VariableText) return;
-    bool it = (parseMetaIntSafe(*obj, "fontItalic", 0) != 0);
-    if (hasPartial && selOid.toStdString() == obj->id) {
-        auto spans = richtext::parseSpans(parseMetaStrSafe(*obj, "richRuns"));
-        bool curAtSel = it;
+    bool curFirst = (parseMetaIntSafe(*first, "fontItalic", 0) != 0);
+    if (objs.size() == 1 && (first->kind == document::ObjectKind::Text || first->kind == document::ObjectKind::VariableText) &&
+        hasPartial && selOid.toStdString() == first->id) {
+        auto spans = richtext::parseSpans(parseMetaStrSafe(*first, "richRuns"));
+        bool curAtSel = curFirst;
         for (const auto& sp : spans) {
             if (selStart >= sp.start && selStart < sp.start + sp.len && sp.italic >= 0) {
                 curAtSel = (sp.italic != 0);
@@ -4615,29 +5260,34 @@ void MainWindow::toggleTextItalic() {
             }
         }
         applyRichTextSpan(selOid, selStart, selLen, "", 0.0, -1, curAtSel ? 0 : 1, -1);
-        if (!fromPropBox && scene_) {
-            scene_->beginInlineTextEdit(selOid, selStart, selLen);
-        } else if (fromPropBox && propText_) {
+        if (!fromPropBox && scene_) scene_->beginInlineTextEdit(selOid, selStart, selLen);
+        else if (fromPropBox && propText_) {
             QTextCursor c = propText_->textCursor();
-            c.setPosition(selStart);
-            c.setPosition(selStart + selLen, QTextCursor::KeepAnchor);
+            c.setPosition(selStart); c.setPosition(selStart + selLen, QTextCursor::KeepAnchor);
             propText_->setTextCursor(c);
         }
         return;
     }
+    const char* nextVal = curFirst ? "0" : "1";
     auto before = DocumentLayoutSnapshot::capture(doc_);
-    obj->metadata["fontItalic"] = it ? "0" : "1";
-    auto spans = richtext::parseSpans(parseMetaStrSafe(*obj, "richRuns"));
-    if (!spans.empty()) {
-        auto cleared = richtext::clearSpanProperty(spans, false, false, false, true, false);
-        std::string ser = richtext::serializeSpans(cleared);
-        if (ser.empty()) obj->metadata.erase("richRuns");
-        else obj->metadata["richRuns"] = std::move(ser);
+    bool any = false;
+    for (auto* obj : objs) {
+        if (obj->kind != document::ObjectKind::Text && obj->kind != document::ObjectKind::VariableText) continue;
+        obj->metadata["fontItalic"] = nextVal;
+        auto spans = richtext::parseSpans(parseMetaStrSafe(*obj, "richRuns"));
+        if (!spans.empty()) {
+            auto cleared = richtext::clearSpanProperty(spans, false, false, false, true, false);
+            std::string ser = richtext::serializeSpans(cleared);
+            if (ser.empty()) obj->metadata.erase("richRuns");
+            else obj->metadata["richRuns"] = std::move(ser);
+        }
+        any = true;
     }
+    if (!any) return;
     doc_.invalidateApproval();
     pushDocMutation("Toggle Italic", before);
     refreshCanvas();
-    syncPropertiesPanel(QString::fromStdString(obj->id));
+    syncPropertiesPanel(QString::fromStdString(first->id));
 }
 
 void MainWindow::toggleTextUnderline() {
@@ -4645,19 +5295,20 @@ void MainWindow::toggleTextUnderline() {
     bool hasPartial = activeTextSubSelection(selOid, selStart, selLen, totalLen, fromPropBox) &&
                       selLen > 0 && selLen < totalLen;
     if (scene_) scene_->commitActiveInlineTextEdit();
-    auto* obj = findSelectedObject();
-    if (!obj) {
+    auto objs = findSelectedObjects();
+    if (objs.empty()) {
         if (scene_ && scene_->activeTool() == canvas::CanvasTool::Text) {
             defaultTextUnderline_ = !defaultTextUnderline_;
             if (ctxUnderline_) ctxUnderline_->setChecked(defaultTextUnderline_);
         }
         return;
     }
-    if (obj->kind != document::ObjectKind::Text && obj->kind != document::ObjectKind::VariableText) return;
-    bool cur = (parseMetaIntSafe(*obj, "fontUnderline", 0) != 0);
-    if (hasPartial && selOid.toStdString() == obj->id) {
-        auto spans = richtext::parseSpans(parseMetaStrSafe(*obj, "richRuns"));
-        bool curAtSel = cur;
+    auto* first = objs.front();
+    bool curFirst = (parseMetaIntSafe(*first, "fontUnderline", 0) != 0);
+    if (objs.size() == 1 && (first->kind == document::ObjectKind::Text || first->kind == document::ObjectKind::VariableText) &&
+        hasPartial && selOid.toStdString() == first->id) {
+        auto spans = richtext::parseSpans(parseMetaStrSafe(*first, "richRuns"));
+        bool curAtSel = curFirst;
         for (const auto& sp : spans) {
             if (selStart >= sp.start && selStart < sp.start + sp.len && sp.underline >= 0) {
                 curAtSel = (sp.underline != 0);
@@ -4665,29 +5316,34 @@ void MainWindow::toggleTextUnderline() {
             }
         }
         applyRichTextSpan(selOid, selStart, selLen, "", 0.0, -1, -1, curAtSel ? 0 : 1);
-        if (!fromPropBox && scene_) {
-            scene_->beginInlineTextEdit(selOid, selStart, selLen);
-        } else if (fromPropBox && propText_) {
+        if (!fromPropBox && scene_) scene_->beginInlineTextEdit(selOid, selStart, selLen);
+        else if (fromPropBox && propText_) {
             QTextCursor c = propText_->textCursor();
-            c.setPosition(selStart);
-            c.setPosition(selStart + selLen, QTextCursor::KeepAnchor);
+            c.setPosition(selStart); c.setPosition(selStart + selLen, QTextCursor::KeepAnchor);
             propText_->setTextCursor(c);
         }
         return;
     }
+    const char* nextVal = curFirst ? "0" : "1";
     auto before = DocumentLayoutSnapshot::capture(doc_);
-    obj->metadata["fontUnderline"] = cur ? "0" : "1";
-    auto spans = richtext::parseSpans(parseMetaStrSafe(*obj, "richRuns"));
-    if (!spans.empty()) {
-        auto cleared = richtext::clearSpanProperty(spans, false, false, false, false, true);
-        std::string ser = richtext::serializeSpans(cleared);
-        if (ser.empty()) obj->metadata.erase("richRuns");
-        else obj->metadata["richRuns"] = std::move(ser);
+    bool any = false;
+    for (auto* obj : objs) {
+        if (obj->kind != document::ObjectKind::Text && obj->kind != document::ObjectKind::VariableText) continue;
+        obj->metadata["fontUnderline"] = nextVal;
+        auto spans = richtext::parseSpans(parseMetaStrSafe(*obj, "richRuns"));
+        if (!spans.empty()) {
+            auto cleared = richtext::clearSpanProperty(spans, false, false, false, false, true);
+            std::string ser = richtext::serializeSpans(cleared);
+            if (ser.empty()) obj->metadata.erase("richRuns");
+            else obj->metadata["richRuns"] = std::move(ser);
+        }
+        any = true;
     }
+    if (!any) return;
     doc_.invalidateApproval();
     pushDocMutation("Toggle Underline", before);
     refreshCanvas();
-    syncPropertiesPanel(QString::fromStdString(obj->id));
+    syncPropertiesPanel(QString::fromStdString(first->id));
 }
 
 void MainWindow::toggleTextStrike() {
@@ -4725,7 +5381,6 @@ void MainWindow::setTextAlign(const QString& align) {
         }
         return;
     }
-    if (obj->kind != document::ObjectKind::Text && obj->kind != document::ObjectKind::VariableText) return;
     applyTextMetaKey("textAlign", align.toStdString(), "Text Alignment");
 }
 
@@ -4734,48 +5389,50 @@ void MainWindow::setTextVAlign(const QString& vAlign) {
 }
 
 void MainWindow::setSelectedOpacityPct(int pct) {
-    auto* obj = findSelectedObject();
-    if (!obj) return;
+    auto objs = findSelectedObjects();
+    if (objs.empty()) return;
     int clamped = std::clamp(pct, 5, 100);
     auto before = DocumentLayoutSnapshot::capture(doc_);
-    obj->opacity = clamped / 100.0;
+    for (auto* obj : objs) obj->opacity = clamped / 100.0;
     doc_.invalidateApproval();
-    pushDocMutation("Change Opacity", before);
+    pushDocMutation(objs.size() > 1 ? "Change Opacity (Selection)" : "Change Opacity", before);
     refreshCanvas();
-    syncPropertiesPanel(QString::fromStdString(obj->id));
+    syncPropertiesPanel(QString::fromStdString(objs.front()->id));
 }
 
 void MainWindow::stepLayerOrder(int delta) {
-    auto* obj = findSelectedObject();
-    if (!obj) return;
+    auto objs = findSelectedObjects();
+    if (objs.empty()) return;
     auto before = DocumentLayoutSnapshot::capture(doc_);
-    obj->zOrder += delta;
+    for (auto* obj : objs) obj->zOrder += delta;
     doc_.invalidateApproval();
     pushDocMutation(delta > 0 ? "Bring Forward" : "Send Backward", before);
     refreshCanvas();
-    syncPropertiesPanel(QString::fromStdString(obj->id));
+    syncPropertiesPanel(QString::fromStdString(objs.front()->id));
 }
 
 void MainWindow::toggleSelectedLock() {
-    auto* obj = findSelectedObject();
-    if (!obj) return;
+    auto objs = findSelectedObjects();
+    if (objs.empty()) return;
+    bool nextLocked = !objs.front()->locked;
     auto before = DocumentLayoutSnapshot::capture(doc_);
-    obj->locked = !obj->locked;
+    for (auto* obj : objs) obj->locked = nextLocked;
     doc_.invalidateApproval();
     pushDocMutation("Toggle Lock", before);
     refreshCanvas();
-    syncPropertiesPanel(QString::fromStdString(obj->id));
+    syncPropertiesPanel(QString::fromStdString(objs.front()->id));
 }
 
 void MainWindow::toggleSelectedVisibility() {
-    auto* obj = findSelectedObject();
-    if (!obj) return;
+    auto objs = findSelectedObjects();
+    if (objs.empty()) return;
+    bool nextVis = !objs.front()->visible;
     auto before = DocumentLayoutSnapshot::capture(doc_);
-    obj->visible = !obj->visible;
+    for (auto* obj : objs) obj->visible = nextVis;
     doc_.invalidateApproval();
     pushDocMutation("Toggle Visibility", before);
     refreshCanvas();
-    syncPropertiesPanel(QString::fromStdString(obj->id));
+    syncPropertiesPanel(QString::fromStdString(objs.front()->id));
 }
 
 void MainWindow::toggleRulers() {
@@ -4913,6 +5570,8 @@ bool MainWindow::eventFilter(QObject* watched, QEvent* event) {
             if (ke->key() == Qt::Key_V && !shift) { pasteClipboard(); return true; }
             if (ke->key() == Qt::Key_A && !shift) { if (scene_) scene_->selectAllObjects(); return true; }
             if (ke->key() == Qt::Key_D && !shift) { duplicateSelectedObject(); return true; }
+            if (ke->key() == Qt::Key_G && !shift) { groupSelectedObjects(); return true; }
+            if (ke->key() == Qt::Key_G && shift)  { ungroupSelectedObjects(); return true; }
             if (ke->key() == Qt::Key_Slash) { openShortcutsDialog(); return true; }
         }
         if (!ctrl && !alt) {
@@ -5174,25 +5833,37 @@ void MainWindow::reorderSelected(bool toFront) {
 void MainWindow::openNewProjectDialog() {
     NewProjectDialog dlg(this);
     if (dlg.exec() != QDialog::Accepted) return;
-    doc_ = document::TemplateFactory::createDocumentWithConfig(
-        dlg.selectedTemplateId().toStdString(),
-        dlg.projectTitle().toStdString(),
-        dlg.startYear(),
-        dlg.startMonth(),
-        dlg.pageConfig(),
-        dlg.companyName().toStdString(),
-        dlg.contactLine().toStdString()
-    );
+
+    auto bo = dlg.blankDocumentOptions();
     calendar::WeekRules rules;
     rules.firstWeekday = dlg.weekStart();
-    numeralScript_ = dlg.numeralScript();
+    rules.fixedSixRows = dlg.fixedSixRows();
+    rules.compactFiveRowWrap = dlg.compactFiveRowWrap();
+    numeralScript_ = bo.tableOptions.numeralScript;
+    thabanScript_ = bo.tableOptions.thabanScript;
+    secondaryWeekdayLocale_ = bo.tableOptions.secondaryWeekdayLocale;
+
     calendar_ = calendar::CalendarService::generate(
-        {dlg.startYear(), dlg.startMonth(), dlg.monthCount()}, rules);
-    calendar::CalendarService::attachDatasets(calendar_, holidays_, "", doc_.holidayDatasetHash,
-                                              thaban_, "", doc_.thabanDatasetHash);
+        {dlg.startYear(), dlg.startMonth(), 12}, rules);
+    std::string savedHolCsv = doc_.holidayCsv;
+    std::string savedHolHash = doc_.holidayDatasetHash;
+    std::string savedThCsv = doc_.thabanCsv;
+    std::string savedThHash = doc_.thabanDatasetHash;
+    calendar::CalendarService::attachDatasets(calendar_, holidays_, "", savedHolHash,
+                                              thaban_, "", savedThHash);
+    bo.tableOptions.primaryDict = dict_;
+    doc_ = document::CalendarTableGenerator::createBlankDocument(bo, calendar_);
+    doc_.holidayCsv = std::move(savedHolCsv);
+    doc_.holidayDatasetHash = std::move(savedHolHash);
+    doc_.thabanCsv = std::move(savedThCsv);
+    doc_.thabanDatasetHash = std::move(savedThHash);
+
     currentPageIndex_ = 0;
     undoStack_.clear();
-    if (scene_) scene_->clearCaches();
+    if (scene_) {
+        scene_->clearSelectionAndModes();
+        scene_->clearCaches();
+    }
     refreshPagesList();
     refreshCanvas();
     syncPropertiesPanel("");
@@ -5207,10 +5878,12 @@ void MainWindow::openDatasetManager(datasets::DatasetKind kind) {
         holidays_ = dlg.report().holidays;
         doc_.holidayCsv = dlg.report().rawCsv;
         doc_.holidayDatasetHash = dlg.report().sha256;
+        if (calHolCountLbl_) calHolCountLbl_->setText(QString("Loaded: %1 holidays").arg(holidays_.size()));
     } else {
         thaban_ = dlg.report().thaban;
         doc_.thabanCsv = dlg.report().rawCsv;
         doc_.thabanDatasetHash = dlg.report().sha256;
+        if (calThabanCountLbl_) calThabanCountLbl_->setText(QString("Loaded: %1 thaban entries").arg(thaban_.size()));
     }
     calendar::CalendarService::attachDatasets(calendar_, holidays_, "", doc_.holidayDatasetHash,
                                               thaban_, "", doc_.thabanDatasetHash);
@@ -5565,6 +6238,11 @@ void MainWindow::setSoftProofEnabled(bool enabled) {
         softProofAct_->setChecked(enabled);
         softProofAct_->blockSignals(false);
     }
+    if (gdSoftProofChk_) {
+        gdSoftProofChk_->blockSignals(true);
+        gdSoftProofChk_->setChecked(enabled);
+        gdSoftProofChk_->blockSignals(false);
+    }
     refreshCanvas();
     updateStatusBar();
 }
@@ -5859,6 +6537,806 @@ void MainWindow::resetImageAdjustments() {
     pushDocMutation("Reset Photo Adjustments", before);
     refreshCanvas();
     syncPropertiesPanel(QString::fromStdString(obj->id));
+}
+
+void MainWindow::toggleShapeFill(bool hasFill) {
+    auto objs = findSelectedObjects();
+    if (objs.empty()) return;
+    auto before = DocumentLayoutSnapshot::capture(doc_);
+    bool any = false;
+    for (auto* o : objs) {
+        if (o->kind != document::ObjectKind::Rect && o->kind != document::ObjectKind::Ellipse) continue;
+        if (hasFill) o->metadata.erase("noFill");
+        else o->metadata["noFill"] = "1";
+        any = true;
+    }
+    if (!any) return;
+    doc_.invalidateApproval();
+    pushDocMutation(hasFill ? "Enable Fill" : "Transparent Fill", before);
+    refreshCanvas();
+    syncPropertiesPanel(QString::fromStdString(objs.front()->id));
+}
+
+void MainWindow::toggleShapeStroke(bool hasStroke) {
+    auto objs = findSelectedObjects();
+    if (objs.empty()) return;
+    auto before = DocumentLayoutSnapshot::capture(doc_);
+    bool any = false;
+    for (auto* o : objs) {
+        if (o->kind != document::ObjectKind::Rect && o->kind != document::ObjectKind::Ellipse) continue;
+        if (hasStroke) {
+            if (!o->stroke.has_value()) {
+                o->stroke = document::Color{document::ColorSpace::RGB, 0, 0, 0, 0, "", 203, 213, 225, 1.0};
+            }
+            if (o->strokeWidthUm <= 0) o->strokeWidthUm = document::mmToUm(0.3);
+        } else {
+            o->stroke.reset();
+            o->strokeWidthUm = 0;
+        }
+        any = true;
+    }
+    if (!any) return;
+    doc_.invalidateApproval();
+    pushDocMutation(hasStroke ? "Enable Stroke" : "Remove Stroke", before);
+    refreshCanvas();
+    syncPropertiesPanel(QString::fromStdString(objs.front()->id));
+}
+
+void MainWindow::pickShapeStrokeColor() {
+    auto objs = findSelectedObjects();
+    if (objs.empty()) return;
+    document::Color cur = objs.front()->stroke.value_or(
+        document::Color{document::ColorSpace::RGB, 0, 0, 0, 0, "", 203, 213, 225, 1.0});
+    QColor startCol(QString::fromStdString(export_engine::SvgExporter::colorToCssHex(cur)));
+    QColor chosen = QColorDialog::getColor(startCol, this, "Choose Border / Stroke Color");
+    if (!chosen.isValid()) return;
+    document::Color nc{document::ColorSpace::RGB, 0, 0, 0, 0, "",
+                       static_cast<uint8_t>(chosen.red()),
+                       static_cast<uint8_t>(chosen.green()),
+                       static_cast<uint8_t>(chosen.blue()), 1.0};
+    auto before = DocumentLayoutSnapshot::capture(doc_);
+    bool any = false;
+    for (auto* o : objs) {
+        if (o->kind != document::ObjectKind::Rect && o->kind != document::ObjectKind::Ellipse) continue;
+        o->stroke = nc;
+        if (o->strokeWidthUm <= 0) o->strokeWidthUm = document::mmToUm(0.3);
+        any = true;
+    }
+    if (!any) return;
+    doc_.invalidateApproval();
+    pushDocMutation("Change Stroke Color", before);
+    refreshCanvas();
+    syncPropertiesPanel(QString::fromStdString(objs.front()->id));
+}
+
+void MainWindow::setShapeStrokeWidthMm(double mm) {
+    auto objs = findSelectedObjects();
+    if (objs.empty()) return;
+    document::Micrometre wUm = document::mmToUm(std::clamp(mm, 0.1, 10.0));
+    auto before = DocumentLayoutSnapshot::capture(doc_);
+    bool any = false;
+    for (auto* o : objs) {
+        if (o->kind != document::ObjectKind::Rect && o->kind != document::ObjectKind::Ellipse) continue;
+        if (!o->stroke.has_value()) {
+            o->stroke = document::Color{document::ColorSpace::RGB, 0, 0, 0, 0, "", 203, 213, 225, 1.0};
+        }
+        o->strokeWidthUm = wUm;
+        any = true;
+    }
+    if (!any) return;
+    doc_.invalidateApproval();
+    pushDocMutation("Change Stroke Width", before);
+    refreshCanvas();
+    syncPropertiesPanel(QString::fromStdString(objs.front()->id));
+}
+
+void MainWindow::groupSelectedObjects() {
+    auto objs = findSelectedObjects();
+    if (objs.size() < 2) return;
+    std::string gid = "grp-" + std::to_string(doc_.revision) + "-" + std::to_string(objs.size());
+    auto before = DocumentLayoutSnapshot::capture(doc_);
+    for (auto* o : objs) {
+        o->metadata["groupId"] = gid;
+    }
+    doc_.invalidateApproval();
+    pushDocMutation("Group Layers", before);
+    refreshCanvas();
+    syncPropertiesPanel(QString::fromStdString(objs.front()->id));
+    statusBar()->showMessage(QString("Grouped %1 layers (Alt+Click to select individual item).").arg(objs.size()), 3000);
+}
+
+void MainWindow::ungroupSelectedObjects() {
+    auto objs = findSelectedObjects();
+    if (objs.empty()) return;
+    auto before = DocumentLayoutSnapshot::capture(doc_);
+    bool any = false;
+    for (auto* o : objs) {
+        if (o->metadata.erase("groupId") > 0) any = true;
+    }
+    if (!any) return;
+    doc_.invalidateApproval();
+    pushDocMutation("Ungroup Layers", before);
+    refreshCanvas();
+    syncPropertiesPanel(QString::fromStdString(objs.front()->id));
+    statusBar()->showMessage("Ungrouped selected layers.", 2500);
+}
+
+void MainWindow::populateSelectMenu(QMenu* menu) {
+    if (!menu) return;
+    menu->clear();
+    menu->addAction("Entire Calendar Table", this, [this]() { selectTableSubset("table"); });
+    menu->addAction("Same Role in Table", this, [this]() { selectTableSubset("role"); });
+    menu->addSeparator();
+    menu->addAction("All Date Numbers", this, [this]() { selectTableSubset("dateNum"); });
+    menu->addAction("Sunday Dates Only", this, [this]() { selectTableSubset("sunday"); });
+    menu->addAction("Holiday Dates Only", this, [this]() { selectTableSubset("holiday"); });
+    menu->addAction("Weekday Headers", this, [this]() { selectTableSubset("dowText"); });
+    menu->addAction("Thaban Lunar Labels", this, [this]() { selectTableSubset("thaban"); });
+    menu->addAction("In-Cell Holiday Labels", this, [this]() { selectTableSubset("holidayText"); });
+    menu->addAction("All Cell Boxes", this, [this]() { selectTableSubset("cellBg"); });
+    menu->addSeparator();
+    menu->addAction("All Text Layers on Page", this, [this]() { selectTableSubset("allText"); });
+    menu->addAction("All Shapes on Page", this, [this]() { selectTableSubset("allShapes"); });
+    if (scene_ && scene_->selectedObjectIds().size() >= 2) {
+        menu->addSeparator();
+        menu->addAction("Filter Selection: Text Only", this, [this]() { selectTableSubset("selTextOnly"); });
+        menu->addAction("Filter Selection: Shapes Only", this, [this]() { selectTableSubset("selShapesOnly"); });
+    }
+}
+
+void MainWindow::selectTableSubset(const QString& mode) {
+    if (currentPageIndex_ >= doc_.pages.size() || !scene_) return;
+    const auto& objs = doc_.pages[currentPageIndex_].objects;
+    std::string activeTableId;
+    std::string activeRole;
+    if (auto* cur = findSelectedObject()) {
+        activeTableId = parseMetaStrSafe(*cur, "tableId");
+        activeRole = parseMetaStrSafe(*cur, "calRole");
+    }
+    if (activeTableId.empty()) {
+        for (const auto& o : objs) {
+            std::string tid = parseMetaStrSafe(o, "tableId");
+            if (!tid.empty()) { activeTableId = tid; break; }
+        }
+    }
+
+    QStringList curSel = scene_->selectedObjectIds();
+    QStringList matches;
+    for (const auto& o : objs) {
+        if (!o.visible || o.locked) continue;
+        std::string tid = parseMetaStrSafe(o, "tableId");
+        std::string role = parseMetaStrSafe(o, "calRole");
+        bool isText = (o.kind == document::ObjectKind::Text || o.kind == document::ObjectKind::VariableText);
+        bool isShape = (o.kind == document::ObjectKind::Rect || o.kind == document::ObjectKind::Ellipse);
+        bool sameTable = activeTableId.empty() || tid == activeTableId;
+
+        bool hit = false;
+        if (mode == "table")              hit = (!activeTableId.empty() && tid == activeTableId);
+        else if (mode == "role")          hit = (!activeRole.empty() && sameTable && role == activeRole);
+        else if (mode == "dateNum")       hit = (sameTable && role == "dateNum");
+        else if (mode == "sunday")        hit = (sameTable && role == "dateNum" && parseMetaStrSafe(o, "isSunday") == "1");
+        else if (mode == "holiday")       hit = (sameTable && role == "dateNum" && parseMetaStrSafe(o, "isHoliday") == "1");
+        else if (mode == "dowText")       hit = (sameTable && role == "dowText");
+        else if (mode == "thaban")        hit = (sameTable && role == "thaban");
+        else if (mode == "holidayText")   hit = (sameTable && role == "holidayText");
+        else if (mode == "cellBg")        hit = (sameTable && role == "cellBg");
+        else if (mode == "allText")       hit = isText;
+        else if (mode == "allShapes")     hit = isShape;
+        else if (mode == "selTextOnly")   hit = (curSel.contains(QString::fromStdString(o.id)) && isText);
+        else if (mode == "selShapesOnly") hit = (curSel.contains(QString::fromStdString(o.id)) && isShape);
+
+        if (hit) matches.push_back(QString::fromStdString(o.id));
+    }
+
+    if (matches.isEmpty()) {
+        statusBar()->showMessage("No matching layers found.", 2500);
+        return;
+    }
+    scene_->selectObjectsByIds(matches);
+    syncPropertiesPanel(matches.first());
+    statusBar()->showMessage(QString("Selected %1 layer(s).").arg(matches.size()), 2500);
+}
+
+document::CalendarTableOptions MainWindow::currentTableTabOptions() const {
+    document::CalendarTableOptions o;
+    QString lk = tblLayout_ ? tblLayout_->currentData().toString() : "1x1";
+    if (lk == "2x1")      { o.cols = 2; o.rows = 1; o.monthCount = 2; }
+    else if (lk == "3x1") { o.cols = 3; o.rows = 1; o.monthCount = 3; }
+    else if (lk == "2x2") { o.cols = 2; o.rows = 2; o.monthCount = 4; }
+    else if (lk == "3x2") { o.cols = 3; o.rows = 2; o.monthCount = 6; }
+    else if (lk == "4x3") { o.cols = 4; o.rows = 3; o.monthCount = 12; }
+    else                  { o.cols = 1; o.rows = 1; o.monthCount = 1; }
+    o.gridMode = tblGridMode_
+                     ? static_cast<document::TableGridMode>(tblGridMode_->currentData().toInt())
+                     : document::TableGridMode::GridBoxes;
+    o.includeMonthTitle = tblChkMonthTitle_ ? tblChkMonthTitle_->isChecked() : true;
+    o.includeBilingualMonth = tblChkBilingMonth_ ? tblChkBilingMonth_->isChecked() : true;
+    o.includeWeekdayRow = tblChkWeekday_ ? tblChkWeekday_->isChecked() : true;
+    o.includeBilingualWeekdays = calBilingualDow_ ? calBilingualDow_->isChecked() : bilingualWeekdays_;
+    o.includeDateNumbers = tblChkDateNum_ ? tblChkDateNum_->isChecked() : true;
+    o.includeCellBoxes = tblChkCellBoxes_ ? tblChkCellBoxes_->isChecked() : true;
+    o.includeHolidays = calShowHol_ ? calShowHol_->isChecked() : showHolidays_;
+    o.includeThaban = calShowThaban_ ? calShowThaban_->isChecked() : showThaban_;
+    o.includeIsoWeeks = calIso_ ? calIso_->isChecked() : showIsoWeeks_;
+    o.includeAdjacentDates = calShowAdjacent_ ? calShowAdjacent_->isChecked() : showAdjacentDates_;
+    o.includeLegend = tblChkLegend_ ? tblChkLegend_->isChecked() : false;
+    o.numeralScript = numeralScript_;
+    o.thabanScript = thabanScript_;
+    o.secondaryWeekdayLocale = secondaryWeekdayLocale_;
+    o.primaryDict = dict_;
+    o.startMonthIndex = std::clamp(static_cast<int>(currentPageIndex_), 0,
+                                   std::max(0, static_cast<int>(calendar_.months.size()) - 1));
+    return o;
+}
+
+void MainWindow::openInsertCalendarTableDialog(int64_t xUm, int64_t yUm, int64_t wUm, int64_t hUm) {
+    if (currentPageIndex_ >= doc_.pages.size()) return;
+    int defMonth = static_cast<int>(currentPageIndex_ % 12) + 1;
+    int defYear = calYear_ ? calYear_->value() : 2027;
+    InsertCalendarTableDialog dlg(defYear, defMonth, 1, this);
+    if (dlg.exec() != QDialog::Accepted) return;
+
+    calendar::WeekRules rules;
+    rules.firstWeekday = dlg.weekStart();
+    rules.fixedSixRows = dlg.fixedSixRows();
+    rules.compactFiveRowWrap = dlg.compactFiveRowWrap();
+    int totalNeeded = dlg.applyAllPages()
+                          ? std::max(12, static_cast<int>(doc_.pages.size()) * dlg.tableOptions().monthCount)
+                          : std::max(12, dlg.tableOptions().monthCount);
+    calendar_ = calendar::CalendarService::generate({dlg.startYear(), dlg.startMonth(), totalNeeded}, rules);
+    calendar::CalendarService::attachDatasets(calendar_, holidays_, "", doc_.holidayDatasetHash,
+                                              thaban_, "", doc_.thabanDatasetHash);
+
+    auto opts = dlg.tableOptions();
+    opts.primaryDict = dict_;
+    numeralScript_ = opts.numeralScript;
+    thabanScript_ = opts.thabanScript;
+    secondaryWeekdayLocale_ = opts.secondaryWeekdayLocale;
+
+    if (dlg.applyAllPages()) {
+        auto before = DocumentLayoutSnapshot::capture(doc_);
+        int perPage = std::max(1, opts.monthCount);
+        int idx = 0;
+        for (size_t pi = 0; pi < doc_.pages.size() && idx < static_cast<int>(calendar_.months.size()); ++pi) {
+            auto& page = doc_.pages[pi];
+            double pw = document::umToMm(page.boxes.trimBox.w);
+            double ph = document::umToMm(page.boxes.trimBox.h);
+            double safe = document::umToMm(page.boxes.safeUm);
+            double ty = (ph >= pw && perPage == 1) ? (ph * 0.38) : (safe + 12.0);
+            auto po = opts;
+            po.startMonthIndex = idx;
+            po.monthCount = std::min(perPage, static_cast<int>(calendar_.months.size()) - idx);
+            po.bounds = {document::mmToUm(safe), document::mmToUm(ty),
+                         document::mmToUm(std::max(20.0, pw - safe * 2.0)),
+                         document::mmToUm(std::max(20.0, ph - ty - safe))};
+            po.tableId.clear();
+            auto gen = document::CalendarTableGenerator::generate(calendar_, po);
+            for (auto& o : gen) page.objects.push_back(std::move(o));
+            idx += perPage;
+        }
+        doc_.invalidateApproval();
+        pushDocMutation("Generate Calendar Tables Across All Pages", before);
+        refreshPagesList();
+        refreshCanvas();
+        syncPropertiesPanel("");
+        return;
+    }
+
+    opts.startMonthIndex = 0;
+    if (wUm > document::mmToUm(10.0) && hUm > document::mmToUm(10.0)) {
+        opts.bounds = {xUm, yUm, wUm, hUm};
+    } else {
+        const auto& page = doc_.pages[currentPageIndex_];
+        double pw = document::umToMm(page.boxes.trimBox.w);
+        double ph = document::umToMm(page.boxes.trimBox.h);
+        double safe = document::umToMm(page.boxes.safeUm);
+        double ty = (ph >= pw && opts.monthCount == 1) ? (ph * 0.38) : (safe + 12.0);
+        opts.bounds = {document::mmToUm(safe), document::mmToUm(ty),
+                       document::mmToUm(std::max(20.0, pw - safe * 2.0)),
+                       document::mmToUm(std::max(20.0, ph - ty - safe))};
+    }
+    insertCalendarTableOnCurrentPage(opts, false);
+}
+
+void MainWindow::insertCalendarTableOnCurrentPage(const document::CalendarTableOptions& rawOpts, bool replaceSameTable) {
+    if (currentPageIndex_ >= doc_.pages.size()) return;
+    auto opts = rawOpts;
+    auto& page = doc_.pages[currentPageIndex_];
+    if (!opts.bounds.isValid()) {
+        double pw = document::umToMm(page.boxes.trimBox.w);
+        double ph = document::umToMm(page.boxes.trimBox.h);
+        double safe = document::umToMm(page.boxes.safeUm);
+        double ty = (ph >= pw && opts.monthCount == 1) ? (ph * 0.38) : (safe + 12.0);
+        opts.bounds = {document::mmToUm(safe), document::mmToUm(ty),
+                       document::mmToUm(std::max(20.0, pw - safe * 2.0)),
+                       document::mmToUm(std::max(20.0, ph - ty - safe))};
+    }
+    if (opts.tableId.empty()) {
+        opts.tableId = "caltbl-p" + std::to_string(currentPageIndex_ + 1) + "-" +
+                       std::to_string(page.objects.size() + 1);
+    }
+    auto before = DocumentLayoutSnapshot::capture(doc_);
+    if (replaceSameTable) {
+        page.objects.erase(
+            std::remove_if(page.objects.begin(), page.objects.end(),
+                           [&](const document::DocObject& o) {
+                               return parseMetaStrSafe(o, "tableId") == opts.tableId;
+                           }),
+            page.objects.end()
+        );
+    }
+    auto generated = document::CalendarTableGenerator::generate(calendar_, opts);
+    for (auto& o : generated) page.objects.push_back(std::move(o));
+    doc_.invalidateApproval();
+    pushDocMutation("Insert Calendar Table", before);
+    refreshCanvas();
+    statusBar()->showMessage(QString("Inserted %1 editable calendar layers.").arg(generated.size()), 3000);
+}
+
+void MainWindow::generateTablesAcrossAllPages() {
+    auto opts = currentTableTabOptions();
+    calendar::WeekRules rules;
+    rules.firstWeekday = (calWeekStart_ && calWeekStart_->currentIndex() == 1)
+                             ? calendar::WeekStart::Monday : calendar::WeekStart::Sunday;
+    rules.fixedSixRows = calFixed6_ && calFixed6_->isChecked();
+    rules.compactFiveRowWrap = calCompact5_ && calCompact5_->isChecked();
+    int yr = calYear_ ? calYear_->value() : 2027;
+    int sm = calStartMonth_ ? calStartMonth_->value() : 1;
+    int cnt = calCount_ ? calCount_->value() : 12;
+    calendar_ = calendar::CalendarService::generate({yr, sm, cnt}, rules);
+    calendar::CalendarService::attachDatasets(calendar_, holidays_, "", doc_.holidayDatasetHash,
+                                              thaban_, "", doc_.thabanDatasetHash);
+
+    auto before = DocumentLayoutSnapshot::capture(doc_);
+    int perPage = std::max(1, opts.monthCount);
+    int idx = 0;
+    for (size_t pi = 0; pi < doc_.pages.size() && idx < static_cast<int>(calendar_.months.size()); ++pi) {
+        auto& page = doc_.pages[pi];
+        double pw = document::umToMm(page.boxes.trimBox.w);
+        double ph = document::umToMm(page.boxes.trimBox.h);
+        double safe = document::umToMm(page.boxes.safeUm);
+        double ty = (ph >= pw && perPage == 1) ? (ph * 0.38) : (safe + 12.0);
+        auto po = opts;
+        po.startMonthIndex = idx;
+        po.monthCount = std::min(perPage, static_cast<int>(calendar_.months.size()) - idx);
+        po.bounds = {document::mmToUm(safe), document::mmToUm(ty),
+                     document::mmToUm(std::max(20.0, pw - safe * 2.0)),
+                     document::mmToUm(std::max(20.0, ph - ty - safe))};
+        po.tableId.clear();
+        auto gen = document::CalendarTableGenerator::generate(calendar_, po);
+        for (auto& o : gen) page.objects.push_back(std::move(o));
+        idx += perPage;
+    }
+    doc_.invalidateApproval();
+    pushDocMutation("Generate Calendar Tables", before);
+    refreshPagesList();
+    refreshCanvas();
+    statusBar()->showMessage("Generated editable calendar tables across pages.", 3000);
+}
+
+void MainWindow::refreshTableDataPreserveStyles() {
+    if (currentPageIndex_ >= doc_.pages.size()) return;
+    auto& page = doc_.pages[currentPageIndex_];
+    std::string tableId;
+    if (auto* cur = findSelectedObject()) {
+        tableId = parseMetaStrSafe(*cur, "tableId");
+    }
+    if (tableId.empty()) {
+        for (const auto& o : page.objects) {
+            std::string tid = parseMetaStrSafe(o, "tableId");
+            if (!tid.empty()) { tableId = tid; break; }
+        }
+    }
+    if (tableId.empty()) {
+        statusBar()->showMessage("Select a calendar table layer first to refresh its data.", 3000);
+        return;
+    }
+    auto before = DocumentLayoutSnapshot::capture(doc_);
+    int updated = document::CalendarTableGenerator::refreshTablePreserveStyles(
+        page, tableId, calendar_, currentTableTabOptions());
+    doc_.invalidateApproval();
+    pushDocMutation("Refresh Calendar Table Data", before);
+    refreshCanvas();
+    statusBar()->showMessage(QString("Refreshed %1 layers while preserving your custom styles.").arg(updated), 3500);
+}
+
+void MainWindow::explodeSelectedLegacyObject() {
+    if (currentPageIndex_ >= doc_.pages.size()) return;
+    auto& page = doc_.pages[currentPageIndex_];
+    auto* obj = findSelectedObject();
+    if (!obj || (obj->kind != document::ObjectKind::CalendarGrid && obj->kind != document::ObjectKind::Legend)) {
+        statusBar()->showMessage("Select a legacy Calendar Grid or Legend object to explode.", 2500);
+        return;
+    }
+    std::string oid = obj->id;
+    auto before = DocumentLayoutSnapshot::capture(doc_);
+    int created = document::CalendarTableGenerator::explodeLegacyObject(
+        page, oid, calendar_, currentTableTabOptions());
+    doc_.invalidateApproval();
+    pushDocMutation("Explode to Editable Layers", before);
+    if (scene_) scene_->clearSelectionAndModes();
+    refreshCanvas();
+    syncPropertiesPanel("");
+    statusBar()->showMessage(QString("Exploded into %1 independent editable layers.").arg(created), 3500);
+}
+
+void MainWindow::refreshTextStyleCombo(const document::DocObject* obj) {
+    if (!propTextStyleCombo_) return;
+    QSignalBlocker block(propTextStyleCombo_);
+    propTextStyleCombo_->clear();
+    propTextStyleCombo_->addItem("(None)", "");
+    for (const auto& st : doc_.textStyles) {
+        propTextStyleCombo_->addItem(QString::fromStdString(st.name), QString::fromStdString(st.id));
+    }
+    int selIdx = 0;
+    if (obj) {
+        std::string sid = parseMetaStrSafe(*obj, "styleId");
+        if (!sid.empty()) {
+            int found = propTextStyleCombo_->findData(QString::fromStdString(sid));
+            if (found >= 0) selIdx = found;
+        }
+    }
+    propTextStyleCombo_->setCurrentIndex(selIdx);
+}
+
+void MainWindow::expandPointTextBounds(document::DocObject& obj) {
+    if (obj.kind != document::ObjectKind::Text && obj.kind != document::ObjectKind::VariableText) return;
+    if (obj.text.empty()) return;
+    double fpt = parseMetaDoubleSafe(obj, "fontSizePt", 14.0);
+    if (fpt < 1.0) fpt = 14.0;
+    bool isBold = (parseMetaStrSafe(obj, "fontBold", "0") == "1");
+    bool isItalic = (parseMetaStrSafe(obj, "fontItalic", "0") == "1");
+    bool isUpper = (parseMetaStrSafe(obj, "textUppercase", "0") == "1");
+    double tracking = parseMetaDoubleSafe(obj, "letterSpacing", 0.0);
+    double lhPct = std::clamp(parseMetaDoubleSafe(obj, "lineHeightPct", 120.0), 80.0, 250.0);
+    double padMm = std::clamp(parseMetaDoubleSafe(obj, "textPadMm", 0.0), 0.0, 20.0);
+    double hScale = std::clamp(parseMetaDoubleSafe(obj, "textHScale", 100.0), 50.0, 200.0) / 100.0;
+    double vScale = std::clamp(parseMetaDoubleSafe(obj, "textVScale", 100.0), 50.0, 200.0) / 100.0;
+
+    double pxSize = fpt * (25.4 / 72.0) * canvas::CalendarScene::kPxPerMm;
+    QFont f = typography::TextShaper::makeBilingualFont(
+        QString::fromStdString(obj.fontFamily), pxSize, isBold, isItalic, tracking);
+    QFontMetricsF fm(f);
+    QString raw = QString::fromStdString(obj.text);
+    if (isUpper) raw = raw.toUpper();
+    QStringList lines = raw.split('\n');
+    double maxWPx = 0.0;
+    for (const auto& ln : lines) {
+        maxWPx = std::max(maxWPx, fm.horizontalAdvance(ln));
+    }
+    double lineStepPx = fm.height() * (lhPct / 100.0);
+    double totalHPx = (lines.size() <= 1) ? fm.height() : ((lines.size() - 1) * lineStepPx + fm.height());
+
+    double needWMm = (maxWPx * hScale) / canvas::CalendarScene::kPxPerMm + 4.0 + 2.0 * padMm;
+    double needHMm = (totalHPx * vScale) / canvas::CalendarScene::kPxPerMm + 2.0 + 2.0 * padMm;
+
+    double oldXM = document::umToMm(obj.bounds.x);
+    double oldWM = document::umToMm(obj.bounds.w);
+    double oldHM = document::umToMm(obj.bounds.h);
+
+    if (needWMm > oldWM) {
+        std::string align = parseMetaStrSafe(obj, "textAlign", "left");
+        double newX = oldXM;
+        if (align == "center") newX = oldXM - (needWMm - oldWM) * 0.5;
+        else if (align == "right") newX = oldXM - (needWMm - oldWM);
+        obj.bounds.x = document::mmToUm(newX);
+        obj.bounds.w = document::mmToUm(needWMm);
+    }
+    if (needHMm > oldHM) {
+        obj.bounds.h = document::mmToUm(needHMm);
+    }
+}
+
+void MainWindow::setSelectedTextMode(const QString& mode) {
+    if (scene_) scene_->commitActiveInlineTextEdit();
+    auto objs = findSelectedObjects();
+    if (objs.empty()) return;
+    std::string m = (mode == "point") ? "point" : "paragraph";
+    auto before = DocumentLayoutSnapshot::capture(doc_);
+    bool any = false;
+    for (auto* obj : objs) {
+        if (obj->kind != document::ObjectKind::Text && obj->kind != document::ObjectKind::VariableText) continue;
+        obj->metadata["textMode"] = m;
+        document::Document::recordStyleOverride(*obj, "textMode");
+        if (m == "point") expandPointTextBounds(*obj);
+        any = true;
+    }
+    if (!any) return;
+    doc_.invalidateApproval();
+    pushDocMutation(m == "point" ? "Convert to Point Text" : "Convert to Paragraph Text", before);
+    refreshCanvas();
+    syncPropertiesPanel(QString::fromStdString(objs.front()->id));
+    statusBar()->showMessage(m == "point" ? "Switched to Point Text (auto-expands, no wrapping)."
+                                          : "Switched to Paragraph Text (wraps inside frame).", 2800);
+}
+
+void MainWindow::setSelectedWritingMode(const QString& mode) {
+    if (scene_) scene_->commitActiveInlineTextEdit();
+    auto objs = findSelectedObjects();
+    if (objs.empty()) return;
+    std::string m = (mode == "vertical-rl") ? "vertical-rl" : "horizontal-tb";
+    auto before = DocumentLayoutSnapshot::capture(doc_);
+    bool any = false;
+    for (auto* obj : objs) {
+        if (obj->kind != document::ObjectKind::Text && obj->kind != document::ObjectKind::VariableText) continue;
+        obj->metadata["writingMode"] = m;
+        document::Document::recordStyleOverride(*obj, "writingMode");
+        any = true;
+    }
+    if (!any) return;
+    doc_.invalidateApproval();
+    pushDocMutation(m == "vertical-rl" ? "Vertical Writing" : "Horizontal Writing", before);
+    refreshCanvas();
+    syncPropertiesPanel(QString::fromStdString(objs.front()->id));
+}
+
+void MainWindow::setTextPathMode(const QString& mode, int offsetPct) {
+    if (scene_) scene_->commitActiveInlineTextEdit();
+    auto objs = findSelectedObjects();
+    if (objs.empty()) return;
+    std::string m = mode.trimmed().toStdString();
+    if (m.empty()) m = "none";
+    int off = std::clamp(offsetPct, -50, 50);
+    auto before = DocumentLayoutSnapshot::capture(doc_);
+    bool any = false;
+    for (auto* obj : objs) {
+        if (obj->kind != document::ObjectKind::Text && obj->kind != document::ObjectKind::VariableText) continue;
+        if (m == "none") {
+            obj->metadata.erase("textPathMode");
+            obj->metadata.erase("textPathOffsetPct");
+        } else {
+            obj->metadata["textPathMode"] = m;
+            obj->metadata["textPathOffsetPct"] = std::to_string(off);
+            obj->metadata.erase("textWarp");
+            obj->metadata.erase("textWarpBend");
+        }
+        any = true;
+    }
+    if (!any) return;
+    doc_.invalidateApproval();
+    pushDocMutation("Text on Path", before);
+    refreshCanvas();
+    syncPropertiesPanel(QString::fromStdString(objs.front()->id));
+}
+
+bool MainWindow::fitSelectedTextToFrame() {
+    if (scene_) scene_->commitActiveInlineTextEdit();
+    auto objs = findSelectedObjects();
+    if (objs.empty()) return false;
+    auto before = DocumentLayoutSnapshot::capture(doc_);
+    bool anyChanged = false;
+    bool anyStillOverflow = false;
+    double lastFitPt = 0.0;
+
+    for (auto* obj : objs) {
+        if (obj->kind != document::ObjectKind::Text && obj->kind != document::ObjectKind::VariableText) continue;
+        if (obj->text.empty()) continue;
+        double padMm = std::clamp(parseMetaDoubleSafe(*obj, "textPadMm", 0.0), 0.0, 20.0);
+        double padPx = padMm * canvas::CalendarScene::kPxPerMm;
+        double innerW = std::max(8.0, document::umToMm(obj->bounds.w) * canvas::CalendarScene::kPxPerMm - 2.0 * padPx);
+        double innerH = std::max(6.0, document::umToMm(obj->bounds.h) * canvas::CalendarScene::kPxPerMm - 2.0 * padPx);
+        double startPt = std::clamp(parseMetaDoubleSafe(*obj, "fontSizePt", 14.0), 5.5, 200.0);
+        bool isBold = (parseMetaStrSafe(*obj, "fontBold", "0") == "1");
+        bool isItalic = (parseMetaStrSafe(*obj, "fontItalic", "0") == "1");
+        bool isUpper = (parseMetaStrSafe(*obj, "textUppercase", "0") == "1");
+        double tracking = parseMetaDoubleSafe(*obj, "letterSpacing", 0.0);
+        double lhPct = std::clamp(parseMetaDoubleSafe(*obj, "lineHeightPct", 120.0), 80.0, 250.0);
+        double vSc = std::clamp(parseMetaDoubleSafe(*obj, "textVScale", 100.0), 50.0, 200.0) / 100.0;
+        double hSc = std::clamp(parseMetaDoubleSafe(*obj, "textHScale", 100.0), 50.0, 200.0) / 100.0;
+
+        QString text = QString::fromStdString(obj->text);
+        if (isUpper) text = text.toUpper();
+
+        auto fitsAt = [&](double candPt) -> bool {
+            double px = candPt * (25.4 / 72.0) * canvas::CalendarScene::kPxPerMm;
+            QFont f = typography::TextShaper::makeBilingualFont(
+                QString::fromStdString(obj->fontFamily), px, isBold, isItalic, tracking);
+            if (std::abs(hSc - 1.0) > 0.01) f.setStretch(static_cast<int>(std::lround(hSc * 100.0)));
+            QTextDocument td;
+            td.setDefaultFont(f);
+            td.setPlainText(text);
+            td.setTextWidth(innerW);
+            QTextCursor bc(&td);
+            bc.select(QTextCursor::Document);
+            QTextBlockFormat bf;
+            bf.setLineHeight(lhPct, QTextBlockFormat::ProportionalHeight);
+            bc.mergeBlockFormat(bf);
+            return td.size().height() * vSc <= innerH;
+        };
+
+        double chosen = startPt;
+        bool fitted = false;
+        for (double pt = startPt; pt >= 5.5; pt -= 0.5) {
+            if (fitsAt(pt)) {
+                chosen = pt;
+                fitted = true;
+                break;
+            }
+        }
+        if (!fitted) {
+            chosen = 5.5;
+            anyStillOverflow = true;
+        }
+        std::string ptStr = (std::abs(chosen - std::round(chosen)) < 0.05)
+                                ? std::to_string(static_cast<int>(std::round(chosen)))
+                                : QString::number(chosen, 'f', 1).toStdString();
+        obj->metadata["fontSizePt"] = ptStr;
+        document::Document::recordStyleOverride(*obj, "fontSizePt");
+        lastFitPt = chosen;
+        anyChanged = true;
+    }
+
+    if (!anyChanged) return false;
+    doc_.invalidateApproval();
+    pushDocMutation("Fit Text to Frame", before);
+    refreshCanvas();
+    syncPropertiesPanel(QString::fromStdString(objs.front()->id));
+    if (anyStillOverflow) {
+        statusBar()->showMessage("Shrank to minimum 5.5 pt, but text still overflows frame.", 4000);
+    } else {
+        statusBar()->showMessage(QString("Fitted text cleanly to %1 pt.").arg(lastFitPt, 0, 'f', 1), 3000);
+    }
+    return !anyStillOverflow;
+}
+
+void MainWindow::saveSelectionAsTextStyle(const QString& styleName) {
+    auto* obj = findSelectedObject();
+    if (!obj || (obj->kind != document::ObjectKind::Text && obj->kind != document::ObjectKind::VariableText)) {
+        statusBar()->showMessage("Select a text layer to save as a linked style.", 2500);
+        return;
+    }
+    QString name = styleName.trimmed();
+    if (name.isEmpty()) {
+        bool ok = false;
+        name = QInputDialog::getText(this, "Save Linked Text Style", "Style name:", QLineEdit::Normal,
+                                     QString::fromStdString(obj->name) + " Style", &ok).trimmed();
+        if (!ok || name.isEmpty()) return;
+    }
+    static constexpr const char* kKeys[] = {
+        "fontSizePt", "fontBold", "fontItalic", "fontUnderline", "fontStrike",
+        "letterSpacing", "lineHeightPct", "textAlign", "textVAlign",
+        "textUppercase", "textSmallCaps", "baselineShiftPt",
+        "textHScale", "textVScale", "textMode", "writingMode",
+        "kOnlyBlack", "textPadMm"
+    };
+    auto before = DocumentLayoutSnapshot::capture(doc_);
+    document::NamedTextStyle st;
+    st.id = "style-custom-" + std::to_string(doc_.textStyles.size() + 1) + "-" + std::to_string(doc_.revision);
+    st.name = name.toStdString();
+    st.fontFamily = obj->fontFamily;
+    st.fill = obj->fill;
+    for (const char* k : kKeys) {
+        auto it = obj->metadata.find(k);
+        if (it != obj->metadata.end() && !it->second.empty()) st.props[k] = it->second;
+    }
+    obj->metadata["styleId"] = st.id;
+    obj->metadata.erase("styleOverrides");
+    doc_.textStyles.push_back(std::move(st));
+    doc_.invalidateApproval();
+    pushDocMutation("Create Linked Text Style", before);
+    syncPropertiesPanel(QString::fromStdString(obj->id));
+    statusBar()->showMessage(QString("Saved linked text style \"%1\".").arg(name), 3000);
+}
+
+void MainWindow::applyTextStyleById(const QString& styleId) {
+    if (styleId.isEmpty()) return;
+    auto objs = findSelectedObjects();
+    if (objs.empty()) return;
+    auto before = DocumentLayoutSnapshot::capture(doc_);
+    std::string sid = styleId.toStdString();
+    bool any = false;
+    for (auto* obj : objs) {
+        if (obj->kind != document::ObjectKind::Text && obj->kind != document::ObjectKind::VariableText) continue;
+        if (doc_.applyTextStyle(*obj, sid)) {
+            if (parseMetaStrSafe(*obj, "textMode", "paragraph") == "point") {
+                expandPointTextBounds(*obj);
+            }
+            any = true;
+        }
+    }
+    if (!any) return;
+    doc_.invalidateApproval();
+    pushDocMutation("Apply Linked Text Style", before);
+    refreshCanvas();
+    syncPropertiesPanel(QString::fromStdString(objs.front()->id));
+}
+
+void MainWindow::redefineSelectedTextStyle() {
+    auto* obj = findSelectedObject();
+    if (!obj || (obj->kind != document::ObjectKind::Text && obj->kind != document::ObjectKind::VariableText)) {
+        statusBar()->showMessage("Select a text layer linked to a style first.", 2500);
+        return;
+    }
+    std::string sid = parseMetaStrSafe(*obj, "styleId");
+    if (sid.empty()) {
+        statusBar()->showMessage("Selected text layer is not linked to a Text Style.", 2500);
+        return;
+    }
+    auto before = DocumentLayoutSnapshot::capture(doc_);
+    document::DocObject srcCopy = *obj;
+    int updated = doc_.redefineTextStyleFromObject(sid, srcCopy);
+    if (updated <= 0) {
+        statusBar()->showMessage("Style not found in document.", 2500);
+        return;
+    }
+    doc_.invalidateApproval();
+    pushDocMutation("Redefine Linked Text Style", before);
+    refreshCanvas();
+    refreshPagesList();
+    syncPropertiesPanel(QString::fromStdString(obj->id));
+    statusBar()->showMessage(
+        QString("Updated %1 linked layer(s) across all pages (local overrides preserved).").arg(updated), 4000);
+}
+
+void MainWindow::detachSelectedTextStyle() {
+    auto objs = findSelectedObjects();
+    if (objs.empty()) return;
+    auto before = DocumentLayoutSnapshot::capture(doc_);
+    bool any = false;
+    for (auto* obj : objs) {
+        if (obj->metadata.erase("styleId") > 0) {
+            obj->metadata.erase("styleOverrides");
+            any = true;
+        }
+    }
+    if (!any) return;
+    doc_.invalidateApproval();
+    pushDocMutation("Detach Linked Text Style", before);
+    syncPropertiesPanel(QString::fromStdString(objs.front()->id));
+    statusBar()->showMessage("Detached from linked Text Style.", 2500);
+}
+
+void MainWindow::openPreflightAuditDialog() {
+    preflight::PreflightOptions pfOpts;
+    for (const QString& fam : QFontDatabase::families()) {
+        pfOpts.availableFontFamilies.push_back(fam.toStdString());
+    }
+    auto rep = preflight::PreflightService::check(doc_, calendar_, pfOpts);
+
+    QDialog dlg(this);
+    dlg.setWindowTitle("Print & Typography Preflight Audit");
+    dlg.resize(780, 440);
+    auto* lay = new QVBoxLayout(&dlg);
+    auto* hdr = new QLabel(
+        QString("<b>Blocking errors:</b> %1 &nbsp;&nbsp;|&nbsp;&nbsp; <b>Warnings:</b> %2 &nbsp;&nbsp;|&nbsp;&nbsp; <b>Total findings:</b> %3")
+            .arg(rep.errorCount()).arg(rep.warningCount()).arg(rep.findings.size()),
+        &dlg);
+    lay->addWidget(hdr);
+
+    auto* tree = new QTreeWidget(&dlg);
+    tree->setHeaderLabels({"Severity", "Code", "Location", "Message", "Remediation"});
+    tree->setRootIsDecorated(false);
+    tree->setAlternatingRowColors(true);
+    tree->setColumnWidth(0, 72);
+    tree->setColumnWidth(1, 165);
+    tree->setColumnWidth(2, 160);
+    tree->setColumnWidth(3, 210);
+    tree->setColumnWidth(4, 190);
+    for (const auto& f : rep.findings) {
+        auto* item = new QTreeWidgetItem(tree);
+        bool isErr = (f.severity == preflight::FindingSeverity::Error);
+        item->setText(0, isErr ? "ERROR" : "WARN");
+        item->setForeground(0, QColor(isErr ? "#EF4444" : "#F59E0B"));
+        item->setText(1, QString::fromStdString(f.code));
+        item->setText(2, QString::fromStdString(f.location));
+        item->setText(3, QString::fromStdString(f.message));
+        item->setText(4, QString::fromStdString(f.remediation));
+    }
+    if (rep.findings.empty()) {
+        auto* okItem = new QTreeWidgetItem(tree);
+        okItem->setText(0, "PASS");
+        okItem->setForeground(0, QColor("#10B981"));
+        okItem->setText(3, "No production, font, contrast, ink, or overflow issues detected.");
+    }
+    lay->addWidget(tree, 1);
+
+    auto* closeBtn = new QPushButton("Close", &dlg);
+    connect(closeBtn, &QPushButton::clicked, &dlg, &QDialog::accept);
+    auto* btnRow = new QHBoxLayout();
+    btnRow->addStretch();
+    btnRow->addWidget(closeBtn);
+    lay->addLayout(btnRow);
+    dlg.exec();
 }
 
 } // namespace omega::ui

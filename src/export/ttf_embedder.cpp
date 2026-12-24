@@ -7,6 +7,10 @@
 #include <sstream>
 #include <zlib.h>
 
+#ifdef OMEGA_HAS_HARFBUZZ
+#include <hb.h>
+#endif
+
 namespace omega::export_engine {
 namespace {
 
@@ -76,12 +80,142 @@ struct TableSpan {
 
 } // namespace
 
+TtfFont::~TtfFont() {
+    releaseHarfBuzz();
+}
+
+TtfFont::TtfFont(TtfFont&& other) noexcept
+    : loaded_(other.loaded_),
+      baseName_(std::move(other.baseName_)),
+      rawBytes_(std::move(other.rawBytes_)),
+      unitsPerEm_(other.unitsPerEm_),
+      xMin_(other.xMin_),
+      yMin_(other.yMin_),
+      xMax_(other.xMax_),
+      yMax_(other.yMax_),
+      ascent_(other.ascent_),
+      descent_(other.descent_),
+      numGlyphs_(other.numGlyphs_),
+      numberOfHMetrics_(other.numberOfHMetrics_),
+      advanceWidths_(std::move(other.advanceWidths_)),
+      cmap_(std::move(other.cmap_)),
+      usedGidToUnicodeSeq_(std::move(other.usedGidToUnicodeSeq_)),
+      usedGidWidth1000_(std::move(other.usedGidWidth1000_)),
+      hbBlob_(other.hbBlob_),
+      hbFace_(other.hbFace_),
+      hbFont_(other.hbFont_) {
+    other.loaded_ = false;
+    other.hbBlob_ = nullptr;
+    other.hbFace_ = nullptr;
+    other.hbFont_ = nullptr;
+    // Recreate HarfBuzz blob/face/font only if needed when rawBytes_ moved buffer changes?
+    // std::string move keeps buffer pointer for heap strings; to be SSO-safe, reinit if loaded.
+    if (loaded_ && hbFont_) {
+        releaseHarfBuzz();
+        initHarfBuzz();
+    }
+}
+
+TtfFont& TtfFont::operator=(TtfFont&& other) noexcept {
+    if (this == &other) return *this;
+    releaseHarfBuzz();
+    loaded_ = other.loaded_;
+    baseName_ = std::move(other.baseName_);
+    rawBytes_ = std::move(other.rawBytes_);
+    unitsPerEm_ = other.unitsPerEm_;
+    xMin_ = other.xMin_;
+    yMin_ = other.yMin_;
+    xMax_ = other.xMax_;
+    yMax_ = other.yMax_;
+    ascent_ = other.ascent_;
+    descent_ = other.descent_;
+    numGlyphs_ = other.numGlyphs_;
+    numberOfHMetrics_ = other.numberOfHMetrics_;
+    advanceWidths_ = std::move(other.advanceWidths_);
+    cmap_ = std::move(other.cmap_);
+    usedGidToUnicodeSeq_ = std::move(other.usedGidToUnicodeSeq_);
+    usedGidWidth1000_ = std::move(other.usedGidWidth1000_);
+    hbBlob_ = other.hbBlob_;
+    hbFace_ = other.hbFace_;
+    hbFont_ = other.hbFont_;
+    other.loaded_ = false;
+    other.hbBlob_ = nullptr;
+    other.hbFace_ = nullptr;
+    other.hbFont_ = nullptr;
+    if (loaded_ && hbFont_) {
+        releaseHarfBuzz();
+        initHarfBuzz();
+    }
+    return *this;
+}
+
+bool TtfFont::isHarfBuzzEnabled() {
+#ifdef OMEGA_HAS_HARFBUZZ
+    return true;
+#else
+    return false;
+#endif
+}
+
+void TtfFont::releaseHarfBuzz() {
+#ifdef OMEGA_HAS_HARFBUZZ
+    if (hbFont_) {
+        hb_font_destroy(static_cast<hb_font_t*>(hbFont_));
+        hbFont_ = nullptr;
+    }
+    if (hbFace_) {
+        hb_face_destroy(static_cast<hb_face_t*>(hbFace_));
+        hbFace_ = nullptr;
+    }
+    if (hbBlob_) {
+        hb_blob_destroy(static_cast<hb_blob_t*>(hbBlob_));
+        hbBlob_ = nullptr;
+    }
+#else
+    hbFont_ = nullptr;
+    hbFace_ = nullptr;
+    hbBlob_ = nullptr;
+#endif
+}
+
+void TtfFont::initHarfBuzz() {
+    releaseHarfBuzz();
+#ifdef OMEGA_HAS_HARFBUZZ
+    if (rawBytes_.empty() || unitsPerEm_ == 0) return;
+    hb_blob_t* blob = hb_blob_create(
+        rawBytes_.data(),
+        static_cast<unsigned int>(rawBytes_.size()),
+        HB_MEMORY_MODE_READONLY,
+        nullptr,
+        nullptr
+    );
+    if (!blob) return;
+    hb_face_t* face = hb_face_create(blob, 0);
+    if (!face) {
+        hb_blob_destroy(blob);
+        return;
+    }
+    hb_font_t* font = hb_font_create(face);
+    if (!font) {
+        hb_face_destroy(face);
+        hb_blob_destroy(blob);
+        return;
+    }
+    hb_font_set_scale(font, unitsPerEm_, unitsPerEm_);
+    hbBlob_ = blob;
+    hbFace_ = face;
+    hbFont_ = font;
+#endif
+}
+
 bool TtfFont::loadFromFile(const std::string& path, const std::string& pdfBaseName) {
+    releaseHarfBuzz();
     loaded_ = false;
     rawBytes_.clear();
     advanceWidths_.clear();
     cmap_.clear();
-    usedGidToCp_.clear();
+    usedGidToUnicodeSeq_.clear();
+    usedGidWidth1000_.clear();
     baseName_ = pdfBaseName;
 
     if (path.empty()) return false;
@@ -91,6 +225,9 @@ bool TtfFont::loadFromFile(const std::string& path, const std::string& pdfBaseNa
     if (rawBytes_.size() < 64) return false;
 
     loaded_ = parseTables();
+    if (loaded_) {
+        initHarfBuzz();
+    }
     return loaded_;
 }
 
@@ -301,12 +438,111 @@ std::vector<uint32_t> shapeBengaliVisualOrder(const std::vector<uint32_t>& in) {
 }
 } // namespace
 
-std::string TtfFont::encodeUtf8RunToHex(std::string_view utf8, double& widthUnitsOut) {
+namespace {
+std::string detectScriptTag(std::string_view utf8) {
+    size_t i = 0;
+    while (i < utf8.size()) {
+        uint32_t cp = decodeNextUtf8(utf8, i);
+        if (cp >= 0x0980u && cp <= 0x09FFu) return "beng";
+        if ((cp >= 0xAAE0u && cp <= 0xABFFu)) return "mtei";
+        if (cp >= 0x0900u && cp <= 0x097Fu) return "deva";
+    }
+    return "";
+}
+} // namespace
+
+std::vector<ShapedPdfGlyph> TtfFont::shapeUtf8Run(
+    std::string_view utf8,
+    const std::string& scriptTag,
+    double& widthUnitsOut,
+    bool recordUsage
+) {
     widthUnitsOut = 0.0;
+    std::vector<ShapedPdfGlyph> out;
+    if (!loaded_ || utf8.empty()) return out;
+
+    const std::string effScript = scriptTag.empty() ? detectScriptTag(utf8) : scriptTag;
+
+#ifdef OMEGA_HAS_HARFBUZZ
+    if (hbFont_) {
+        hb_buffer_t* buf = hb_buffer_create();
+        hb_buffer_add_utf8(buf, utf8.data(), static_cast<int>(utf8.size()), 0, static_cast<int>(utf8.size()));
+        hb_buffer_set_direction(buf, HB_DIRECTION_LTR);
+        if (effScript == "beng") {
+            hb_buffer_set_script(buf, HB_SCRIPT_BENGALI);
+            hb_buffer_set_language(buf, hb_language_from_string("mni-Beng", -1));
+        } else if (effScript == "mtei") {
+            hb_buffer_set_script(buf, HB_SCRIPT_MEETEI_MAYEK);
+            hb_buffer_set_language(buf, hb_language_from_string("mni-Mtei", -1));
+        } else if (effScript == "deva") {
+            hb_buffer_set_script(buf, HB_SCRIPT_DEVANAGARI);
+            hb_buffer_set_language(buf, hb_language_from_string("hi-IN", -1));
+        } else {
+            hb_buffer_guess_segment_properties(buf);
+        }
+
+        hb_shape(static_cast<hb_font_t*>(hbFont_), buf, nullptr, 0);
+
+        unsigned int glyphCount = 0;
+        hb_glyph_info_t* info = hb_buffer_get_glyph_infos(buf, &glyphCount);
+        hb_glyph_position_t* pos = hb_buffer_get_glyph_positions(buf, &glyphCount);
+        const double scaleTo1000 = 1000.0 / static_cast<double>(std::max<uint16_t>(1, unitsPerEm_));
+
+        // Sorted unique cluster byte offsets for accurate /ToUnicode sequence recovery
+        std::vector<size_t> clusterOffsets;
+        clusterOffsets.reserve(glyphCount + 1);
+        for (unsigned int gi = 0; gi < glyphCount; ++gi) {
+            size_t cl = std::min<size_t>(info[gi].cluster, utf8.size());
+            clusterOffsets.push_back(cl);
+        }
+        std::sort(clusterOffsets.begin(), clusterOffsets.end());
+        clusterOffsets.erase(std::unique(clusterOffsets.begin(), clusterOffsets.end()), clusterOffsets.end());
+        clusterOffsets.push_back(utf8.size());
+
+        out.reserve(glyphCount);
+        for (unsigned int gi = 0; gi < glyphCount; ++gi) {
+            uint16_t gid = static_cast<uint16_t>(info[gi].codepoint);
+            ShapedPdfGlyph sg;
+            sg.gid = gid;
+            sg.xAdvance1000 = static_cast<double>(pos[gi].x_advance) * scaleTo1000;
+            sg.xOffset1000 = static_cast<double>(pos[gi].x_offset) * scaleTo1000;
+            sg.yOffset1000 = static_cast<double>(pos[gi].y_offset) * scaleTo1000;
+            widthUnitsOut += sg.xAdvance1000;
+            out.push_back(sg);
+
+            if (recordUsage && gid != 0) {
+                usedGidWidth1000_[gid] = advanceWidth1000(gid);
+                bool firstInCluster = (gi == 0 || info[gi].cluster != info[gi - 1].cluster);
+                if (firstInCluster || usedGidToUnicodeSeq_.find(gid) == usedGidToUnicodeSeq_.end()) {
+                    size_t cl = std::min<size_t>(info[gi].cluster, utf8.size());
+                    auto itOff = std::lower_bound(clusterOffsets.begin(), clusterOffsets.end(), cl);
+                    size_t endOff = (itOff != clusterOffsets.end() && (itOff + 1) != clusterOffsets.end())
+                                        ? *(itOff + 1)
+                                        : utf8.size();
+                    std::vector<uint32_t> seq;
+                    size_t bi = cl;
+                    while (bi < endOff) {
+                        seq.push_back(decodeNextUtf8(utf8, bi));
+                    }
+                    if (!seq.empty() &&
+                        (usedGidToUnicodeSeq_.find(gid) == usedGidToUnicodeSeq_.end() ||
+                         (seq.size() == 1 && firstInCluster))) {
+                        usedGidToUnicodeSeq_[gid] = std::move(seq);
+                    }
+                }
+            }
+        }
+
+        hb_buffer_destroy(buf);
+        return out;
+    }
+#endif
+
+    // Fallback when built without HarfBuzz
     std::vector<uint32_t> cps;
     cps.reserve(utf8.size());
     size_t i = 0;
-    bool hasBengali = false;
+    bool hasBengali = (effScript == "beng");
     while (i < utf8.size()) {
         uint32_t cp = decodeNextUtf8(utf8, i);
         if (cp >= 0x0980u && cp <= 0x09FFu) hasBengali = true;
@@ -315,35 +551,37 @@ std::string TtfFont::encodeUtf8RunToHex(std::string_view utf8, double& widthUnit
     if (hasBengali) {
         cps = shapeBengaliVisualOrder(cps);
     }
-    std::ostringstream oss;
-    oss << '<' << std::uppercase << std::hex << std::setfill('0');
+    out.reserve(cps.size());
     for (uint32_t cp : cps) {
         uint16_t gid = glyphForCodepoint(cp);
-        if (gid != 0) {
-            usedGidToCp_[gid] = cp;
+        int adv = advanceWidth1000(gid);
+        if (recordUsage && gid != 0) {
+            usedGidWidth1000_[gid] = adv;
+            usedGidToUnicodeSeq_[gid] = {cp};
         }
-        widthUnitsOut += static_cast<double>(advanceWidth1000(gid));
-        oss << std::setw(4) << gid;
+        ShapedPdfGlyph sg;
+        sg.gid = gid;
+        sg.xAdvance1000 = static_cast<double>(adv);
+        widthUnitsOut += sg.xAdvance1000;
+        out.push_back(sg);
+    }
+    return out;
+}
+
+std::string TtfFont::encodeUtf8RunToHex(std::string_view utf8, double& widthUnitsOut) {
+    auto glyphs = shapeUtf8Run(utf8, "", widthUnitsOut, true);
+    std::ostringstream oss;
+    oss << '<' << std::uppercase << std::hex << std::setfill('0');
+    for (const auto& g : glyphs) {
+        oss << std::setw(4) << g.gid;
     }
     oss << '>';
     return oss.str();
 }
 
 double TtfFont::measureUtf8RunUnits(std::string_view utf8) const {
-    std::vector<uint32_t> cps;
-    cps.reserve(utf8.size());
-    size_t i = 0;
-    bool hasBengali = false;
-    while (i < utf8.size()) {
-        uint32_t cp = decodeNextUtf8(utf8, i);
-        if (cp >= 0x0980u && cp <= 0x09FFu) hasBengali = true;
-        cps.push_back(cp);
-    }
-    if (hasBengali) cps = shapeBengaliVisualOrder(cps);
     double widthUnits = 0.0;
-    for (uint32_t cp : cps) {
-        widthUnits += static_cast<double>(advanceWidth1000(glyphForCodepoint(cp)));
-    }
+    const_cast<TtfFont*>(this)->shapeUtf8Run(utf8, "", widthUnits, false);
     return widthUnits;
 }
 
@@ -379,9 +617,15 @@ int TtfFont::emitPdfObjects(std::vector<std::string>& objects) const {
 
     // 3. /CIDFontType2 with /W widths for used GIDs
     std::ostringstream widths;
-    for (const auto& [gid, cp] : usedGidToCp_) {
-        (void)cp;
-        widths << gid << " [" << advanceWidth1000(gid) << "] ";
+    if (!usedGidWidth1000_.empty()) {
+        for (const auto& [gid, w1000] : usedGidWidth1000_) {
+            widths << gid << " [" << w1000 << "] ";
+        }
+    } else {
+        for (const auto& [gid, seq] : usedGidToUnicodeSeq_) {
+            (void)seq;
+            widths << gid << " [" << advanceWidth1000(gid) << "] ";
+        }
     }
     std::ostringstream cid;
     cid << "<< /Type /Font /Subtype /CIDFontType2 /BaseFont /" << baseName_
@@ -393,7 +637,7 @@ int TtfFont::emitPdfObjects(std::vector<std::string>& objects) const {
     int cidId = static_cast<int>(objects.size()) + 1;
     objects.push_back(cid.str());
 
-    // 4. /ToUnicode CMap (chunked into <=100 beginbfchar blocks)
+    // 4. /ToUnicode CMap (chunked into <=100 beginbfchar blocks, supports multi-codepoint ligatures)
     std::ostringstream cmapOss;
     cmapOss << "/CIDInit /ProcSet findresource begin\n"
             << "12 dict begin\n"
@@ -403,21 +647,27 @@ int TtfFont::emitPdfObjects(std::vector<std::string>& objects) const {
             << "/CMapType 2 def\n"
             << "1 begincodespacerange\n<0000> <FFFF>\nendcodespacerange\n";
 
-    std::vector<std::pair<uint16_t, uint32_t>> entries(usedGidToCp_.begin(), usedGidToCp_.end());
+    std::vector<std::pair<uint16_t, std::vector<uint32_t>>> entries;
+    entries.reserve(usedGidToUnicodeSeq_.size());
+    for (const auto& kv : usedGidToUnicodeSeq_) {
+        if (!kv.second.empty()) entries.push_back(kv);
+    }
     for (size_t start = 0; start < entries.size(); start += 100) {
         size_t cnt = std::min<size_t>(100, entries.size() - start);
         cmapOss << cnt << " beginbfchar\n" << std::uppercase << std::hex << std::setfill('0');
         for (size_t j = 0; j < cnt; ++j) {
             uint16_t gid = entries[start + j].first;
-            uint32_t cp = entries[start + j].second;
+            const auto& seq = entries[start + j].second;
             cmapOss << '<' << std::setw(4) << gid << "> <";
-            if (cp <= 0xFFFFu) {
-                cmapOss << std::setw(4) << cp;
-            } else {
-                uint32_t u = cp - 0x10000u;
-                uint16_t hi = static_cast<uint16_t>(0xD800u + (u >> 10));
-                uint16_t lo = static_cast<uint16_t>(0xDC00u + (u & 0x3FFu));
-                cmapOss << std::setw(4) << hi << std::setw(4) << lo;
+            for (uint32_t cp : seq) {
+                if (cp <= 0xFFFFu) {
+                    cmapOss << std::setw(4) << cp;
+                } else {
+                    uint32_t u = cp - 0x10000u;
+                    uint16_t hi = static_cast<uint16_t>(0xD800u + (u >> 10));
+                    uint16_t lo = static_cast<uint16_t>(0xDC00u + (u & 0x3FFu));
+                    cmapOss << std::setw(4) << hi << std::setw(4) << lo;
+                }
             }
             cmapOss << ">\n";
         }

@@ -24,6 +24,11 @@ struct PreflightFinding {
 struct PreflightOptions {
     double minEffectivePpi = 300.0;
     bool requireThabanCoverage = false;
+    bool checkTextOverflow = true;
+    bool blockOnTextOverflow = false;
+    bool checkRichBlackSmallText = true;
+    bool checkMissingFonts = true;
+    std::vector<std::string> availableFontFamilies;
 };
 
 struct PreflightReport {

@@ -417,11 +417,47 @@ CalendarScene::CalendarScene(QObject* parent) : QGraphicsScene(parent) {
     connect(this, &QGraphicsScene::selectionChanged, this, [this]() {
         if (rebuilding_) return;
         auto sel = selectedItems();
-        if (sel.isEmpty()) {
-            selectedObjectId_.clear();
-        } else {
-            selectedObjectId_ = sel.first()->data(kObjIdRole).toString();
+        selectedObjectIds_.clear();
+        for (auto* it : sel) {
+            QString oid = it->data(kObjIdRole).toString();
+            if (!oid.isEmpty() && !selectedObjectIds_.contains(oid)) {
+                selectedObjectIds_.push_back(oid);
+            }
         }
+        // Auto-expand user-created groupId on plain click (Alt/Ctrl allows direct member selection)
+        auto mods = QApplication::keyboardModifiers();
+        bool bypassGroup = (mods & (Qt::AltModifier | Qt::ControlModifier)) != 0;
+        if (!bypassGroup && !selectedObjectIds_.isEmpty()) {
+            QStringList expanded = selectedObjectIds_;
+            bool added = false;
+            for (const auto& oid : selectedObjectIds_) {
+                QString gid = objectGroups_.value(oid);
+                if (gid.isEmpty()) continue;
+                for (auto git = objectGroups_.cbegin(); git != objectGroups_.cend(); ++git) {
+                    if (git.value() == gid && !expanded.contains(git.key())) {
+                        if (auto* mItem = findItemById(git.key())) {
+                            if (mItem->flags() & QGraphicsItem::ItemIsSelectable) {
+                                expanded.push_back(git.key());
+                                added = true;
+                            }
+                        }
+                    }
+                }
+            }
+            if (added) {
+                rebuilding_ = true;
+                for (const auto& eid : expanded) {
+                    if (auto* mItem = findItemById(eid)) {
+                        if (mItem->flags() & QGraphicsItem::ItemIsSelectable) {
+                            mItem->setSelected(true);
+                        }
+                    }
+                }
+                selectedObjectIds_ = expanded;
+                rebuilding_ = false;
+            }
+        }
+        selectedObjectId_ = selectedObjectIds_.isEmpty() ? QString() : selectedObjectIds_.first();
         updateSelectionOverlay();
         emit objectSelected(selectedObjectId_);
     });
@@ -899,6 +935,8 @@ void CalendarScene::renderPage(
     imageCrops_.clear();
     imageHasAsset_.clear();
     objectRotations_.clear();
+    objectGroups_.clear();
+    multiResizeStartRects_.clear();
     moveStartPositions_.clear();
     moveTracking_ = false;
     altCloning_ = false;
@@ -1054,6 +1092,9 @@ void CalendarScene::renderPage(
             try { rotDeg = std::stod(itR->second); } catch (...) {}
         }
         objectRotations_.insert(idStr, rotDeg);
+        if (auto itG = obj->metadata.find("groupId"); itG != obj->metadata.end() && !itG->second.empty()) {
+            objectGroups_.insert(idStr, QString::fromStdString(itG->second));
+        }
         wrap->setTransformOriginPoint(ow * 0.5, oh * 0.5);
         if (std::abs(rotDeg) > 0.05) {
             wrap->setRotation(rotDeg);
@@ -1061,7 +1102,7 @@ void CalendarScene::renderPage(
         addItem(wrap);
         itemById_.insert(idStr, wrap);
 
-        if (idStr == selectedObjectId_) {
+        if (idStr == selectedObjectId_ || selectedObjectIds_.contains(idStr)) {
             wrap->setSelected(true);
             QPen selPen(QColor("#3b82f6"), 1.2, Qt::DashLine);
             selPen.setCosmetic(true);
@@ -1071,13 +1112,15 @@ void CalendarScene::renderPage(
         switch (obj->kind) {
             case document::ObjectKind::Rect: {
                 std::string sv = sceneMetaStr(*obj, "shapeVariant");
+                bool noFill = (sceneMetaStr(*obj, "noFill", "0") == "1");
+                QBrush rBrush = noFill ? Qt::NoBrush : QBrush(toQColor(obj->fill));
                 QPen rPen = obj->stroke ? QPen(toQColor(*obj->stroke),
-                                               std::max(0.8, document::umToMm(obj->strokeWidthUm) * kPxPerMm))
+                                               std::max(0.5, document::umToMm(obj->strokeWidthUm) * kPxPerMm))
                                         : Qt::NoPen;
                 QPainterPath sp;
                 if (!sv.empty() && buildShapePath(sp, ow, oh, sv)) {
                     auto* pItem = new QGraphicsPathItem(sp, wrap);
-                    pItem->setBrush(toQColor(obj->fill));
+                    pItem->setBrush(rBrush);
                     pItem->setPen(rPen);
                 } else {
                     double radPx = sceneMetaDouble(*obj, "cornerRadiusMm", 0.0) * kPxPerMm;
@@ -1085,21 +1128,22 @@ void CalendarScene::renderPage(
                         QPainterPath rp;
                         rp.addRoundedRect(0, 0, ow, oh, radPx, radPx);
                         auto* pItem = new QGraphicsPathItem(rp, wrap);
-                        pItem->setBrush(toQColor(obj->fill));
+                        pItem->setBrush(rBrush);
                         pItem->setPen(rPen);
                     } else {
                         auto* r = new QGraphicsRectItem(0, 0, ow, oh, wrap);
-                        r->setBrush(toQColor(obj->fill));
+                        r->setBrush(rBrush);
                         r->setPen(rPen);
                     }
                 }
                 break;
             }
             case document::ObjectKind::Ellipse: {
+                bool noFill = (sceneMetaStr(*obj, "noFill", "0") == "1");
                 auto* e = new QGraphicsEllipseItem(0, 0, ow, oh, wrap);
-                e->setBrush(toQColor(obj->fill));
+                e->setBrush(noFill ? Qt::NoBrush : QBrush(toQColor(obj->fill)));
                 e->setPen(obj->stroke ? QPen(toQColor(*obj->stroke),
-                                             std::max(0.8, document::umToMm(obj->strokeWidthUm) * kPxPerMm))
+                                             std::max(0.5, document::umToMm(obj->strokeWidthUm) * kPxPerMm))
                                       : Qt::NoPen);
                 break;
             }
@@ -1198,6 +1242,14 @@ void CalendarScene::renderPage(
                     shItem->setZValue(-1.0);
                 }
 
+                std::string textMode = metaGet("textMode", "paragraph");
+                std::string writingMode = metaGet("writingMode", "horizontal-tb");
+                std::string pathMode = metaGet("textPathMode", "none");
+                double pathOffPct = std::clamp(sceneMetaDouble(*obj, "textPathOffsetPct", 0.0), -50.0, 50.0);
+                bool isPointText = (textMode == "point");
+                bool useVertical = (writingMode == "vertical-rl");
+                bool usePath = (!useVertical && pathMode != "none");
+
                 auto* t = new InlineEditableTextItem(
                     idStr, rawText, displayText, wrap,
                     [this](const QString& oid, const QString& updated) {
@@ -1205,7 +1257,11 @@ void CalendarScene::renderPage(
                     });
                 t->setDefaultTextColor(toQColor(obj->fill));
                 t->setFont(f);
-                t->setTextWidth(innerW);
+                if (isPointText) {
+                    t->setTextWidth(-1);
+                } else {
+                    t->setTextWidth(innerW);
+                }
                 applyBlockFormat(t->document());
                 if (superSub == 1 || superSub == 2) {
                     QTextCursor sc(t->document());
@@ -1240,19 +1296,130 @@ void CalendarScene::renderPage(
                     t->setTransform(QTransform::fromScale(1.0, vSc));
                     if (shItem) shItem->setTransform(QTransform::fromScale(1.0, vSc));
                 }
+                double tw = t->boundingRect().width();
                 double th = t->boundingRect().height() * vSc;
+                double vx = padPx;
+                if (isPointText) {
+                    if (alignStr == "center") vx = padPx + (innerW - tw) * 0.5;
+                    else if (alignStr == "right") vx = ow - padPx - tw;
+                }
                 double vy = padPx;
                 if (vAlignStr == "middle") vy = padPx + (innerH - th) * 0.5;
                 else if (vAlignStr == "bottom") vy = padPx + std::max(0.0, innerH - th);
                 vy -= bsPx;
-                t->setPos(padPx, vy);
+                t->setPos(vx, vy);
                 if (shItem) {
                     double offPx = shadowOffMm * kPxPerMm;
-                    shItem->setPos(padPx + offPx, vy + offPx);
+                    if (isPointText) shItem->setTextWidth(-1);
+                    shItem->setPos(vx + offPx, vy + offPx);
+                }
+
+                bool hasWarp = (!warpMode.empty() && warpMode != "none" && std::abs(warpBend) > 0.5 && !displayText.contains('\n'));
+                // Photoshop-style [+] overflow indicator badge for clipped Paragraph Text
+                if (!isPointText && !useVertical && !usePath && !hasWarp &&
+                    !displayText.isEmpty() && th > innerH + 2.5) {
+                    double bSz = 16.0;
+                    double bx = ow - bSz - 16.0;
+                    double by = oh - bSz * 0.5;
+                    auto* obg = new QGraphicsRectItem(bx, by, bSz, bSz, wrap);
+                    obg->setBrush(QColor("#DC2626"));
+                    obg->setPen(QPen(QColor("#FFFFFF"), 1.5));
+                    obg->setAcceptedMouseButtons(Qt::NoButton);
+                    obg->setZValue(90.0);
+                    auto* op = new QGraphicsSimpleTextItem("+", obg);
+                    QFont pf = op->font();
+                    pf.setPixelSize(13);
+                    pf.setBold(true);
+                    op->setFont(pf);
+                    op->setBrush(QColor("#FFFFFF"));
+                    QRectF pb = op->boundingRect();
+                    op->setPos(bx + (bSz - pb.width()) * 0.5, by + (bSz - pb.height()) * 0.5 - 1.0);
+                    op->setAcceptedMouseButtons(Qt::NoButton);
+                    op->setZValue(91.0);
+                }
+
+                // Vertical writing (vertical-rl) — keeps InlineEditableTextItem live for double-click editing
+                if (useVertical) {
+                    t->setOpacity(0.001);
+                    if (shItem) shItem->setVisible(false);
+                    QStringList vLines = displayText.split('\n');
+                    double gStep = pxSize * (lineHeightPct / 100.0);
+                    double colStep = std::max(pxSize * 1.15, gStep);
+                    double startColX = ow - padPx - pxSize * 0.6;
+                    QColor fillQc = toQColor(obj->fill);
+                    for (int li = 0; li < vLines.size(); ++li) {
+                        const QString& ln = vLines[li];
+                        double colX = startColX - static_cast<double>(li) * colStep;
+                        double totalColH = static_cast<double>(ln.size()) * gStep;
+                        double gy = padPx;
+                        if (vAlignStr == "middle") gy = padPx + (innerH - totalColH) * 0.5;
+                        else if (vAlignStr == "bottom") gy = oh - padPx - totalColH;
+                        for (int ci = 0; ci < ln.size(); ++ci) {
+                            auto* gi = new QGraphicsSimpleTextItem(ln.mid(ci, 1), wrap);
+                            gi->setFont(f);
+                            gi->setBrush(fillQc);
+                            QRectF gb = gi->boundingRect();
+                            gi->setPos(colX - gb.width() * 0.5, gy + static_cast<double>(ci) * gStep - bsPx);
+                            gi->setAcceptedMouseButtons(Qt::NoButton);
+                        }
+                    }
+                    break;
+                }
+
+                // Curved Text on Path (arc_up / arc_down / circle_top / circle_bottom)
+                if (usePath) {
+                    t->setOpacity(0.001);
+                    if (shItem) shItem->setVisible(false);
+                    QString pLine = displayText.section('\n', 0, 0);
+                    if (!pLine.isEmpty()) {
+                        constexpr double kPi = 3.14159265358979323846;
+                        QFontMetricsF pfm(f);
+                        std::vector<double> gWidths;
+                        double totalLen = 0.0;
+                        gWidths.reserve(static_cast<size_t>(pLine.size()));
+                        for (int ci = 0; ci < pLine.size(); ++ci) {
+                            double gw = pfm.horizontalAdvance(pLine.mid(ci, 1));
+                            gWidths.push_back(gw);
+                            totalLen += gw;
+                        }
+                        bool isTop = (pathMode == "arc_up" || pathMode == "circle_top");
+                        bool isCircle = (pathMode == "circle_top" || pathMode == "circle_bottom");
+                        double cx = ow * 0.5;
+                        double cy = oh * 0.5;
+                        double r = isCircle ? std::max(10.0, std::min(innerW, innerH) * 0.42)
+                                            : std::max(20.0, std::max(innerW * 0.58, innerH * 1.1));
+                        double arcCy = isCircle ? cy : (isTop ? (oh - padPx + r - innerH * 0.85)
+                                                              : (padPx - r + innerH * 0.85));
+                        double totalAng = std::clamp(totalLen / r, 0.05, 1.85 * kPi);
+                        double shiftAng = (pathOffPct / 100.0) * kPi;
+                        double midAng = isTop ? (-kPi * 0.5 + shiftAng) : (kPi * 0.5 + shiftAng);
+                        double startAng = isTop ? (midAng - totalAng * 0.5) : (midAng + totalAng * 0.5);
+                        double cursorLen = 0.0;
+                        QColor fillQc = toQColor(obj->fill);
+                        for (int ci = 0; ci < pLine.size(); ++ci) {
+                            double gw = gWidths[static_cast<size_t>(ci)];
+                            double frac = (totalLen > 0.5) ? ((cursorLen + gw * 0.5) / totalLen) : 0.5;
+                            double ang = isTop ? (startAng + frac * totalAng) : (startAng - frac * totalAng);
+                            double gx = cx + r * std::cos(ang);
+                            double gy = arcCy + r * std::sin(ang) - bsPx;
+                            double rotDeg = isTop ? ((ang + kPi * 0.5) * 180.0 / kPi)
+                                                  : ((ang - kPi * 0.5) * 180.0 / kPi);
+                            auto* gi = new QGraphicsSimpleTextItem(pLine.mid(ci, 1), wrap);
+                            gi->setFont(f);
+                            gi->setBrush(fillQc);
+                            QRectF gb = gi->boundingRect();
+                            gi->setPos(gx - gb.width() * 0.5, gy - gb.height() * 0.78);
+                            gi->setTransformOriginPoint(gb.width() * 0.5, gb.height() * 0.78);
+                            gi->setRotation(rotDeg);
+                            gi->setAcceptedMouseButtons(Qt::NoButton);
+                            cursorLen += gw;
+                        }
+                    }
+                    break;
                 }
 
                 // Curved Photoshop Text Warp overlay (keeps InlineEditableTextItem live for double-click editing)
-                if (!warpMode.empty() && warpMode != "none" && std::abs(warpBend) > 0.5 && !displayText.contains('\n')) {
+                if (hasWarp) {
                     t->setOpacity(0.001);
                     if (shItem) shItem->setVisible(false);
                     QFontMetricsF wfm(f);
@@ -1956,6 +2123,8 @@ void CalendarScene::selectObjectById(const QString& id) {
     rebuilding_ = true;
     clearSelection();
     selectedObjectId_ = id;
+    selectedObjectIds_.clear();
+    if (!id.isEmpty()) selectedObjectIds_.push_back(id);
     if (auto* target = findItemById(id)) {
         if (target->flags() & QGraphicsItem::ItemIsSelectable) {
             target->setSelected(true);
@@ -1964,6 +2133,28 @@ void CalendarScene::selectObjectById(const QString& id) {
     rebuilding_ = false;
     updateSelectionOverlay();
     updateSubPartOverlay();
+    emit objectSelected(selectedObjectId_);
+}
+
+void CalendarScene::selectObjectsByIds(const QStringList& ids) {
+    activeSubPartObjId_.clear();
+    activeSubPartKey_.clear();
+    clearSubPartOverlay();
+    rebuilding_ = true;
+    clearSelection();
+    selectedObjectIds_.clear();
+    for (const auto& id : ids) {
+        if (id.isEmpty() || selectedObjectIds_.contains(id)) continue;
+        if (auto* target = findItemById(id)) {
+            if (target->flags() & QGraphicsItem::ItemIsSelectable) {
+                target->setSelected(true);
+                selectedObjectIds_.push_back(id);
+            }
+        }
+    }
+    selectedObjectId_ = selectedObjectIds_.isEmpty() ? QString() : selectedObjectIds_.first();
+    rebuilding_ = false;
+    updateSelectionOverlay();
     emit objectSelected(selectedObjectId_);
 }
 
@@ -1979,6 +2170,7 @@ void CalendarScene::clearSelectionAndModes() {
     rebuilding_ = true;
     clearSelection();
     selectedObjectId_.clear();
+    selectedObjectIds_.clear();
     rebuilding_ = false;
     clearSelectionOverlay();
     emit objectSelected(QString());
@@ -2357,24 +2549,24 @@ void CalendarScene::updateSelectionOverlay() {
     selBox_->setZValue(400);
     selBox_->setAcceptedMouseButtons(Qt::NoButton);
 
-    // Show resize & rotate handles for single selection; shared bounding frame for multi-select
-    if (movableCount == 1 && singleTarget) {
-        const Qt::CursorShape cursors[8] = {
-            Qt::SizeFDiagCursor, Qt::SizeVerCursor, Qt::SizeBDiagCursor,
-            Qt::SizeHorCursor, Qt::SizeFDiagCursor, Qt::SizeVerCursor,
-            Qt::SizeBDiagCursor, Qt::SizeHorCursor
-        };
-        double hs = kHandleSize;
-        QPen hPen(QColor("#2563eb"), 1.5);
-        hPen.setCosmetic(true);
-        for (int i = 0; i < 8; ++i) {
-            auto* h = addRect(-hs / 2.0, -hs / 2.0, hs, hs, hPen, QBrush(Qt::white));
-            h->setFlag(QGraphicsItem::ItemIgnoresTransformations, true);
-            h->setZValue(401);
-            h->setCursor(QCursor(cursors[i]));
-            handles_.push_back(h);
-        }
+    // Show 8 resize handles for both single and multi-select; rotate handle for single selection only
+    const Qt::CursorShape cursors[8] = {
+        Qt::SizeFDiagCursor, Qt::SizeVerCursor, Qt::SizeBDiagCursor,
+        Qt::SizeHorCursor, Qt::SizeFDiagCursor, Qt::SizeVerCursor,
+        Qt::SizeBDiagCursor, Qt::SizeHorCursor
+    };
+    double hs = kHandleSize;
+    QPen hPen(QColor("#2563eb"), 1.5);
+    hPen.setCosmetic(true);
+    for (int i = 0; i < 8; ++i) {
+        auto* h = addRect(-hs / 2.0, -hs / 2.0, hs, hs, hPen, QBrush(Qt::white));
+        h->setFlag(QGraphicsItem::ItemIgnoresTransformations, true);
+        h->setZValue(401);
+        h->setCursor(QCursor(cursors[i]));
+        handles_.push_back(h);
+    }
 
+    if (movableCount == 1 && singleTarget) {
         // Rotation stem + circular handle above top-center
         QPen stemPen(QColor("#2563eb"), 1.2);
         stemPen.setCosmetic(true);
@@ -2390,6 +2582,8 @@ void CalendarScene::updateSelectionOverlay() {
         rotHandle_->setZValue(402);
         rotHandle_->setCursor(QCursor(Qt::CrossCursor));
         syncOverlayToItem(singleTarget);
+    } else {
+        syncHandlesToRect(unionRect);
     }
 }
 
@@ -2471,7 +2665,21 @@ void CalendarScene::mousePressEvent(QGraphicsSceneMouseEvent* event) {
         if (h != HandleId::None && selBox_) {
             resizing_ = true;
             activeHandle_ = h;
-            resizeTarget_ = findItemById(selectedObjectId_);
+            QStringList ids = selectedObjectIds();
+            multiResizeStartRects_.clear();
+            if (ids.size() > 1) {
+                resizeTarget_ = nullptr;
+                for (const auto& mid : ids) {
+                    if (auto* it = findItemById(mid)) {
+                        if (it->flags() & QGraphicsItem::ItemIsMovable) {
+                            QRectF br = it->boundingRect();
+                            multiResizeStartRects_.insert(mid, QRectF(it->pos(), br.size()));
+                        }
+                    }
+                }
+            } else {
+                resizeTarget_ = findItemById(selectedObjectId_);
+            }
             resizeStartRect_ = selBox_->rect();
             dragStartScene_ = event->scenePos();
             clearHoverOverlay();
@@ -2668,8 +2876,21 @@ void CalendarScene::mouseMoveEvent(QGraphicsSceneMouseEvent* event) {
         selBox_->setRect(r);
         syncHandlesToRect(r);
 
-        // Live visual transform preview on the actual QGraphicsItem while dragging
-        if (resizeTarget_ && resizeStartRect_.width() > 1.0 && resizeStartRect_.height() > 1.0) {
+        // Live visual transform preview on the actual QGraphicsItem(s) while dragging
+        if (!multiResizeStartRects_.isEmpty() && resizeStartRect_.width() > 1.0 && resizeStartRect_.height() > 1.0) {
+            double sx = r.width() / resizeStartRect_.width();
+            double sy = r.height() / resizeStartRect_.height();
+            for (auto it = multiResizeStartRects_.cbegin(); it != multiResizeStartRects_.cend(); ++it) {
+                if (auto* item = findItemById(it.key())) {
+                    if (auto* mv = dynamic_cast<MovableDocItem*>(item)) mv->setSuppressSnap(true);
+                    double relX = it.value().left() - resizeStartRect_.left();
+                    double relY = it.value().top() - resizeStartRect_.top();
+                    item->setPos(r.left() + relX * sx, r.top() + relY * sy);
+                    item->setTransform(QTransform::fromScale(sx, sy));
+                    if (auto* mv = dynamic_cast<MovableDocItem*>(item)) mv->setSuppressSnap(false);
+                }
+            }
+        } else if (resizeTarget_ && resizeStartRect_.width() > 1.0 && resizeStartRect_.height() > 1.0) {
             if (auto* mv = dynamic_cast<MovableDocItem*>(resizeTarget_)) mv->setSuppressSnap(true);
             double sx = r.width() / resizeStartRect_.width();
             double sy = r.height() / resizeStartRect_.height();
@@ -2728,12 +2949,36 @@ void CalendarScene::mouseReleaseEvent(QGraphicsSceneMouseEvent* event) {
         QRectF r = selBox_->rect().normalized();
         resizing_ = false;
         activeHandle_ = HandleId::None;
+        clearSmartGuides();
+        clearGeometryHud();
+        if (!multiResizeStartRects_.isEmpty() && resizeStartRect_.width() > 1.0 && resizeStartRect_.height() > 1.0) {
+            double sx = r.width() / resizeStartRect_.width();
+            double sy = r.height() / resizeStartRect_.height();
+            double scaleFactor = std::sqrt(std::max(0.01, sx * sy));
+            QStringList ids;
+            QList<QRectF> newBoundsMm;
+            for (auto it = multiResizeStartRects_.cbegin(); it != multiResizeStartRects_.cend(); ++it) {
+                if (auto* item = findItemById(it.key())) {
+                    item->setTransform(QTransform());
+                }
+                double relX = it.value().left() - resizeStartRect_.left();
+                double relY = it.value().top() - resizeStartRect_.top();
+                double nx = r.left() + relX * sx;
+                double ny = r.top() + relY * sy;
+                double nw = std::max(2.0, it.value().width() * sx);
+                double nh = std::max(2.0, it.value().height() * sy);
+                ids.push_back(it.key());
+                newBoundsMm.push_back(QRectF(nx / kPxPerMm, ny / kPxPerMm, nw / kPxPerMm, nh / kPxPerMm));
+            }
+            multiResizeStartRects_.clear();
+            emit objectsResized(ids, newBoundsMm, scaleFactor);
+            event->accept();
+            return;
+        }
         if (resizeTarget_) {
             resizeTarget_->setTransform(QTransform());
             resizeTarget_ = nullptr;
         }
-        clearSmartGuides();
-        clearGeometryHud();
         if (!selectedObjectId_.isEmpty()) {
             emit objectResized(
                 selectedObjectId_,
@@ -2756,6 +3001,7 @@ void CalendarScene::mouseReleaseEvent(QGraphicsSceneMouseEvent* event) {
             rubberBand_ = nullptr;
         }
         if (activeTool_ == CanvasTool::Text) {
+            lastTextCreateWasPoint_ = (r.width() < 12 && r.height() < 10);
             if (r.width() < 12) r.setWidth(90.0 * kPxPerMm);
             if (r.height() < 10) r.setHeight(14.0 * kPxPerMm);
         } else {
@@ -2925,12 +3171,14 @@ void CalendarScene::clearDropTargetHighlight() {
 
 void CalendarScene::selectAllObjects() {
     clearSelection();
+    selectedObjectIds_.clear();
     QString firstId;
     for (auto it = itemById_.cbegin(); it != itemById_.cend(); ++it) {
         QGraphicsItem* item = it.value();
         if (item && (item->flags() & QGraphicsItem::ItemIsSelectable) &&
             (item->flags() & QGraphicsItem::ItemIsMovable)) {
             item->setSelected(true);
+            selectedObjectIds_.push_back(it.key());
             if (firstId.isEmpty()) firstId = it.key();
         }
     }

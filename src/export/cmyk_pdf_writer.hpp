@@ -30,6 +30,8 @@ struct CmykPdfOptions {
     bool showThaban = true;
     bool showAdjacentDates = false;
     bool bilingualWeekdays = true;
+    bool enforceKOnlyBlackText = true;
+    double kOnlyBlackMaxPt = 18.0;
     localization::LocaleId secondaryWeekdayLocale = localization::LocaleId::MniBeng;
     localization::LocaleId thabanScript = localization::LocaleId::MniMtei;
     std::string meiteiFontPath;
@@ -57,6 +59,8 @@ struct CmykPrepressReport {
     int pageCount = 0;
     int embeddedImageCount = 0;
     int embeddedUnicodeFontCount = 0;
+    bool hasHarfBuzzShaping = false;
+    int kOnlyBlackConvertedCount = 0;
     bool usesDeviceCmyk = false;
     bool hasMediaBox = false;
     bool hasBleedBox = false;

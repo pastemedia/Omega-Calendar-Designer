@@ -1,6 +1,7 @@
 #include "calendar/civil_date.hpp"
 #include "core/rich_text.hpp"
 #include "datasets/dataset_service.hpp"
+#include "document/calendar_table_generator.hpp"
 #include "document/template_factory.hpp"
 #include "export/cmyk_pdf_writer.hpp"
 #include "export/svg_exporter.hpp"
@@ -97,7 +98,10 @@ OMEGA_TEST(REAL_2027_manipur_holiday_and_thaban_full_coverage) {
     document::Document doc;
     doc.documentId = "real-2027-test";
     doc.thabanRequired = true;
-    auto pre = preflight::PreflightService::check(doc, cal, {300.0, true});
+    preflight::PreflightOptions pfOpts;
+    pfOpts.minEffectivePpi = 300.0;
+    pfOpts.requireThabanCoverage = true;
+    auto pre = preflight::PreflightService::check(doc, cal, pfOpts);
     CHECK(!pre.hasBlockingErrors());
     CHECK(pre.errorCount() == 0);
 }
@@ -897,7 +901,12 @@ OMEGA_TEST(PDF_bengali_visual_vowel_reordering) {
     std::string hex1 = font.encodeUtf8RunToHex("\xE0\xA6\xA8\xE0\xA7\x8B\xE0\xA6\x82", w1); // নোং
     auto g1 = hexToGids(hex1);
     CHECK(g1.size() == 4);
-    CHECK(g1[0] == gidE);
+    if (export_engine::TtfFont::isHarfBuzzEnabled()) {
+        // HarfBuzz substitutes contextual initial e-matra (e_init) before base consonant ন
+        CHECK(g1[0] != 0 && g1[0] != gidO && g1[0] != gidN);
+    } else {
+        CHECK(g1[0] == gidE);
+    }
     CHECK(g1[1] == gidN);
     CHECK(g1[2] == gidAa);
     // Must not contain raw unsplit 0x09CB
@@ -905,12 +914,17 @@ OMEGA_TEST(PDF_bengali_visual_vowel_reordering) {
     for (uint16_t g : g1) if (g == gidO) hasRawO = true;
     CHECK(!hasRawO);
 
-    // "জি" -> জ (0x099C) + ি (0x09BF) must reorder to [ি, জ]
+    // "জি" -> জ (0x099C) + ি (0x09BF) must reorder to [ি, জ] (contextual i-matra allowed with HarfBuzz)
     uint16_t gidI = font.glyphForCodepoint(0x09BFu);
     uint16_t gidJ = font.glyphForCodepoint(0x099Cu);
     double w2 = 0.0;
     auto g2 = hexToGids(font.encodeUtf8RunToHex("\xE0\xA6\x9C\xE0\xA6\xBF", w2));
-    CHECK(g2.size() == 2 && g2[0] == gidI && g2[1] == gidJ);
+    CHECK(g2.size() == 2 && g2[1] == gidJ);
+    if (export_engine::TtfFont::isHarfBuzzEnabled()) {
+        CHECK(g2[0] != 0 && g2[0] != gidJ);
+    } else {
+        CHECK(g2[0] == gidI);
+    }
 }
 
 OMEGA_TEST(TYPE_photoshop_scale_baseline_warp_and_smallcaps_parity) {
@@ -964,8 +978,330 @@ OMEGA_TEST(TYPE_photoshop_scale_baseline_warp_and_smallcaps_parity) {
     CHECK(pdf.find(" cm\n") != std::string::npos);
 }
 
+OMEGA_TEST(TABLE_gen_produces_only_editable_rects_and_texts_no_monolith) {
+    auto cal = calendar::CalendarService::generate({2027, 1, 12}, {});
+    std::string holCsv = readFixture("resources/datasets/manipur_holiday_list_2027.csv");
+    std::string thCsv = readFixture("resources/datasets/manipur_thaban_list_2027.csv");
+    auto holRep = datasets::DatasetService::previewImport(holCsv, {}, datasets::DatasetKind::Holiday, 2027, "hol.csv");
+    auto thRep = datasets::DatasetService::previewImport(thCsv, {}, datasets::DatasetKind::Thaban, 2027, "th.csv");
+    calendar::CalendarService::attachDatasets(cal, holRep.holidays, "h", holRep.sha256, thRep.thaban, "t", thRep.sha256);
 
+    document::CalendarTableOptions opts;
+    opts.startMonthIndex = 0;
+    opts.monthCount = 1;
+    opts.includeLegend = true;
+    opts.bounds = {document::mmToUm(10), document::mmToUm(150), document::mmToUm(277), document::mmToUm(260)};
 
+    auto objs = document::CalendarTableGenerator::generate(cal, opts);
+    CHECK(objs.size() >= 100);
+    int rects = 0, texts = 0, dateNums = 0, cellBoxes = 0;
+    for (const auto& o : objs) {
+        CHECK(o.kind != document::ObjectKind::CalendarGrid);
+        CHECK(o.kind != document::ObjectKind::Legend);
+        CHECK(o.metadata.count("tableId") == 1);
+        CHECK(o.metadata.count("calRole") == 1);
+        if (o.kind == document::ObjectKind::Rect) {
+            ++rects;
+            if (o.metadata.at("calRole") == "cellBg") {
+                ++cellBoxes;
+                CHECK(o.metadata.count("noFill") == 1);
+                CHECK(o.metadata.at("noFill") == "1");
+                CHECK(o.stroke.has_value());
+            }
+        } else if (o.kind == document::ObjectKind::Text) {
+            ++texts;
+            if (o.metadata.at("calRole") == "dateNum") ++dateNums;
+        }
+    }
+    CHECK(rects > 0);
+    CHECK(texts > 0);
+    CHECK(dateNums == 31);
+    CHECK(cellBoxes == 31);
+}
 
+OMEGA_TEST(TABLE_gen_manual_individual_edit_svg_and_cmyk_pdf_parity) {
+    auto cal = calendar::CalendarService::generate({2027, 1, 1}, {});
+    document::BlankDocumentOptions bo;
+    bo.calendarPages = 1;
+    bo.trimWidthMm = 297.0;
+    bo.trimHeightMm = 420.0;
+    bo.autoInsertTables = true;
+    auto doc = document::CalendarTableGenerator::createBlankDocument(bo, cal);
+    CHECK(doc.pages.size() == 1);
 
+    bool edited26 = false;
+    for (auto& o : doc.pages[0].objects) {
+        if (o.kind == document::ObjectKind::Text &&
+            o.metadata["calRole"] == "dateNum" && o.text == "26") {
+            o.bounds.x += document::mmToUm(4.0);
+            o.metadata["rotationDeg"] = "15";
+            o.metadata["fontSizePt"] = "32";
+            o.fill = {document::ColorSpace::RGB, 0, 0, 0, 0, "", 217, 155, 38, 1.0};
+            edited26 = true;
+            break;
+        }
+    }
+    CHECK(edited26);
+
+    std::string svg = export_engine::SvgExporter::exportPage(doc, 0, cal, {});
+    CHECK(svg.find("fill=\"none\"") != std::string::npos); // transparent cellBg
+    CHECK(svg.find("rotate(15") != std::string::npos);
+    CHECK(svg.find("#D99B26") != std::string::npos);
+
+    export_engine::CmykPrepressReport rep;
+    std::string pdf = export_engine::CmykPdfWriter::exportDocumentBytes(doc, cal, {}, rep);
+    CHECK(rep.ok);
+    CHECK(pdf.find(" re S\n") != std::string::npos); // stroked-only transparent cell box
+    CHECK(pdf.find("32.000 Tf") != std::string::npos);
+}
+
+OMEGA_TEST(TABLE_gen_multimonth_4x3_and_legend_layers) {
+    auto cal = calendar::CalendarService::generate({2027, 1, 12}, {});
+    document::CalendarTableOptions opts;
+    opts.startMonthIndex = 0;
+    opts.monthCount = 12;
+    opts.cols = 4;
+    opts.rows = 3;
+    opts.gridMode = document::TableGridMode::HorizontalLines;
+    opts.bounds = {document::mmToUm(12), document::mmToUm(80), document::mmToUm(480), document::mmToUm(660)};
+
+    auto objs = document::CalendarTableGenerator::generate(cal, opts);
+    int titles = 0, dates = 0;
+    for (const auto& o : objs) {
+        CHECK(o.kind != document::ObjectKind::CalendarGrid);
+        auto itRole = o.metadata.find("calRole");
+        if (itRole != o.metadata.end()) {
+            if (itRole->second == "monthTitle") ++titles;
+            if (itRole->second == "dateNum") ++dates;
+        }
+    }
+    CHECK(titles == 12);
+    CHECK(dates == 365);
+}
+
+OMEGA_TEST(TABLE_gen_explode_legacy_calendar_grid) {
+    auto cal = calendar::CalendarService::generate({2027, 1, 1}, {});
+    auto doc = document::TemplateFactory::createDocument("wall-monthly-a3-classic", "Legacy", 2027, 1, 1);
+    std::string gridId;
+    for (const auto& o : doc.pages[0].objects) {
+        if (o.kind == document::ObjectKind::CalendarGrid) {
+            gridId = o.id;
+            break;
+        }
+    }
+    CHECK(!gridId.empty());
+    int created = document::CalendarTableGenerator::explodeLegacyObject(
+        doc.pages[0], gridId, cal, document::CalendarTableOptions{});
+    CHECK(created >= 60);
+    for (const auto& o : doc.pages[0].objects) {
+        CHECK(o.id != gridId);
+        CHECK(o.kind != document::ObjectKind::CalendarGrid);
+    }
+}
+
+OMEGA_TEST(TABLE_gen_refresh_data_preserves_role_styles) {
+    auto cal = calendar::CalendarService::generate({2027, 1, 1}, {});
+    document::BlankDocumentOptions bo;
+    bo.calendarPages = 1;
+    bo.autoInsertTables = true;
+    auto doc = document::CalendarTableGenerator::createBlankDocument(bo, cal);
+    std::string tid;
+    for (auto& o : doc.pages[0].objects) {
+        if (o.metadata["calRole"] == "monthTitle") {
+            tid = o.metadata["tableId"];
+            o.fill = {document::ColorSpace::RGB, 0, 0, 0, 0, "", 12, 34, 56, 1.0};
+            o.metadata["fontSizePt"] = "28";
+        }
+        if (o.metadata["calRole"] == "dateNum" && o.metadata["isSunday"] != "1") {
+            o.metadata["fontSizePt"] = "19.5";
+            o.fontFamily = "Georgia";
+        }
+    }
+    CHECK(!tid.empty());
+    int refreshed = document::CalendarTableGenerator::refreshTablePreserveStyles(
+        doc.pages[0], tid, cal, document::CalendarTableOptions{});
+    CHECK(refreshed >= 60);
+
+    bool checkedTitle = false, checkedDate = false;
+    for (const auto& o : doc.pages[0].objects) {
+        auto itRole = o.metadata.find("calRole");
+        if (itRole == o.metadata.end()) continue;
+        if (itRole->second == "monthTitle") {
+            CHECK(o.fill.r == 12 && o.fill.g == 34 && o.fill.b == 56);
+            CHECK(o.metadata.at("fontSizePt") == "28");
+            checkedTitle = true;
+        }
+        auto itSun = o.metadata.find("isSunday");
+        bool isSun = (itSun != o.metadata.end() && itSun->second == "1");
+        if (itRole->second == "dateNum" && !isSun) {
+            CHECK(o.metadata.at("fontSizePt") == "19.5");
+            CHECK(o.fontFamily == "Georgia");
+            checkedDate = true;
+        }
+    }
+    CHECK(checkedTitle);
+    CHECK(checkedDate);
+}
+
+OMEGA_TEST(TYPO_harfbuzz_shaping_and_tounicode_cmyk_pdf) {
+    CHECK(export_engine::TtfFont::isHarfBuzzEnabled());
+
+    std::string benPath = export_engine::resolveBundledFontPath("NotoSansBengali-Regular.ttf");
+    std::string mteiPath = export_engine::resolveBundledFontPath("NotoSansMeeteiMayek-Regular.ttf");
+    if (benPath.empty()) benPath = std::string(OMEGA_SOURCE_DIR) + "/resources/fonts/NotoSansBengali-Regular.ttf";
+    if (mteiPath.empty()) mteiPath = std::string(OMEGA_SOURCE_DIR) + "/resources/fonts/NotoSansMeeteiMayek-Regular.ttf";
+
+    export_engine::TtfFont benFont, mteiFont;
+    CHECK(benFont.loadFromFile(benPath, "NotoSansBengali"));
+    CHECK(mteiFont.loadFromFile(mteiPath, "NotoSansMeeteiMayek"));
+
+    double wBen = 0.0;
+    auto gBen = benFont.shapeUtf8Run("নিংথৌকাবা শগোলশেল ক্ষ", "beng", wBen, true);
+    CHECK(!gBen.empty());
+    CHECK(wBen > 100.0);
+    std::vector<std::string> pdfObjs;
+    int fontObjId = benFont.emitPdfObjects(pdfObjs);
+    CHECK(fontObjId > 0);
+    CHECK(pdfObjs.size() >= 5);
+
+    double wMtei = 0.0;
+    auto gMtei = mteiFont.shapeUtf8Run("ꯋꯥꯛꯆꯤꯡ", "mtei", wMtei, true);
+    CHECK(!gMtei.empty());
+    CHECK(wMtei > 100.0);
+
+    auto cal = calendar::CalendarService::generate({2027, 1, 1}, {});
+    document::BlankDocumentOptions bo;
+    bo.calendarPages = 1;
+    bo.autoInsertTables = true;
+    auto doc = document::CalendarTableGenerator::createBlankDocument(bo, cal);
+    export_engine::CmykPdfOptions pdfOpts;
+    pdfOpts.meiteiFontPath = mteiPath;
+    pdfOpts.bengaliFontPath = benPath;
+    export_engine::CmykPrepressReport rep;
+    std::string pdf = export_engine::CmykPdfWriter::exportDocumentBytes(doc, cal, pdfOpts, rep);
+    CHECK(rep.ok);
+    CHECK(rep.hasHarfBuzzShaping);
+    CHECK(rep.embeddedUnicodeFontCount >= 1);
+    CHECK(pdf.find("/Type0") != std::string::npos);
+}
+
+OMEGA_TEST(TYPO_linked_text_styles_and_local_overrides) {
+    auto cal = calendar::CalendarService::generate({2027, 1, 2}, {});
+    document::BlankDocumentOptions bo;
+    bo.calendarPages = 2;
+    bo.autoInsertTables = true;
+    auto doc = document::CalendarTableGenerator::createBlankDocument(bo, cal);
+    CHECK(doc.textStyles.size() >= 5);
+    CHECK(doc.findTextStyle("style-date-num") != nullptr);
+
+    document::DocObject* date26 = nullptr;
+    document::DocObject* date15 = nullptr;
+    for (auto& o : doc.pages[0].objects) {
+        auto itRole = o.metadata.find("calRole");
+        if (itRole == o.metadata.end() || itRole->second != "dateNum") continue;
+        if (o.text == "26") date26 = &o;
+        if (o.text == "15") date15 = &o;
+    }
+    CHECK(date26 != nullptr && date15 != nullptr);
+
+    // Give Date 26 a local color override
+    date26->fill = {document::ColorSpace::RGB, 0, 0, 0, 0, "", 217, 119, 6, 1.0};
+    document::Document::recordStyleOverride(*date26, "fill");
+
+    // Redefine "style-date-num" from Date 15 with new font/size/color
+    date15->fontFamily = "Georgia";
+    date15->metadata["fontSizePt"] = "22";
+    date15->fill = {document::ColorSpace::RGB, 0, 0, 0, 0, "", 30, 58, 138, 1.0};
+    int updated = doc.redefineTextStyleFromObject("style-date-num", *date15);
+    CHECK(updated >= 50);
+
+    // Date 26 must keep its local orange fill override, while getting the new font/size
+    CHECK(date26->fill.r == 217 && date26->fill.g == 119 && date26->fill.b == 6);
+    CHECK(date26->fontFamily == "Georgia");
+    CHECK(date26->metadata.at("fontSizePt") == "22");
+
+    // Page 2 regular date should also update to Georgia 22pt navy
+    bool sawPage2Updated = false;
+    for (const auto& o : doc.pages[1].objects) {
+        auto itRole = o.metadata.find("calRole");
+        auto itSun = o.metadata.find("isSunday");
+        bool isSun = (itSun != o.metadata.end() && itSun->second == "1");
+        if (itRole != o.metadata.end() && itRole->second == "dateNum" && !isSun && o.text == "10") {
+            CHECK(o.fontFamily == "Georgia");
+            CHECK(o.metadata.at("fontSizePt") == "22");
+            CHECK(o.fill.r == 30 && o.fill.g == 58 && o.fill.b == 138);
+            sawPage2Updated = true;
+        }
+    }
+    CHECK(sawPage2Updated);
+
+    // JSON round-trip preserves textStyles
+    std::string err;
+    auto roundTrip = document::Document::fromJson(doc.toJson(), err);
+    CHECK(roundTrip.has_value());
+    CHECK(roundTrip->textStyles.size() == doc.textStyles.size());
+    CHECK(roundTrip->findTextStyle("style-date-num") != nullptr);
+    CHECK(roundTrip->findTextStyle("style-date-num")->fontFamily == "Georgia");
+}
+
+OMEGA_TEST(TYPO_point_vs_paragraph_vertical_path_and_konly_export) {
+    auto cal = calendar::CalendarService::generate({2027, 1, 1}, {});
+    document::BlankDocumentOptions bo;
+    bo.calendarPages = 1;
+    bo.autoInsertTables = false;
+    auto doc = document::CalendarTableGenerator::createBlankDocument(bo, cal);
+
+    // 1. Small dark text that should auto-convert to K-only black in PDF
+    document::DocObject pt;
+    pt.id = "pt-long";
+    pt.kind = document::ObjectKind::Text;
+    pt.name = "Point Label";
+    pt.text = "Unwrapped Point Text Phrase";
+    pt.fontFamily = "Noto Sans";
+    pt.bounds = {document::mmToUm(10), document::mmToUm(20), document::mmToUm(25), document::mmToUm(18)};
+    pt.fill = {document::ColorSpace::RGB, 0, 0, 0, 0, "", 15, 23, 42, 1.0};
+    pt.metadata["fontSizePt"] = "12";
+    pt.metadata["textMode"] = "point";
+    doc.pages[0].objects.push_back(pt);
+
+    // 2. Paragraph text that wraps in PDF
+    document::DocObject para = pt;
+    para.id = "para-wrap";
+    para.bounds = {document::mmToUm(10), document::mmToUm(50), document::mmToUm(28), document::mmToUm(25)};
+    para.metadata["textMode"] = "paragraph";
+    para.text = "Wrapped Paragraph Text Line";
+    doc.pages[0].objects.push_back(para);
+
+    // 3. Vertical writing text
+    document::DocObject vert = pt;
+    vert.id = "vert-col";
+    vert.bounds = {document::mmToUm(260), document::mmToUm(20), document::mmToUm(16), document::mmToUm(80)};
+    vert.metadata["writingMode"] = "vertical-rl";
+    vert.text = "OMEGA";
+    doc.pages[0].objects.push_back(vert);
+
+    // 4. Curved text on path
+    document::DocObject arc = pt;
+    arc.id = "arc-title";
+    arc.bounds = {document::mmToUm(40), document::mmToUm(120), document::mmToUm(140), document::mmToUm(40)};
+    arc.metadata["textPathMode"] = "arc_up";
+    arc.metadata["textPathOffsetPct"] = "0";
+    arc.metadata["fontSizePt"] = "22";
+    arc.text = "OMEGA 2027";
+    doc.pages[0].objects.push_back(arc);
+
+    std::string svg = export_engine::SvgExporter::exportPage(doc, 0, cal, {});
+    CHECK(svg.find("rotate(") != std::string::npos);
+
+    export_engine::CmykPrepressReport rep;
+    export_engine::CmykPdfOptions opts;
+    opts.enforceKOnlyBlackText = true;
+    std::string pdf = export_engine::CmykPdfWriter::exportDocumentBytes(doc, cal, opts, rep);
+    CHECK(rep.ok);
+    CHECK(rep.kOnlyBlackConvertedCount >= 2);
+    CHECK(pdf.find("(Unwrapped Point Text Phrase) Tj") != std::string::npos);
+    CHECK(pdf.find("(Wrapped Paragraph Text Line) Tj") == std::string::npos);
+    CHECK(pdf.find("(Wrapped) Tj") != std::string::npos || pdf.find("(Wrapped Paragraph) Tj") != std::string::npos);
+    CHECK(pdf.find("0.000 0.000 0.000 ") != std::string::npos);
+}
 

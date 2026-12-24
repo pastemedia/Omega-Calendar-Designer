@@ -16,7 +16,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Install dependencies
-        run: sudo apt-get update && sudo apt-get install -y cmake ninja-build libsqlite3-dev zlib1g-dev fonts-noto-core
+        run: sudo apt-get update && sudo apt-get install -y cmake ninja-build libsqlite3-dev zlib1g-dev libharfbuzz-dev fonts-noto-core
       - name: Configure
         run: cmake -S . -B build -G Ninja -DOMEGA_BUILD_GUI=OFF -DOMEGA_BUILD_TESTS=ON
       - name: Build
@@ -33,8 +33,8 @@ jobs:
         with:
           version: '6.8.*'
           modules: 'qtimageformats'
-      - name: Install SQLite3 and ZLIB via vcpkg
-        run: vcpkg install sqlite3:x64-windows zlib:x64-windows
+      - name: Install SQLite3, ZLIB, and HarfBuzz via vcpkg
+        run: vcpkg install sqlite3:x64-windows zlib:x64-windows harfbuzz:x64-windows
       - name: Setup MSVC
         uses: ilammy/msvc-dev-cmd@v1
       - name: Configure
@@ -64,7 +64,7 @@ jobs:
           Copy-Item docs/USER_GUIDE.md dist/USER_GUIDE.md
           windeployqt --release --no-translations --compiler-runtime dist/omega-calendar-studio.exe
           Compress-Archive -Path dist/* -DestinationPath omega-calendar-studio-win64.zip -Force
-          $ver = if ("${{ github.ref_name }}".StartsWith("v")) { "${{ github.ref_name }}".Substring(1) } else { "1.4.0" }
+          $ver = if ("${{ github.ref_name }}".StartsWith("v")) { "${{ github.ref_name }}".Substring(1) } else { "2.0.0" }
           $iscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
           if (Test-Path $iscc) {
             & $iscc "/DMyAppVersion=$ver" installer/omega_calendar_studio.iss

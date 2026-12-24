@@ -149,7 +149,7 @@ PreflightReport PreflightService::check(
                     });
                 }
             }
-            // Check Text pill contrast
+            // Check Text pill contrast, overflow, K-only black, and missing fonts
             if (obj.kind == document::ObjectKind::Text || obj.kind == document::ObjectKind::VariableText) {
                 auto itBg = obj.metadata.find("textBgColor");
                 if (itBg != obj.metadata.end() && !itBg->second.empty()) {
@@ -161,6 +161,127 @@ PreflightReport PreflightService::check(
                             "Text background pill contrast is low (" + std::to_string(ratio).substr(0, 4) + ":1)",
                             "Adjust text color or background pill color for legible printing"
                         });
+                    }
+                }
+                if (obj.visible) {
+                    auto metaStr = [&](const std::string& k, const std::string& def) -> std::string {
+                        auto it = obj.metadata.find(k);
+                        return (it != obj.metadata.end() && !it->second.empty()) ? it->second : def;
+                    };
+                    auto metaNum = [&](const std::string& k, double def) -> double {
+                        auto it = obj.metadata.find(k);
+                        if (it == obj.metadata.end() || it->second.empty()) return def;
+                        try { return std::stod(it->second); } catch (...) { return def; }
+                    };
+
+                    double fpt = metaNum("fontSizePt", 0.0);
+                    double padMm = std::clamp(metaNum("textPadMm", 0.0), 0.0, 20.0);
+                    double lhPct = std::clamp(metaNum("lineHeightPct", 120.0), 80.0, 250.0);
+                    std::string tMode = metaStr("textMode", "paragraph");
+                    std::string wMode = metaStr("writingMode", "horizontal-tb");
+                    std::string pMode = metaStr("textPathMode", "none");
+
+                    // 1. Overflow check for paragraph horizontal non-path text
+                    if (opts.checkTextOverflow && !obj.text.empty() && fpt > 0.5 &&
+                        tMode != "point" && wMode != "vertical-rl" && pMode == "none" &&
+                        obj.bounds.w > 0 && obj.bounds.h > 0) {
+                        double boxWMm = std::max(1.0, document::umToMm(obj.bounds.w) - 2.0 * padMm);
+                        double boxHMm = std::max(1.0, document::umToMm(obj.bounds.h) - 2.0 * padMm);
+                        double fMm = fpt * (25.4 / 72.0);
+                        double charWMm = std::max(0.4, fMm * ((metaStr("fontBold", "0") == "1") ? 0.56 : 0.50));
+                        int maxCharsPerLine = std::max(1, static_cast<int>(std::floor(boxWMm / charWMm)));
+
+                        int estLines = 0;
+                        size_t pos = 0;
+                        while (pos <= obj.text.size()) {
+                            size_t nl = obj.text.find('\n', pos);
+                            std::string_view para = (nl == std::string::npos)
+                                                        ? std::string_view(obj.text).substr(pos)
+                                                        : std::string_view(obj.text).substr(pos, nl - pos);
+                            int lineLen = 0;
+                            int paraLines = 1;
+                            size_t wp = 0;
+                            while (wp < para.size()) {
+                                while (wp < para.size() && para[wp] == ' ') ++wp;
+                                if (wp >= para.size()) break;
+                                size_t we = para.find(' ', wp);
+                                if (we == std::string::npos) we = para.size();
+                                int wordCols = 0;
+                                for (size_t ci = wp; ci < we; ++ci) {
+                                    if ((static_cast<unsigned char>(para[ci]) & 0xC0) != 0x80) ++wordCols;
+                                }
+                                int need = (lineLen == 0) ? wordCols : (lineLen + 1 + wordCols);
+                                if (lineLen > 0 && need > maxCharsPerLine) {
+                                    ++paraLines;
+                                    lineLen = wordCols;
+                                } else {
+                                    lineLen = need;
+                                }
+                                wp = we;
+                            }
+                            estLines += paraLines;
+                            if (nl == std::string::npos) break;
+                            pos = nl + 1;
+                        }
+                        double lineStepMm = fMm * (lhPct / 100.0);
+                        double estHMm = (estLines <= 1) ? fMm : ((estLines - 1) * lineStepMm + fMm);
+                        if (estHMm > boxHMm * 1.12) {
+                            report.findings.push_back({
+                                opts.blockOnTextOverflow ? FindingSeverity::Error : FindingSeverity::Warning,
+                                "TEXT_OVERFLOW",
+                                page.id + "/" + obj.id,
+                                "Paragraph text may overflow its frame (" +
+                                    std::to_string(static_cast<int>(std::round(estHMm))) + " mm needed vs " +
+                                    std::to_string(static_cast<int>(std::round(boxHMm))) + " mm available)",
+                                "Expand text frame, switch to Point Text, or click Fit Text to Frame"
+                            });
+                        }
+                    }
+
+                    // 2. Small rich-black text warning (offset registration risk)
+                    if (opts.checkRichBlackSmallText && fpt > 0.5 && fpt <= 18.0 &&
+                        metaStr("kOnlyBlack", "") != "1") {
+                        if (obj.fill.space == document::ColorSpace::CMYK &&
+                            obj.fill.k >= 0.60 &&
+                            (obj.fill.c > 0.05 || obj.fill.m > 0.05 || obj.fill.y > 0.05)) {
+                            report.findings.push_back({
+                                FindingSeverity::Warning,
+                                "RICH_BLACK_SMALL_TEXT",
+                                page.id + "/" + obj.id,
+                                "Small text (" + std::to_string(static_cast<int>(std::round(fpt))) +
+                                    " pt) uses rich CMYK black instead of K-only black",
+                                "Enable K-Only 100% Black (0/0/0/100) for sharp offset print registration"
+                            });
+                        }
+                    }
+
+                    // 3. Missing font family error when system font list is supplied
+                    if (opts.checkMissingFonts && !opts.availableFontFamilies.empty() && !obj.fontFamily.empty()) {
+                        auto toLower = [](std::string s) {
+                            for (char& ch : s) {
+                                if (ch >= 'A' && ch <= 'Z') ch = static_cast<char>(ch - 'A' + 'a');
+                            }
+                            return s;
+                        };
+                        std::string want = toLower(obj.fontFamily);
+                        bool found = (want == "helvetica" || want == "sans-serif" || want == "serif");
+                        if (!found) {
+                            for (const auto& avail : opts.availableFontFamilies) {
+                                if (toLower(avail) == want) {
+                                    found = true;
+                                    break;
+                                }
+                            }
+                        }
+                        if (!found) {
+                            report.findings.push_back({
+                                FindingSeverity::Error,
+                                "MISSING_FONT_FAMILY",
+                                page.id + "/" + obj.id,
+                                "Font family \"" + obj.fontFamily + "\" is not installed on this system",
+                                "Install missing font or choose an installed family before print export"
+                            });
+                        }
                     }
                 }
             }
