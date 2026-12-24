@@ -1043,16 +1043,22 @@ std::string CmykPdfWriter::exportDocumentBytes(
 
                     auto lines = splitLinesPdf(obj->text);
                     double lineH = h / static_cast<double>(std::max<size_t>(1, lines.size()));
-                    double fpt = std::max(4.0, mmToPt(lineH * 0.54));
-                    size_t maxLen = 0;
-                    for (const auto& ln : lines) {
-                        size_t gCnt = 0;
-                        for (unsigned char ch : ln) if ((ch & 0xC0) != 0x80) ++gCnt;
-                        maxLen = std::max(maxLen, gCnt);
-                    }
-                    if (maxLen > 0 && w > 2.0) {
-                        double maxPt = mmToPt((w * 0.94) / (static_cast<double>(maxLen) * (isBold ? 0.58 : 0.52)));
-                        if (fpt > maxPt) fpt = std::max(4.0, maxPt);
+                    double explicitPt = parseMetaDoublePdf(*obj, "fontSizePt", 0.0);
+                    double fpt = 12.0;
+                    if (explicitPt > 0.5) {
+                        fpt = std::clamp(explicitPt, 4.0, 200.0);
+                    } else {
+                        fpt = std::max(4.0, mmToPt(lineH * 0.54));
+                        size_t maxLen = 0;
+                        for (const auto& ln : lines) {
+                            size_t gCnt = 0;
+                            for (unsigned char ch : ln) if ((ch & 0xC0) != 0x80) ++gCnt;
+                            maxLen = std::max(maxLen, gCnt);
+                        }
+                        if (maxLen > 0 && w > 2.0) {
+                            double maxPt = mmToPt((w * 0.94) / (static_cast<double>(maxLen) * (isBold ? 0.58 : 0.52)));
+                            if (fpt > maxPt) fpt = std::max(4.0, maxPt);
+                        }
                     }
                     std::string alignStr = parseMetaStrPdf(*obj, "textAlign", "left");
                     for (size_t li = 0; li < lines.size(); ++li) {

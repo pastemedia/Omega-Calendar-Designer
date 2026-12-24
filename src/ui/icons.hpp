@@ -213,6 +213,96 @@ inline QIcon makeIcon(const QString& name, const QColor& stroke = QColor("#e2e8f
         p.drawPath(pg);
         p.drawEllipse(r(8.5, 10.5, 6.5, 6.5));
         ln(14.0, 16.0, 19.5, 20.5);
+    } else if (name == "crop") {
+        ln(7, 3, 7, 17); ln(7, 17, 21, 17);
+        ln(3, 7, 17, 7); ln(17, 7, 17, 21);
+    } else if (name == "zoom_tool") {
+        p.drawEllipse(r(4.5, 4.5, 11.5, 11.5));
+        ln(14.5, 14.5, 20, 20);
+    } else if (name == "bold") {
+        QFont f; f.setBold(true); f.setPixelSize(std::max(10, static_cast<int>(15 * u)));
+        p.setFont(f);
+        p.drawText(QRectF(0, 0, s, s), Qt::AlignCenter, "B");
+    } else if (name == "italic") {
+        QFont f; f.setItalic(true); f.setBold(true); f.setPixelSize(std::max(10, static_cast<int>(15 * u)));
+        p.setFont(f);
+        p.drawText(QRectF(0, 0, s, s), Qt::AlignCenter, "I");
+    } else if (name == "text_l") {
+        ln(4, 6, 20, 6); ln(4, 10.5, 14, 10.5); ln(4, 15, 18, 15); ln(4, 19.5, 12, 19.5);
+    } else if (name == "text_c") {
+        ln(4, 6, 20, 6); ln(7, 10.5, 17, 10.5); ln(5, 15, 19, 15); ln(8, 19.5, 16, 19.5);
+    } else if (name == "text_r") {
+        ln(4, 6, 20, 6); ln(10, 10.5, 20, 10.5); ln(6, 15, 20, 15); ln(12, 19.5, 20, 19.5);
+    } else if (name == "eye") {
+        QPainterPath ep;
+        ep.moveTo(2.5 * u, 12 * u);
+        ep.quadTo(12 * u, 4.5 * u, 21.5 * u, 12 * u);
+        ep.quadTo(12 * u, 19.5 * u, 2.5 * u, 12 * u);
+        p.drawPath(ep);
+        p.setBrush(stroke);
+        p.drawEllipse(r(9.5, 9.5, 5, 5));
+    } else if (name == "eye_off") {
+        QPainterPath ep;
+        ep.moveTo(2.5 * u, 12 * u);
+        ep.quadTo(12 * u, 4.5 * u, 21.5 * u, 12 * u);
+        ep.quadTo(12 * u, 19.5 * u, 2.5 * u, 12 * u);
+        p.drawPath(ep);
+        ln(4, 4, 20, 20);
+    } else if (name == "lock") {
+        p.drawRoundedRect(r(5.5, 11, 13, 9.5), 1.8 * u, 1.8 * u);
+        QPainterPath sh;
+        sh.moveTo(8 * u, 11 * u); sh.lineTo(8 * u, 7.5 * u);
+        sh.cubicTo(8 * u, 4 * u, 16 * u, 4 * u, 16 * u, 7.5 * u);
+        sh.lineTo(16 * u, 11 * u);
+        p.drawPath(sh);
+    } else if (name == "unlock") {
+        p.drawRoundedRect(r(5.5, 11, 13, 9.5), 1.8 * u, 1.8 * u);
+        QPainterPath sh;
+        sh.moveTo(8 * u, 11 * u); sh.lineTo(8 * u, 7.2 * u);
+        sh.cubicTo(8 * u, 3.8 * u, 16 * u, 3.8 * u, 16 * u, 7.2 * u);
+        p.drawPath(sh);
+    } else if (name == "trash") {
+        ln(4.5, 6.5, 19.5, 6.5);
+        ln(9, 4, 15, 4);
+        p.drawRoundedRect(r(6.5, 6.5, 11, 13.5), 1.5 * u, 1.5 * u);
+        ln(10, 10, 10, 16.5); ln(14, 10, 14, 16.5);
+    } else if (name == "shortcuts") {
+        p.drawRoundedRect(r(2.5, 5.5, 19, 13), 2 * u, 2 * u);
+        ln(6, 9.5, 8, 9.5); ln(11, 9.5, 13, 9.5); ln(16, 9.5, 18, 9.5);
+        ln(6, 13, 8, 13); ln(11, 13, 13, 13); ln(16, 13, 18, 13);
+        ln(7.5, 16, 16.5, 16);
+    } else if (name == "up") {
+        ln(12, 18, 12, 6);
+        ln(6.5, 11.5, 12, 6);
+        ln(17.5, 11.5, 12, 6);
+    } else if (name == "down") {
+        ln(12, 6, 12, 18);
+        ln(6.5, 12.5, 12, 18);
+        ln(17.5, 12.5, 12, 18);
+    } else if (name == "undo") {
+        QPainterPath ar;
+        ar.moveTo(8 * u, 7 * u); ar.lineTo(4 * u, 11 * u); ar.lineTo(8 * u, 15 * u);
+        p.drawPath(ar);
+        QPainterPath cv;
+        cv.moveTo(4.5 * u, 11 * u); cv.lineTo(14.5 * u, 11 * u);
+        cv.cubicTo(19.5 * u, 11 * u, 19.5 * u, 18.5 * u, 14.5 * u, 18.5 * u);
+        cv.lineTo(10 * u, 18.5 * u);
+        p.drawPath(cv);
+    } else if (name == "redo") {
+        QPainterPath ar;
+        ar.moveTo(16 * u, 7 * u); ar.lineTo(20 * u, 11 * u); ar.lineTo(16 * u, 15 * u);
+        p.drawPath(ar);
+        QPainterPath cv;
+        cv.moveTo(19.5 * u, 11 * u); cv.lineTo(9.5 * u, 11 * u);
+        cv.cubicTo(4.5 * u, 11 * u, 4.5 * u, 18.5 * u, 9.5 * u, 18.5 * u);
+        cv.lineTo(14 * u, 18.5 * u);
+        p.drawPath(cv);
+    } else if (name == "step_fwd") {
+        p.drawRect(r(9.5, 9.5, 10, 10));
+        p.setBrush(stroke); p.drawRect(r(4.5, 4.5, 10, 10));
+    } else if (name == "step_back") {
+        p.drawRect(r(4.5, 4.5, 10, 10));
+        p.setBrush(stroke); p.drawRect(r(9.5, 9.5, 10, 10));
     }
 
     p.end();

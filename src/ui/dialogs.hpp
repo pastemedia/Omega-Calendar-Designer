@@ -193,4 +193,14 @@ private:
     QLabel* summaryLabel_ = nullptr;
 };
 
+class ShortcutsDialog : public QDialog {
+    Q_OBJECT
+public:
+    explicit ShortcutsDialog(QWidget* parent = nullptr);
+
+private:
+    QLineEdit* searchEdit_ = nullptr;
+    QTableWidget* table_ = nullptr;
+};
+
 } // namespace omega::ui

@@ -23,7 +23,9 @@ enum class CanvasTool {
     Text,
     Image,
     CalendarGrid,
-    Hand
+    Hand,
+    Crop,
+    Zoom
 };
 
 struct CanvasRenderOptions {
@@ -54,6 +56,7 @@ public:
     static constexpr double kPxPerMm = 2.5;
 
     explicit CalendarScene(QObject* parent = nullptr);
+    ~CalendarScene() override;
 
     void setActiveTool(CanvasTool tool) { activeTool_ = tool; }
     CanvasTool activeTool() const { return activeTool_; }
@@ -71,8 +74,11 @@ public:
     QString selectedObjectId() const { return selectedObjectId_; }
     QStringList selectedObjectIds() const;
     void selectObjectById(const QString& id);
+    void selectAllObjects();
     void clearSelectionAndModes();
     void exitCropMode();
+    bool enterCropModeForSelected();
+    bool beginInlineTextEdit(const QString& objectId);
     bool isCropEditing() const { return !cropEditingId_.isEmpty(); }
     void refreshOverlayForViewport();
     void clearCaches();

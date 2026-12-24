@@ -16,7 +16,7 @@ signals:
     void viewportTransformed();
     void imageFileDropped(const QString& filePath, int64_t xUm, int64_t yUm);
     void imageFileDroppedOnObject(const QString& objectId, const QString& filePath);
-    void nudgeRequested(int dxMm, int dyMm);
+    void nudgeRequested(double dxMm, double dyMm);
     void deleteRequested();
     void duplicateRequested();
     void toolHotkeyRequested(int tool);

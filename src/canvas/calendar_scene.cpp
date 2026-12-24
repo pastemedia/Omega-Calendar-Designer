@@ -35,6 +35,7 @@ namespace {
 
 constexpr int kObjIdRole = 0x1001;
 constexpr int kIsImageSlotRole = 0x1002;
+constexpr int kIsTextRole = 0x1003;
 constexpr double kHandleSize = 9.0;
 
 QColor toQColor(const document::Color& c) {
@@ -125,8 +126,7 @@ public:
         setFlag(QGraphicsItem::ItemIsFocusable, true);
     }
 
-protected:
-    void mouseDoubleClickEvent(QGraphicsSceneMouseEvent* event) override {
+    void startEditing() {
         editing_ = true;
         originalText_ = toPlainText();
         setTextInteractionFlags(Qt::TextEditorInteraction);
@@ -134,6 +134,11 @@ protected:
         QTextCursor cur = textCursor();
         cur.select(QTextCursor::Document);
         setTextCursor(cur);
+    }
+
+protected:
+    void mouseDoubleClickEvent(QGraphicsSceneMouseEvent* event) override {
+        startEditing();
         event->accept();
     }
 
@@ -262,6 +267,12 @@ CalendarScene::CalendarScene(QObject* parent) : QGraphicsScene(parent) {
         updateSelectionOverlay();
         emit objectSelected(selectedObjectId_);
     });
+}
+
+CalendarScene::~CalendarScene() {
+    rebuilding_ = true;
+    disconnect(this, &QGraphicsScene::selectionChanged, this, nullptr);
+    blockSignals(true);
 }
 
 namespace {
@@ -668,6 +679,8 @@ void CalendarScene::renderPage(
         }
         auto* wrap = new MovableDocItem(idStr, obj->locked, snapPx_, onSnapMove, onDbl, onHover);
         wrap->setData(kIsImageSlotRole, obj->kind == document::ObjectKind::Image);
+        wrap->setData(kIsTextRole, obj->kind == document::ObjectKind::Text ||
+                                   obj->kind == document::ObjectKind::VariableText);
         wrap->setRect(0, 0, ow, oh);
         wrap->setPos(ox, oy);
         wrap->setZValue(obj->zOrder);
@@ -1691,6 +1704,38 @@ void CalendarScene::mousePressEvent(QGraphicsSceneMouseEvent* event) {
             return;
         }
     }
+    if (event->button() == Qt::LeftButton && activeTool_ == CanvasTool::Zoom) {
+        event->accept();
+        return;
+    }
+    if (event->button() == Qt::LeftButton && activeTool_ == CanvasTool::Crop) {
+        QString slotId = findImageSlotAt(event->scenePos());
+        if (!slotId.isEmpty()) {
+            selectObjectById(slotId);
+            if (imageHasAsset_.value(slotId, false)) {
+                enterCropMode(slotId);
+            } else {
+                emit imageEditRequested(slotId);
+            }
+        }
+        event->accept();
+        return;
+    }
+    if (event->button() == Qt::LeftButton && activeTool_ == CanvasTool::Text) {
+        for (auto* it : items(event->scenePos())) {
+            QGraphicsItem* cur = it;
+            while (cur) {
+                if (cur->data(kIsTextRole).toBool() && !cur->data(kObjIdRole).toString().isEmpty()) {
+                    QString oid = cur->data(kObjIdRole).toString();
+                    selectObjectById(oid);
+                    beginInlineTextEdit(oid);
+                    event->accept();
+                    return;
+                }
+                cur = cur->parentItem();
+            }
+        }
+    }
     if (event->button() == Qt::LeftButton && activeTool_ != CanvasTool::Select &&
         activeTool_ != CanvasTool::Hand) {
         draggingCreate_ = true;
@@ -2060,6 +2105,41 @@ void CalendarScene::clearDropTargetHighlight() {
     dropTargetId_.clear();
     if (dropTargetBox_) dropTargetBox_->hide();
     if (dropTargetLbl_) dropTargetLbl_->hide();
+}
+
+void CalendarScene::selectAllObjects() {
+    clearSelection();
+    QString firstId;
+    for (auto it = itemById_.cbegin(); it != itemById_.cend(); ++it) {
+        QGraphicsItem* item = it.value();
+        if (item && (item->flags() & QGraphicsItem::ItemIsSelectable) &&
+            (item->flags() & QGraphicsItem::ItemIsMovable)) {
+            item->setSelected(true);
+            if (firstId.isEmpty()) firstId = it.key();
+        }
+    }
+    selectedObjectId_ = firstId;
+    updateSelectionOverlay();
+    emit objectSelected(firstId);
+}
+
+bool CalendarScene::enterCropModeForSelected() {
+    if (selectedObjectId_.isEmpty()) return false;
+    if (!imageHasAsset_.value(selectedObjectId_, false)) return false;
+    enterCropMode(selectedObjectId_);
+    return true;
+}
+
+bool CalendarScene::beginInlineTextEdit(const QString& objectId) {
+    QGraphicsItem* wrap = findItemById(objectId);
+    if (!wrap) return false;
+    for (auto* child : wrap->childItems()) {
+        if (auto* ti = dynamic_cast<InlineEditableTextItem*>(child)) {
+            ti->startEditing();
+            return true;
+        }
+    }
+    return false;
 }
 
 } // namespace omega::canvas

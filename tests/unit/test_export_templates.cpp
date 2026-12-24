@@ -526,6 +526,24 @@ OMEGA_TEST(EXP_decorative_swooshes_clip_masks_and_text_effects) {
     CHECK(dpPdf.find("1 Tr") != std::string::npos);
 }
 
+OMEGA_TEST(EXP_cmyk_pdf_respects_explicit_font_size_pt) {
+    auto doc = document::TemplateFactory::createDocument("wall-monthly-a3-classic", "FontPt Test", 2027, 1, 1);
+    auto cal = calendar::CalendarService::generate({2027, 1, 1}, {});
+    bool set = false;
+    for (auto& o : doc.pages[0].objects) {
+        if (o.kind == document::ObjectKind::Text || o.kind == document::ObjectKind::VariableText) {
+            o.metadata["fontSizePt"] = "36";
+            set = true;
+            break;
+        }
+    }
+    CHECK(set);
+    export_engine::CmykPrepressReport rep;
+    std::string pdf = export_engine::CmykPdfWriter::exportDocumentBytes(doc, cal, {}, rep);
+    CHECK(rep.ok);
+    CHECK(pdf.find("36.000 Tf") != std::string::npos);
+}
+
 
 
 

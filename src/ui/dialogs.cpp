@@ -1076,4 +1076,133 @@ void PrintProofDialog::exportCmykPdf() {
             .arg(path, reportPath));
 }
 
+// ---------- ShortcutsDialog ----------
+
+ShortcutsDialog::ShortcutsDialog(QWidget* parent) : QDialog(parent) {
+    setWindowTitle("Keyboard Shortcuts — Omega Calendar Studio");
+    resize(680, 560);
+
+    auto* lay = new QVBoxLayout(this);
+    auto* hdr = new QLabel("Photoshop-style shortcuts. Single-key tool shortcuts automatically pause while editing text.", this);
+    hdr->setStyleSheet("color: #9ca3af;");
+    lay->addWidget(hdr);
+
+    searchEdit_ = new QLineEdit(this);
+    searchEdit_->setPlaceholderText("Search shortcuts (e.g. font, zoom, layer, crop)...");
+    lay->addWidget(searchEdit_);
+
+    table_ = new QTableWidget(this);
+    table_->setColumnCount(3);
+    table_->setHorizontalHeaderLabels({"Category", "Action", "Shortcut"});
+    table_->horizontalHeader()->setSectionResizeMode(0, QHeaderView::ResizeToContents);
+    table_->horizontalHeader()->setSectionResizeMode(1, QHeaderView::Stretch);
+    table_->horizontalHeader()->setSectionResizeMode(2, QHeaderView::ResizeToContents);
+    table_->verticalHeader()->setVisible(false);
+    table_->setEditTriggers(QAbstractItemView::NoEditTriggers);
+    table_->setSelectionBehavior(QAbstractItemView::SelectRows);
+    table_->setAlternatingRowColors(true);
+
+    struct Entry { const char* cat; const char* action; const char* key; };
+    static constexpr Entry kEntries[] = {
+        // Tools
+        {"Tools", "Move / Select / Transform Tool", "V"},
+        {"Tools", "Type Tool (click existing text to edit)", "T"},
+        {"Tools", "Rectangle Shape Tool", "U / R"},
+        {"Tools", "Ellipse / Badge Tool", "E"},
+        {"Tools", "Image Frame Tool", "I"},
+        {"Tools", "Crop / Pan Inside Image", "C"},
+        {"Tools", "Calendar Grid Tool", "G"},
+        {"Tools", "Hand Tool (Pan Canvas)", "H  (or hold Space)"},
+        {"Tools", "Zoom Tool (Alt+click or Right-click to zoom out)", "Z"},
+        {"Tools", "Finish Editing / Return to Select", "Esc"},
+
+        // Typography
+        {"Typography", "Increase Font Size (+2 pt)", "Ctrl + Shift + >"},
+        {"Typography", "Decrease Font Size (-2 pt)", "Ctrl + Shift + <"},
+        {"Typography", "Toggle Bold", "Ctrl + B"},
+        {"Typography", "Toggle Italic", "Ctrl + I"},
+        {"Typography", "Align Text Left", "Ctrl + Shift + L"},
+        {"Typography", "Align Text Center", "Ctrl + Shift + C"},
+        {"Typography", "Align Text Right", "Ctrl + Shift + R"},
+        {"Typography", "Edit Text on Canvas", "Double-click text"},
+
+        // Selection & Editing
+        {"Edit", "Undo", "Ctrl + Z"},
+        {"Edit", "Redo", "Ctrl + Shift + Z  /  Ctrl + Y"},
+        {"Edit", "Copy Selected Object", "Ctrl + C"},
+        {"Edit", "Cut Selected Object", "Ctrl + X"},
+        {"Edit", "Paste Object (+6 mm offset)", "Ctrl + V"},
+        {"Edit", "Duplicate Layer / Object", "Ctrl + J  /  Ctrl + D"},
+        {"Edit", "Clone-Drag Object", "Alt + Drag"},
+        {"Edit", "Axis-Lock Drag / 15° Snap Rotate", "Shift + Drag"},
+        {"Edit", "Select All Unlocked Objects", "Ctrl + A"},
+        {"Edit", "Deselect All", "Ctrl + Shift + A"},
+        {"Edit", "Delete Selected", "Delete  /  Backspace"},
+        {"Edit", "Nudge 1 mm / 5 mm / 0.5 mm", "Arrows / Shift+Arrows / Alt+Arrows"},
+
+        // Layers & Order
+        {"Layers", "Bring Forward One Step", "Ctrl + ]"},
+        {"Layers", "Send Backward One Step", "Ctrl + ["},
+        {"Layers", "Bring to Front", "Ctrl + Shift + ]"},
+        {"Layers", "Send to Back", "Ctrl + Shift + ["},
+        {"Layers", "Lock / Unlock Selected", "Ctrl + L"},
+        {"Layers", "Hide / Show Selected", "Ctrl + ,"},
+        {"Layers", "Set Opacity (10%..90%, 100%)", "1 .. 9,  0"},
+
+        // View & Guides
+        {"View", "Fit Page to Window", "Ctrl + 0"},
+        {"View", "Actual Size (100%)", "Ctrl + 1"},
+        {"View", "Zoom In / Out", "Ctrl + + / Ctrl + - / Alt+Wheel"},
+        {"View", "Toggle Rulers", "Ctrl + R"},
+        {"View", "Toggle Column & Center Guides", "Ctrl + ;"},
+        {"View", "Toggle Snap Grid", "Ctrl + '"},
+        {"View", "Toggle All Guides & Marks (Extras)", "Ctrl + H"},
+        {"View", "Hide / Show Panels (Full Canvas)", "Tab"},
+        {"View", "Show / Focus Inspector Properties", "F6"},
+        {"View", "Show / Focus Layers Panel", "F7"},
+
+        // Navigation & File
+        {"File", "New Calendar Project", "Ctrl + N"},
+        {"File", "Open .ocal Project", "Ctrl + O"},
+        {"File", "Save Project", "Ctrl + S"},
+        {"File", "Save Project As…", "Ctrl + Shift + S"},
+        {"File", "Live Print Proof & 2-Up Spread", "Ctrl + Shift + P"},
+        {"File", "Print Studio / CMYK PDF Export", "Ctrl + P"},
+        {"File", "Previous / Next Page", "Page Up / Page Down"},
+        {"Help", "Open Keyboard Shortcuts", "F1  /  Ctrl + /  /  ?"},
+    };
+
+    const int count = static_cast<int>(sizeof(kEntries) / sizeof(kEntries[0]));
+    table_->setRowCount(count);
+    for (int i = 0; i < count; ++i) {
+        table_->setItem(i, 0, new QTableWidgetItem(kEntries[i].cat));
+        table_->setItem(i, 1, new QTableWidgetItem(kEntries[i].action));
+        auto* kItem = new QTableWidgetItem(kEntries[i].key);
+        QFont kf = kItem->font();
+        kf.setBold(true);
+        kItem->setFont(kf);
+        kItem->setForeground(QColor("#93c5fd"));
+        table_->setItem(i, 2, kItem);
+    }
+    lay->addWidget(table_, 1);
+
+    connect(searchEdit_, &QLineEdit::textChanged, this, [this](const QString& q) {
+        QString needle = q.trimmed().toLower();
+        for (int r = 0; r < table_->rowCount(); ++r) {
+            bool match = needle.isEmpty();
+            for (int c = 0; c < 3 && !match; ++c) {
+                if (auto* it = table_->item(r, c)) {
+                    if (it->text().toLower().contains(needle)) match = true;
+                }
+            }
+            table_->setRowHidden(r, !match);
+        }
+    });
+
+    auto* closeBtn = new QPushButton("Close", this);
+    closeBtn->setObjectName("secondaryBtn");
+    connect(closeBtn, &QPushButton::clicked, this, &QDialog::accept);
+    lay->addWidget(closeBtn, 0, Qt::AlignRight);
+}
+
 } // namespace omega::ui
