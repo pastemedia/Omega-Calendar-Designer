@@ -64,7 +64,7 @@ jobs:
           Copy-Item docs/USER_GUIDE.md dist/USER_GUIDE.md
           windeployqt --release --no-translations --compiler-runtime dist/omega-calendar-studio.exe
           Compress-Archive -Path dist/* -DestinationPath omega-calendar-studio-win64.zip -Force
-          $ver = if ("${{ github.ref_name }}".StartsWith("v")) { "${{ github.ref_name }}".Substring(1) } else { "1.1.0" }
+          $ver = if ("${{ github.ref_name }}".StartsWith("v")) { "${{ github.ref_name }}".Substring(1) } else { "1.2.0" }
           $iscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
           if (Test-Path $iscc) {
             & $iscc "/DMyAppVersion=$ver" installer/omega_calendar_studio.iss

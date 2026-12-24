@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.24)
 
 project(OmegaCalendarStudio
-    VERSION 1.1.0
+    VERSION 1.2.0
     DESCRIPTION "Offline-first desktop calendar designer and print production studio"
     LANGUAGES CXX
 )

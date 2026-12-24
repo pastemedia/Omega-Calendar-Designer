@@ -17,7 +17,7 @@ int main(int argc, char* argv[]) {
     QApplication app(argc, argv);
     app.setApplicationName("Omega Calendar Studio");
     app.setOrganizationName("Omega Offset Printers");
-    app.setApplicationVersion("1.1.0");
+    app.setApplicationVersion("1.2.0");
 
     // Load bundled SIL OFL Noto Meitei Mayek & Bengali fonts so Windows/Linux render identically
     const QStringList fontDirs = {
