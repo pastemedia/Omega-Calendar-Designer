@@ -28,6 +28,7 @@ struct CmykPdfOptions {
     bool includeBindingMarks = true;
     bool showHolidays = true;
     bool showThaban = true;
+    bool showAdjacentDates = false;
     bool bilingualWeekdays = true;
     localization::LocaleId secondaryWeekdayLocale = localization::LocaleId::MniBeng;
     localization::LocaleId thabanScript = localization::LocaleId::MniMtei;

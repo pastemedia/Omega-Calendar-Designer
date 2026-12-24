@@ -1,5 +1,6 @@
 #include "canvas/calendar_scene.hpp"
 
+#include "core/rich_text.hpp"
 #include "export/svg_exporter.hpp"
 #include "typography/text_shaper.hpp"
 
@@ -181,20 +182,78 @@ public:
 
     bool isEditing() const { return editing_; }
 
-    void startEditing(const QPointF* clickScenePos = nullptr) {
-        if (editing_) return;
+    void setRichSpans(std::vector<richtext::TextSpan> spans) { spans_ = std::move(spans); }
+
+    void applySpansToDocument() const {
+        if (spans_.empty()) return;
+        int docLen = document()->characterCount() - 1;
+        if (docLen <= 0) return;
+        for (const auto& sp : spans_) {
+            int s0 = std::clamp(sp.start, 0, docLen);
+            int s1 = std::clamp(sp.start + sp.len, s0, docLen);
+            if (s1 <= s0) continue;
+            QTextCursor cur(document());
+            cur.setPosition(s0);
+            cur.setPosition(s1, QTextCursor::KeepAnchor);
+            QTextCharFormat fmt;
+            if (!sp.colorHex.empty()) {
+                QColor c(QString::fromStdString(sp.colorHex));
+                if (c.isValid()) fmt.setForeground(proofIfActive(c));
+            }
+            if (sp.sizePt > 0.5) {
+                double px = std::max(5.0, sp.sizePt * (25.4 / 72.0) * CalendarScene::kPxPerMm);
+                QFont rf = font();
+                rf.setPixelSize(static_cast<int>(std::lround(px)));
+                if (sp.bold >= 0) rf.setBold(sp.bold != 0);
+                if (sp.italic >= 0) rf.setItalic(sp.italic != 0);
+                if (sp.underline >= 0) rf.setUnderline(sp.underline != 0);
+                fmt.setFont(rf, QTextCharFormat::FontPropertiesSpecifiedOnly);
+            } else {
+                if (sp.bold >= 0) fmt.setFontWeight(sp.bold ? QFont::Bold : QFont::Normal);
+                if (sp.italic >= 0) fmt.setFontItalic(sp.italic != 0);
+                if (sp.underline >= 0) fmt.setFontUnderline(sp.underline != 0);
+            }
+            cur.mergeCharFormat(fmt);
+        }
+    }
+
+    bool activeSelection(int& selStartOut, int& selLenOut, QString& liveTextOut) const {
+        if (!editing_) return false;
+        QTextCursor cur = textCursor();
+        selStartOut = std::min(cur.selectionStart(), cur.selectionEnd());
+        selLenOut = std::abs(cur.selectionEnd() - cur.selectionStart());
+        liveTextOut = toPlainText();
+        return true;
+    }
+
+    void startEditing(const QPointF* clickScenePos = nullptr, int selStart = -1, int selLen = -1) {
+        if (editing_) {
+            if (selStart >= 0 && selLen > 0) {
+                int maxPos = std::max(0, document()->characterCount() - 1);
+                QTextCursor cur = textCursor();
+                cur.setPosition(std::clamp(selStart, 0, maxPos));
+                cur.setPosition(std::clamp(selStart + selLen, 0, maxPos), QTextCursor::KeepAnchor);
+                setTextCursor(cur);
+            }
+            return;
+        }
         editing_ = true;
         originalText_ = rawText_;
         // Show raw (non-uppercased) text while editing
         if (toPlainText() != rawText_) {
             setPlainText(rawText_);
+            applySpansToDocument();
         }
         setFlag(QGraphicsItem::ItemIsFocusable, true);
         setAcceptedMouseButtons(Qt::AllButtons);
         setTextInteractionFlags(Qt::TextEditorInteraction);
         setFocus(Qt::MouseFocusReason);
         QTextCursor cur = textCursor();
-        if (clickScenePos) {
+        if (selStart >= 0 && selLen >= 0) {
+            int maxPos = std::max(0, document()->characterCount() - 1);
+            cur.setPosition(std::clamp(selStart, 0, maxPos));
+            if (selLen > 0) cur.setPosition(std::clamp(selStart + selLen, 0, maxPos), QTextCursor::KeepAnchor);
+        } else if (clickScenePos) {
             QPointF lp = mapFromScene(*clickScenePos);
             int pos = document()->documentLayout()->hitTest(lp, Qt::FuzzyHit);
             if (pos >= 0) cur.setPosition(pos);
@@ -236,6 +295,7 @@ protected:
     void keyPressEvent(QKeyEvent* event) override {
         if (editing_ && event->key() == Qt::Key_Escape) {
             setPlainText(originalText_);
+            applySpansToDocument();
             editing_ = false;
             setTextInteractionFlags(Qt::NoTextInteraction);
             setAcceptedMouseButtons(Qt::NoButton);
@@ -252,6 +312,7 @@ private:
     QString rawText_;
     QString originalText_;
     bool editing_ = false;
+    std::vector<richtext::TextSpan> spans_;
     std::function<void(const QString&, const QString&)> onCommitted_;
 };
 
@@ -373,11 +434,15 @@ struct SceneGridStyle {
     bool monthBold = true;
     bool monthItalic = false;
     QColor monthColor = Qt::white;
+    std::string monthAlign;
+    double monthOffsetXMm = 0.0, monthOffsetYMm = 0.0, monthRotDeg = 0.0;
 
     QString subMonthFont;
     double subMonthSizePt = 0.0;
     bool subMonthItalic = false;
     QColor subMonthColor = QColor(255, 255, 255, 235);
+    std::string subMonthAlign;
+    double subMonthOffsetXMm = 0.0, subMonthOffsetYMm = 0.0, subMonthRotDeg = 0.0;
 
     QString weekdayFont;
     double weekdaySizePt = 0.0;
@@ -385,6 +450,8 @@ struct SceneGridStyle {
     bool weekdayItalic = false;
     QColor weekdayColor = QColor("#1e293b");
     QColor sunColor = QColor("#c00000");
+    std::string weekdayAlign;
+    double weekdayOffsetXMm = 0.0, weekdayOffsetYMm = 0.0, weekdayRotDeg = 0.0;
 
     QString dateFont;
     double dateSizePt = 0.0;
@@ -392,15 +459,21 @@ struct SceneGridStyle {
     bool dateItalic = false;
     QColor dateColor = QColor("#0f172a");
     QColor dateSunColor = QColor("#b91c1c");
+    std::string dateAlign;
+    double dateOffsetXMm = 0.0, dateOffsetYMm = 0.0, dateRotDeg = 0.0;
 
     QString thabanFont;
     double thabanSizePt = 0.0;
     QColor thabanColor = QColor("#475569");
+    std::string thabanAlign;
+    double thabanOffsetXMm = 0.0, thabanOffsetYMm = 0.0, thabanRotDeg = 0.0;
 
     QString holidayFont;
     double holidaySizePt = 0.0;
     bool holidayBold = true;
     QColor holidayColor = QColor("#c00000");
+    std::string holidayAlign;
+    double holidayOffsetXMm = 0.0, holidayOffsetYMm = 0.0, holidayRotDeg = 0.0;
 };
 
 double ptToScenePx(double pt, double autoPx) {
@@ -493,13 +566,32 @@ void drawSingleMonthGrid(
     QFont mf = typography::TextShaper::makeBilingualFont(
         style.monthFont.isEmpty() ? QStringLiteral("Noto Sans") : style.monthFont,
         mPx, style.monthBold, style.monthItalic);
+    auto applySubRot = [](QGraphicsItem* it, double rotDeg) {
+        if (std::abs(rotDeg) > 0.05) {
+            QRectF br = it->boundingRect();
+            it->setTransformOriginPoint(br.width() * 0.5, br.height() * 0.5);
+            it->setRotation(rotDeg);
+        }
+    };
+    auto alignXInBox = [](double boxX, double boxW, double itemW, double pad,
+                          const std::string& align, const std::string& defAlign) -> double {
+        const std::string& a = align.empty() ? defAlign : align;
+        if (a == "center") return boxX + (boxW - itemW) * 0.5;
+        if (a == "right") return boxX + boxW - itemW - pad;
+        return boxX + pad;
+    };
+
     auto* mLbl = new QGraphicsSimpleTextItem(hdrMain, wrap);
     mLbl->setFont(mf);
     mLbl->setBrush(style.monthColor);
-    double mX = ox + badgeW + (style.isMini ? 4.0 : 8.0);
-    double mY = oy + (headerH - mLbl->boundingRect().height()) * 0.5;
+    double mPad = style.isMini ? 4.0 : 8.0;
+    double mX = alignXInBox(ox + badgeW, ow - badgeW, mLbl->boundingRect().width(), mPad, style.monthAlign, "left") +
+                style.monthOffsetXMm * CalendarScene::kPxPerMm;
+    double mY = oy + (headerH - mLbl->boundingRect().height()) * 0.5 +
+                style.monthOffsetYMm * CalendarScene::kPxPerMm;
     mLbl->setPos(mX, mY);
-    QRectF mTagRect(mX - 3.0, std::min(oy, mY - 1.0),
+    applySubRot(mLbl, style.monthRotDeg);
+    QRectF mTagRect(mX - 3.0, std::min(oy + style.monthOffsetYMm * CalendarScene::kPxPerMm, mY - 1.0),
                     mLbl->boundingRect().width() + 6.0,
                     std::max(headerH, mLbl->boundingRect().height() + 2.0));
     tagSubPart(mLbl, "monthTitle", mTagRect, 3);
@@ -533,9 +625,12 @@ void drawSingleMonthGrid(
         auto* secLbl = new QGraphicsSimpleTextItem(secMonth, wrap);
         secLbl->setFont(sf);
         secLbl->setBrush(style.subMonthColor);
-        double sX = ox + ow - secLbl->boundingRect().width() - 10;
-        double sY = oy + (headerH - secLbl->boundingRect().height()) * 0.5;
+        double sX = alignXInBox(ox + badgeW, ow - badgeW, secLbl->boundingRect().width(), 10.0, style.subMonthAlign, "right") +
+                    style.subMonthOffsetXMm * CalendarScene::kPxPerMm;
+        double sY = oy + (headerH - secLbl->boundingRect().height()) * 0.5 +
+                    style.subMonthOffsetYMm * CalendarScene::kPxPerMm;
         secLbl->setPos(sX, sY);
+        applySubRot(secLbl, style.subMonthRotDeg);
         tagSubPart(secLbl, "subMonth",
                    QRectF(sX - 3.0, sY - 2.0,
                           secLbl->boundingRect().width() + 6.0,
@@ -581,8 +676,11 @@ void drawSingleMonthGrid(
         wt->setFont(wf);
         wt->setBrush((isSun && hasSunBg) ? Qt::white : (isSun ? style.sunColor : style.weekdayColor));
         if (opts.bilingualWeekdays && !style.isMini) {
-            wt->setPos(ox + weekColW + c * cellW + (cellW - wt->boundingRect().width()) * 0.5,
-                       oy + headerH + (dowH * 0.48 - wt->boundingRect().height()) * 0.5);
+            wt->setPos(alignXInBox(ox + weekColW + c * cellW, cellW, wt->boundingRect().width(), 2.0, style.weekdayAlign, "center") +
+                           style.weekdayOffsetXMm * CalendarScene::kPxPerMm,
+                       oy + headerH + (dowH * 0.48 - wt->boundingRect().height()) * 0.5 +
+                           style.weekdayOffsetYMm * CalendarScene::kPxPerMm);
+            applySubRot(wt, style.weekdayRotDeg);
             QString sText = QString::fromUtf8(useMtei ? kMteiDow[wd] : kBengDow[wd]);
             double sAuto = std::max(6.0, std::min(dowH * 0.30, cellW * 0.16));
             double sPx = (style.weekdaySizePt > 0.5) ? std::max(5.0, wPx * 0.78) : sAuto;
@@ -597,12 +695,18 @@ void drawSingleMonthGrid(
             auto* st = new QGraphicsSimpleTextItem(sText, wrap);
             st->setFont(sf);
             st->setBrush((isSun && hasSunBg) ? Qt::white : (isSun ? style.sunColor : style.weekdayColor));
-            st->setPos(ox + weekColW + c * cellW + (cellW - st->boundingRect().width()) * 0.5,
-                       oy + headerH + dowH * 0.48 + (dowH * 0.50 - st->boundingRect().height()) * 0.5);
+            st->setPos(alignXInBox(ox + weekColW + c * cellW, cellW, st->boundingRect().width(), 2.0, style.weekdayAlign, "center") +
+                           style.weekdayOffsetXMm * CalendarScene::kPxPerMm,
+                       oy + headerH + dowH * 0.48 + (dowH * 0.50 - st->boundingRect().height()) * 0.5 +
+                           style.weekdayOffsetYMm * CalendarScene::kPxPerMm);
+            applySubRot(st, style.weekdayRotDeg);
             tagSubPart(st, "weekday", dowRect, 3);
         } else {
-            wt->setPos(ox + weekColW + c * cellW + (cellW - wt->boundingRect().width()) * 0.5,
-                       oy + headerH + (dowH - wt->boundingRect().height()) * 0.5);
+            wt->setPos(alignXInBox(ox + weekColW + c * cellW, cellW, wt->boundingRect().width(), 2.0, style.weekdayAlign, "center") +
+                           style.weekdayOffsetXMm * CalendarScene::kPxPerMm,
+                       oy + headerH + (dowH - wt->boundingRect().height()) * 0.5 +
+                           style.weekdayOffsetYMm * CalendarScene::kPxPerMm);
+            applySubRot(wt, style.weekdayRotDeg);
         }
         tagSubPart(wt, "weekday", dowRect, 3);
     }
@@ -623,11 +727,20 @@ void drawSingleMonthGrid(
 
         auto* cr = new QGraphicsRectItem(cx, cy, cellW, cellH, wrap);
         cr->setPen(cellPen);
-        if (cell.isContext) cr->setBrush(QColor("#f8fafc"));
-        else if (hasHol) cr->setBrush(QColor("#fef2f2"));
-        else if (isSun) cr->setBrush(QColor("#fff7ed"));
-        else cr->setBrush(Qt::white);
+        if (cell.isContext) {
+            cr->setBrush(opts.showAdjacentDates ? QColor("#f8fafc") : Qt::white);
+        } else if (hasHol) {
+            cr->setBrush(QColor("#fef2f2"));
+        } else if (isSun) {
+            cr->setBrush(QColor("#fff7ed"));
+        } else {
+            cr->setBrush(Qt::white);
+        }
         tagSubPart(cr, "dateNum", bodyRect, 1);
+
+        if (cell.isContext && !opts.showAdjacentDates) {
+            continue;
+        }
 
         std::string numStr = localization::formatInt(cell.date.day, opts.numeralScript);
         auto* nt = new QGraphicsSimpleTextItem(QString::fromStdString(numStr), wrap);
@@ -637,11 +750,16 @@ void drawSingleMonthGrid(
         nt->setBrush(cell.isContext ? QColor("#94a3b8")
                                     : ((isSun || hasHol) ? style.dateSunColor : style.dateColor));
         if (style.isMini) {
-            nt->setPos(cx + (cellW - nt->boundingRect().width()) * 0.5,
-                       cy + (cellH - nt->boundingRect().height()) * 0.5);
+            nt->setPos(alignXInBox(cx, cellW, nt->boundingRect().width(), 2.0, style.dateAlign, "center") +
+                           style.dateOffsetXMm * CalendarScene::kPxPerMm,
+                       cy + (cellH - nt->boundingRect().height()) * 0.5 +
+                           style.dateOffsetYMm * CalendarScene::kPxPerMm);
         } else {
-            nt->setPos(cx + 3, cy + 1);
+            nt->setPos(alignXInBox(cx, cellW, nt->boundingRect().width(), 3.0, style.dateAlign, "left") +
+                           style.dateOffsetXMm * CalendarScene::kPxPerMm,
+                       cy + 1.0 + style.dateOffsetYMm * CalendarScene::kPxPerMm);
         }
+        applySubRot(nt, style.dateRotDeg);
         tagSubPart(nt, "dateNum", bodyRect, 3);
 
         if (opts.showThaban && !cell.thaban.empty() && !cell.isContext) {
@@ -664,9 +782,11 @@ void drawSingleMonthGrid(
                 tt->setFont(tf);
                 tt->setBrush(style.thabanColor);
                 double yOff = hasHol ? (cellH - tt->boundingRect().height() - 10) : (cellH - tt->boundingRect().height() - 1);
-                double tx = cx + cellW - tt->boundingRect().width() - 2;
-                double ty = cy + yOff;
+                double tx = alignXInBox(cx, cellW, tt->boundingRect().width(), 2.0, style.thabanAlign, "right") +
+                            style.thabanOffsetXMm * CalendarScene::kPxPerMm;
+                double ty = cy + yOff + style.thabanOffsetYMm * CalendarScene::kPxPerMm;
                 tt->setPos(tx, ty);
+                applySubRot(tt, style.thabanRotDeg);
                 tagSubPart(tt, "thaban",
                            QRectF(tx - 2.0, ty - 1.0,
                                   tt->boundingRect().width() + 4.0,
@@ -713,9 +833,12 @@ void drawSingleMonthGrid(
                 if (custom.isValid()) hCol = custom;
             }
             ht->setBrush(hCol);
-            double hx = cx + 2;
-            double hy = cy + cellH - ht->boundingRect().height() - 1;
+            double hx = alignXInBox(cx, cellW, ht->boundingRect().width(), 2.0, style.holidayAlign, "left") +
+                        style.holidayOffsetXMm * CalendarScene::kPxPerMm;
+            double hy = cy + cellH - ht->boundingRect().height() - 1 +
+                        style.holidayOffsetYMm * CalendarScene::kPxPerMm;
             ht->setPos(hx, hy);
+            applySubRot(ht, style.holidayRotDeg);
             tagSubPart(ht, "holidayCell",
                        QRectF(hx - 2.0, hy - 1.0,
                               ht->boundingRect().width() + 4.0,
@@ -1056,6 +1179,11 @@ void CalendarScene::renderPage(
                 t->setFont(f);
                 t->setTextWidth(ow);
                 applyBlockFormat(t->document());
+                auto richSpans = richtext::parseSpans(metaGet("richRuns", ""));
+                if (!richSpans.empty()) {
+                    t->setRichSpans(std::move(richSpans));
+                    t->applySpansToDocument();
+                }
 
                 std::string strokeHex = metaGet("textStrokeColor", "");
                 double strokeWMm = sceneMetaDouble(*obj, "textStrokeWidthMm", 0.0);
@@ -1072,7 +1200,7 @@ void CalendarScene::renderPage(
 
                 double th = t->boundingRect().height();
                 double vy = 0.0;
-                if (vAlignStr == "middle") vy = std::max(0.0, (oh - th) * 0.5);
+                if (vAlignStr == "middle") vy = (oh - th) * 0.5;
                 else if (vAlignStr == "bottom") vy = std::max(0.0, oh - th);
                 t->setPos(0.0, vy);
                 if (shItem) {
@@ -1390,6 +1518,18 @@ void CalendarScene::renderPage(
                 gStyle.holidaySizePt = sceneMetaDouble(*obj, "calHolidaySizePt", 0.0);
                 gStyle.holidayBold = (sceneMetaStr(*obj, "calHolidayBold", "1") == "1");
                 gStyle.holidayColor = hexOrDefault(sceneMetaStr(*obj, "calHolidayColor"), QColor("#c00000"));
+                auto loadSubPos = [&](const std::string& pfx, std::string& al, double& oxm, double& oym, double& rdg) {
+                    al = sceneMetaStr(*obj, pfx + "Align");
+                    oxm = sceneMetaDouble(*obj, pfx + "OffsetXMm", 0.0);
+                    oym = sceneMetaDouble(*obj, pfx + "OffsetYMm", 0.0);
+                    rdg = sceneMetaDouble(*obj, pfx + "RotDeg", 0.0);
+                };
+                loadSubPos("calMonth",    gStyle.monthAlign,    gStyle.monthOffsetXMm,    gStyle.monthOffsetYMm,    gStyle.monthRotDeg);
+                loadSubPos("calSubMonth", gStyle.subMonthAlign, gStyle.subMonthOffsetXMm, gStyle.subMonthOffsetYMm, gStyle.subMonthRotDeg);
+                loadSubPos("calWeekday",  gStyle.weekdayAlign,  gStyle.weekdayOffsetXMm,  gStyle.weekdayOffsetYMm,  gStyle.weekdayRotDeg);
+                loadSubPos("calDate",     gStyle.dateAlign,     gStyle.dateOffsetXMm,     gStyle.dateOffsetYMm,     gStyle.dateRotDeg);
+                loadSubPos("calThaban",   gStyle.thabanAlign,   gStyle.thabanOffsetXMm,   gStyle.thabanOffsetYMm,   gStyle.thabanRotDeg);
+                loadSubPos("calHoliday",  gStyle.holidayAlign,  gStyle.holidayOffsetXMm,  gStyle.holidayOffsetYMm,  gStyle.holidayRotDeg);
 
                 if ((mpp > 1 || hasStartOffset) && fullCalendar && !fullCalendar->months.empty()) {
                     if (gCols <= 0 || gRows <= 0) {
@@ -1428,6 +1568,22 @@ void CalendarScene::renderPage(
                 bool ltBold = (sceneMetaStr(*obj, "legTitleBold", "1") == "1");
                 bool ltItalic = (sceneMetaStr(*obj, "legTitleItalic", "0") == "1");
                 std::string ltColStr = sceneMetaStr(*obj, "legTitleColor");
+                std::string ltAlign = sceneMetaStr(*obj, "legTitleAlign", "left");
+                double ltOffX = sceneMetaDouble(*obj, "legTitleOffsetXMm", 0.0) * kPxPerMm;
+                double ltOffY = sceneMetaDouble(*obj, "legTitleOffsetYMm", 0.0) * kPxPerMm;
+                double ltRot = sceneMetaDouble(*obj, "legTitleRotDeg", 0.0);
+                auto placeLegTitle = [&](QGraphicsSimpleTextItem* title, double bandH, double padX, double baseY) {
+                    QRectF tb = title->boundingRect();
+                    double tx = padX;
+                    if (ltAlign == "center") tx = (ow - tb.width()) * 0.5;
+                    else if (ltAlign == "right") tx = ow - tb.width() - padX;
+                    double ty = (baseY >= 0.0) ? baseY : (bandH - tb.height()) * 0.5;
+                    title->setPos(tx + ltOffX, ty + ltOffY);
+                    if (std::abs(ltRot) > 0.05) {
+                        title->setTransformOriginPoint(tb.width() * 0.5, tb.height() * 0.5);
+                        title->setRotation(ltRot);
+                    }
+                };
 
                 QString lbFam = QString::fromStdString(sceneMetaStr(*obj, "legBodyFont"));
                 if (lbFam.isEmpty()) lbFam = "Noto Sans";
@@ -1474,7 +1630,7 @@ void CalendarScene::renderPage(
                     QFont tf = typography::TextShaper::makeBilingualFont(ltFam, tPx, ltBold, ltItalic);
                     title->setFont(tf);
                     title->setBrush(hexOrDefault(ltColStr, Qt::white));
-                    title->setPos(7, (pillH - title->boundingRect().height()) * 0.5);
+                    placeLegTitle(title, pillH, 7.0, -1.0);
                     tagSubPart(title, "legendTitle", QRectF(0, 0, ow, pillH), 3);
 
                     QStringList lines = QString::fromStdString(obj->text).split('\n', Qt::SkipEmptyParts);
@@ -1504,7 +1660,7 @@ void CalendarScene::renderPage(
                     QFont tf = typography::TextShaper::makeBilingualFont(ltFam, tPx, ltBold, ltItalic);
                     title->setFont(tf);
                     title->setBrush(hexOrDefault(ltColStr, Qt::white));
-                    title->setPos(8, (hdrH - title->boundingRect().height()) * 0.5);
+                    placeLegTitle(title, hdrH, 8.0, -1.0);
                     tagSubPart(title, "legendTitle", QRectF(0, 0, ow, hdrH), 3);
 
                     const calendar::CalendarModel* srcCal = fullCalendar;
@@ -1554,7 +1710,7 @@ void CalendarScene::renderPage(
                     QFont tf = typography::TextShaper::makeBilingualFont(ltFam, tPx, ltBold, ltItalic);
                     title->setFont(tf);
                     title->setBrush(hexOrDefault(ltColStr, Qt::white));
-                    title->setPos(8, (18.0 - title->boundingRect().height()) * 0.5);
+                    placeLegTitle(title, 18.0, 8.0, -1.0);
                     tagSubPart(title, "legendTitle", QRectF(0, 0, ow, 18.0), 3);
                     double lPx = ptToScenePx(lbPt, 8.0);
                     QFont lf = typography::TextShaper::makeBilingualFont(lbFam, lPx, lbBold, lbItalic);
@@ -1599,7 +1755,7 @@ void CalendarScene::renderPage(
                     QFont tf = typography::TextShaper::makeBilingualFont(ltFam, tPx, ltBold, ltItalic);
                     title->setFont(tf);
                     title->setBrush(hexOrDefault(ltColStr, QColor("#334155")));
-                    title->setPos(6, 3);
+                    placeLegTitle(title, hdrBand, 6.0, 3.0);
                     tagSubPart(title, "legendTitle", QRectF(0, 0, ow, hdrBand), 3);
                     if (month) {
                         double lPx = ptToScenePx(lbPt, 8.0);
@@ -2097,8 +2253,10 @@ void CalendarScene::updateSelectionOverlay() {
         rotStem_->setZValue(400);
         rotStem_->setAcceptedMouseButtons(Qt::NoButton);
 
-        double rs = 10.0;
-        rotHandle_ = addEllipse(-rs / 2.0, -rs / 2.0, rs, rs, hPen, QBrush(QColor("#dbeafe")));
+        double rs = 11.0;
+        QPen rotPen(Qt::white, 1.5);
+        rotPen.setCosmetic(true);
+        rotHandle_ = addEllipse(-rs / 2.0, -rs / 2.0, rs, rs, rotPen, QBrush(QColor("#3b82f6")));
         rotHandle_->setFlag(QGraphicsItem::ItemIgnoresTransformations, true);
         rotHandle_->setZValue(402);
         rotHandle_->setCursor(QCursor(Qt::CrossCursor));
@@ -2107,10 +2265,10 @@ void CalendarScene::updateSelectionOverlay() {
 }
 
 CalendarScene::HandleId CalendarScene::hitTestHandle(const QPointF& scenePos) const {
-    double hitRad = 8.0 / currentViewScale();
+    double hitRad = 9.0 / currentViewScale();
     if (rotHandle_) {
         QPointF d = scenePos - rotHandle_->pos();
-        if (std::hypot(d.x(), d.y()) <= hitRad * 1.15) {
+        if (std::hypot(d.x(), d.y()) <= hitRad * 1.35) {
             return HandleId::Rotate;
         }
     }
@@ -2661,13 +2819,31 @@ bool CalendarScene::enterCropModeForSelected() {
     return true;
 }
 
-bool CalendarScene::beginInlineTextEdit(const QString& objectId) {
+bool CalendarScene::beginInlineTextEdit(const QString& objectId, int selStart, int selLen) {
     QGraphicsItem* wrap = findItemById(objectId);
     if (!wrap) return false;
     for (auto* child : wrap->childItems()) {
         if (auto* ti = dynamic_cast<InlineEditableTextItem*>(child)) {
-            ti->startEditing();
+            ti->startEditing(nullptr, selStart, selLen);
             return true;
+        }
+    }
+    return false;
+}
+
+bool CalendarScene::activeInlineSelection(QString& objectIdOut, int& selStartOut, int& selLenOut, QString& liveTextOut) const {
+    if (auto* fi = dynamic_cast<InlineEditableTextItem*>(focusItem())) {
+        if (fi->activeSelection(selStartOut, selLenOut, liveTextOut)) {
+            objectIdOut = selectedObjectId_;
+            return true;
+        }
+    }
+    for (auto* item : items()) {
+        if (auto* ti = dynamic_cast<InlineEditableTextItem*>(item)) {
+            if (ti->activeSelection(selStartOut, selLenOut, liveTextOut)) {
+                objectIdOut = selectedObjectId_;
+                return true;
+            }
         }
     }
     return false;

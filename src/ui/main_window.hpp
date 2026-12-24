@@ -71,6 +71,10 @@ public:
     void applyPrintThemeByIndex(int idx, bool allPages);
     void triggerScriptConvert(const QString& mode) { convertSelectedTextScript(mode); }
     void triggerImageAspectCrop(double rw, double rh) { applyImageAspectCrop(rw, rh); }
+    void applyRichTextSpan(const QString& objectId, int selStart, int selLen,
+                           const QString& colorHex, double sizePt, int bold = -1, int italic = -1, int underline = -1);
+    void setSelectedObjectRotationDeg(double deg);
+    void setSelectedCalSubPartPosRot(const QString& align, double offXMm, double offYMm, double rotDeg);
 
 protected:
     void showEvent(QShowEvent* event) override;
@@ -87,9 +91,13 @@ private:
     void syncPropertiesPanel(const QString& objectId);
     void syncContextBar(const document::DocObject* obj, int selCount);
     void syncSwatchButton(QPushButton* btn, const document::Color& c);
+    bool activeTextSubSelection(QString& oidOut, int& selStartOut, int& selLenOut, int& totalLenOut, bool& fromPropBoxOut);
     void applyFillColorToSelected(const document::Color& c);
     void pickColorForSelected();
     void pickCalPartColor(bool secondary);
+    void pickCalHeaderAccentColor();
+    void setCalPartAlign(const QString& align);
+    void resetCalSubPartPosRot();
     void applyCalTypographyToAllPages();
     void convertSelectedTextScript(const QString& mode);
     void convertAllPageTextScripts();
@@ -203,6 +211,7 @@ private:
     bool showHolidays_ = true;
     bool showThaban_ = true;
     bool showIsoWeeks_ = false;
+    bool showAdjacentDates_ = false;
     bool bilingualWeekdays_ = true;
     bool compactFiveRowWrap_ = false;
     localization::LocaleId secondaryWeekdayLocale_ = localization::LocaleId::MniBeng;
@@ -228,6 +237,7 @@ private:
     QToolButton* ctxAlignC_ = nullptr;
     QToolButton* ctxAlignR_ = nullptr;
     QPushButton* ctxTextColor_ = nullptr;
+    QDoubleSpinBox* ctxTextRot_ = nullptr;
     QToolButton* ctxOutline_ = nullptr;
     QToolButton* ctxShadow_ = nullptr;
     // Context 2: Image
@@ -306,6 +316,9 @@ private:
     QCheckBox* propTextBg_ = nullptr;
     QPushButton* propTextBgColorBtn_ = nullptr;
     QPushButton* propTextColorBtn_ = nullptr;
+    QDoubleSpinBox* propTxtX_ = nullptr;
+    QDoubleSpinBox* propTxtY_ = nullptr;
+    QDoubleSpinBox* propTxtRot_ = nullptr;
 
     // Shape card controls
     QPushButton* propShapeColorBtn_ = nullptr;
@@ -321,6 +334,12 @@ private:
     QSlider* propCalFontSizeSlider_ = nullptr;
     QToolButton* propCalBoldBtn_ = nullptr;
     QToolButton* propCalItalicBtn_ = nullptr;
+    QToolButton* propCalAlignL_ = nullptr;
+    QToolButton* propCalAlignC_ = nullptr;
+    QToolButton* propCalAlignR_ = nullptr;
+    QDoubleSpinBox* propCalOffX_ = nullptr;
+    QDoubleSpinBox* propCalOffY_ = nullptr;
+    QDoubleSpinBox* propCalRot_ = nullptr;
     QPushButton* propCalPartColorBtn_ = nullptr;
     QLabel* propCalSunColorLbl_ = nullptr;
     QPushButton* propCalSunColorBtn_ = nullptr;
@@ -365,6 +384,7 @@ private:
     QCheckBox* calIso_ = nullptr;
     QCheckBox* calShowHol_ = nullptr;
     QCheckBox* calShowThaban_ = nullptr;
+    QCheckBox* calShowAdjacent_ = nullptr;
 
     // CMYK Soft-Proof & Print Color Themes
     color::Fogra39Lut fograLut_;

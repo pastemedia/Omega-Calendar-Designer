@@ -42,6 +42,7 @@ struct CanvasRenderOptions {
     bool showHolidays = true;
     bool showThaban = true;
     bool showIsoWeeks = false;
+    bool showAdjacentDates = false;
     bool bilingualWeekdays = true;
     bool softProofCmyk = false;
     const color::Fogra39Lut* fograLut = nullptr;
@@ -81,7 +82,8 @@ public:
     void clearSelectionAndModes();
     void exitCropMode();
     bool enterCropModeForSelected();
-    bool beginInlineTextEdit(const QString& objectId);
+    bool beginInlineTextEdit(const QString& objectId, int selStart = -1, int selLen = -1);
+    bool activeInlineSelection(QString& objectIdOut, int& selStartOut, int& selLenOut, QString& liveTextOut) const;
     QString commitActiveInlineTextEdit();
     QString activeSubPartKey() const { return activeSubPartKey_; }
     QString activeSubPartObjectId() const { return activeSubPartObjId_; }

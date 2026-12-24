@@ -68,6 +68,7 @@ export_engine::CmykPdfOptions buildCmykExportOptions(
     cmykOpts.includeBindingMarks = binding;
     cmykOpts.showHolidays = baseOpts.showHolidays;
     cmykOpts.showThaban = baseOpts.showThaban;
+    cmykOpts.showAdjacentDates = baseOpts.showAdjacentDates;
     cmykOpts.primaryDict = baseOpts.primaryDict;
     cmykOpts.bilingualWeekdays = baseOpts.bilingualWeekdays;
     cmykOpts.secondaryWeekdayLocale = baseOpts.secondaryWeekdayLocale;

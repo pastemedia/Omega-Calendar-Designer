@@ -2,6 +2,7 @@
 
 #include "core/cmyk_palettes.hpp"
 #include "core/json.hpp"
+#include "core/rich_text.hpp"
 #include "core/sha256.hpp"
 #include "export/ttf_embedder.hpp"
 
@@ -455,29 +456,41 @@ struct PdfGridStyle {
     bool monthBold = true;
     bool monthItalic = false;
     std::string monthColor;
+    std::string monthAlign;
+    double monthOffsetXMm = 0.0, monthOffsetYMm = 0.0, monthRotDeg = 0.0;
 
     double subMonthSizePt = 0.0;
     bool subMonthItalic = false;
     std::string subMonthColor;
+    std::string subMonthAlign;
+    double subMonthOffsetXMm = 0.0, subMonthOffsetYMm = 0.0, subMonthRotDeg = 0.0;
 
     double weekdaySizePt = 0.0;
     bool weekdayBold = true;
     bool weekdayItalic = false;
     std::string weekdayColor;
     std::string sunColor;
+    std::string weekdayAlign;
+    double weekdayOffsetXMm = 0.0, weekdayOffsetYMm = 0.0, weekdayRotDeg = 0.0;
 
     double dateSizePt = 0.0;
     bool dateBold = true;
     bool dateItalic = false;
     std::string dateColor;
     std::string dateSunColor;
+    std::string dateAlign;
+    double dateOffsetXMm = 0.0, dateOffsetYMm = 0.0, dateRotDeg = 0.0;
 
     double thabanSizePt = 0.0;
     std::string thabanColor;
+    std::string thabanAlign;
+    double thabanOffsetXMm = 0.0, thabanOffsetYMm = 0.0, thabanRotDeg = 0.0;
 
     double holidaySizePt = 0.0;
     bool holidayBold = true;
     std::string holidayColor;
+    std::string holidayAlign;
+    double holidayOffsetXMm = 0.0, holidayOffsetYMm = 0.0, holidayRotDeg = 0.0;
 };
 
 const char* pdfFontKey(bool bold, bool italic) {
@@ -485,6 +498,21 @@ const char* pdfFontKey(bool bold, bool italic) {
     if (bold) return "F2";
     if (italic) return "F3";
     return "F1";
+}
+
+void drawTextWithRot(std::ostringstream& s, const char* fn, double pt,
+                     double xPt, double yPt, double rotDeg,
+                     const std::string& txt, PdfFontPack* fonts) {
+    if (std::abs(rotDeg) > 0.05) {
+        double rad = -rotDeg * 3.14159265358979323846 / 180.0;
+        double cs = std::cos(rad), sn = std::sin(rad);
+        s << "q " << cs << ' ' << sn << ' ' << -sn << ' ' << cs << ' '
+          << (xPt - cs * xPt + sn * yPt) << ' ' << (yPt - sn * xPt - cs * yPt) << " cm\n";
+        drawText(s, fn, pt, xPt, yPt, txt, fonts);
+        s << "Q\n";
+    } else {
+        drawText(s, fn, pt, xPt, yPt, txt, fonts);
+    }
 }
 
 std::string toAsciiUpperPdf(std::string s) {
@@ -529,7 +557,14 @@ void drawCalendarGridPdf(std::ostringstream& s, const Coord& co,
     setFillCmyk(s, mCol.c, mCol.m, mCol.y, mCol.k);
     std::string mLabel = opts.primaryDict.lookup("month." + std::to_string(month.month), monthNameEn(month.month));
     std::string hdrTxt = style.isMini ? mLabel : (mLabel + " " + std::to_string(month.year));
-    drawText(s, mFn, hdrPt, co.x(gx + badgeW + (style.isMini ? 1.8 : 3.5)), co.yTop(gy + headerH * 0.68), hdrTxt, fonts);
+    double mEstW = static_cast<double>(hdrTxt.size()) * (hdrPt / kPtPerMm) * 0.50;
+    double mPadMm = style.isMini ? 1.8 : 3.5;
+    double mXMm = gx + badgeW + mPadMm;
+    if (style.monthAlign == "center") mXMm = gx + badgeW + (gw - badgeW - mEstW) * 0.5;
+    else if (style.monthAlign == "right") mXMm = gx + gw - mEstW - mPadMm;
+    mXMm += style.monthOffsetXMm;
+    double mYMm = gy + headerH * 0.68 + style.monthOffsetYMm;
+    drawTextWithRot(s, mFn, hdrPt, co.x(mXMm), co.yTop(mYMm), style.monthRotDeg, hdrTxt, fonts);
 
     // Optional bilingual lunar month subtitle on header right
     bool useMteiHeader = (opts.secondaryWeekdayLocale == localization::LocaleId::MniMtei);
@@ -552,7 +587,10 @@ void drawCalendarGridPdf(std::ostringstream& s, const Coord& co,
             CmykTuple smCol = style.subMonthColor.empty() ? CmykTuple{0.0, 0.0, 0.0, 0.0}
                                                           : hexToCmykPdf(style.subMonthColor, {0.0, 0.0, 0.0, 0.0});
             setFillCmyk(s, smCol.c, smCol.m, smCol.y, smCol.k);
-            drawText(s, style.subMonthItalic ? "F3" : "F1", secPt, co.x(gx + gw * 0.62), co.yTop(gy + headerH * 0.68), secLbl, fonts);
+            double smXMm = gx + gw * 0.62 + style.subMonthOffsetXMm;
+            double smYMm = gy + headerH * 0.68 + style.subMonthOffsetYMm;
+            drawTextWithRot(s, style.subMonthItalic ? "F3" : "F1", secPt,
+                            co.x(smXMm), co.yTop(smYMm), style.subMonthRotDeg, secLbl, fonts);
         }
     }
 
@@ -593,14 +631,22 @@ void drawCalendarGridPdf(std::ostringstream& s, const Coord& co,
         else if (wd == 0) setFillCmyk(s, sunCol.c, sunCol.m, sunCol.y, sunCol.k);
         else setFillCmyk(s, wdCol.c, wdCol.m, wdCol.y, wdCol.k);
         if (showBilingDow) {
-            drawText(s, wdFn, dowPt, co.x(gx + c * cellW + cellW * 0.26), co.yTop(gy + headerH + dowH * 0.44), wLabel, fonts);
+            drawTextWithRot(s, wdFn, dowPt,
+                            co.x(gx + c * cellW + cellW * 0.26 + style.weekdayOffsetXMm),
+                            co.yTop(gy + headerH + dowH * 0.44 + style.weekdayOffsetYMm),
+                            style.weekdayRotDeg, wLabel, fonts);
             double subPt = (style.weekdaySizePt > 0.5)
                                ? std::max(3.0, dowPt * 0.78)
                                : std::max(3.2, std::min(mmToPt(dowH * 0.28), mmToPt(cellW * 0.14)));
-            drawText(s, style.weekdayItalic ? "F3" : "F1", subPt, co.x(gx + c * cellW + cellW * 0.14), co.yTop(gy + headerH + dowH * 0.84),
-                     useMteiHeader ? kMteiDow[wd] : kBengDow[wd], fonts);
+            drawTextWithRot(s, style.weekdayItalic ? "F3" : "F1", subPt,
+                            co.x(gx + c * cellW + cellW * 0.14 + style.weekdayOffsetXMm),
+                            co.yTop(gy + headerH + dowH * 0.84 + style.weekdayOffsetYMm),
+                            style.weekdayRotDeg, useMteiHeader ? kMteiDow[wd] : kBengDow[wd], fonts);
         } else {
-            drawText(s, wdFn, dowPt, co.x(gx + c * cellW + cellW * (style.isMini ? 0.14 : 0.22)), co.yTop(gy + headerH + dowH * 0.68), wLabel, fonts);
+            drawTextWithRot(s, wdFn, dowPt,
+                            co.x(gx + c * cellW + cellW * (style.isMini ? 0.14 : 0.22) + style.weekdayOffsetXMm),
+                            co.yTop(gy + headerH + dowH * 0.68 + style.weekdayOffsetYMm),
+                            style.weekdayRotDeg, wLabel, fonts);
         }
     }
 
@@ -626,20 +672,33 @@ void drawCalendarGridPdf(std::ostringstream& s, const Coord& co,
         bool isSun = (wd == 0);
         bool hasHol = opts.showHolidays && !cell.holidays.empty() && !cell.isContext;
 
-        if (cell.isContext) setFillCmyk(s, 0.02, 0.01, 0.0, 0.02);
-        else if (hasHol) setFillCmyk(s, 0.0, 0.07, 0.05, 0.0);
-        else if (isSun) setFillCmyk(s, 0.0, 0.04, 0.07, 0.0);
-        else setFillCmyk(s, 0.0, 0.0, 0.0, 0.0);
+        if (cell.isContext) {
+            if (opts.showAdjacentDates) setFillCmyk(s, 0.02, 0.01, 0.0, 0.02);
+            else setFillCmyk(s, 0.0, 0.0, 0.0, 0.0);
+        } else if (hasHol) {
+            setFillCmyk(s, 0.0, 0.07, 0.05, 0.0);
+        } else if (isSun) {
+            setFillCmyk(s, 0.0, 0.04, 0.07, 0.0);
+        } else {
+            setFillCmyk(s, 0.0, 0.0, 0.0, 0.0);
+        }
         s << co.x(cx) << ' ' << co.yRect(cy, cellH) << ' ' << mmToPt(cellW) << ' ' << mmToPt(cellH) << " re B\n";
+
+        if (cell.isContext && !opts.showAdjacentDates) continue;
 
         if (cell.isContext) setFillCmyk(s, 0.0, 0.0, 0.0, 0.35);
         else if (isSun || hasHol) setFillCmyk(s, dSunCol.c, dSunCol.m, dSunCol.y, dSunCol.k);
         else setFillCmyk(s, dCol.c, dCol.m, dCol.y, dCol.k);
 
-        drawText(s, pdfFontKey(style.dateBold && !cell.isContext, style.dateItalic), numPt,
-                 co.x(cx + cellW * (style.isMini ? 0.22 : 0.12)),
-                 co.yTop(cy + cellH * (style.isMini ? 0.62 : 0.44)),
-                 std::to_string(cell.date.day), fonts);
+        std::string dayStr = std::to_string(cell.date.day);
+        double dEstW = static_cast<double>(dayStr.size()) * (numPt / kPtPerMm) * 0.52;
+        double dXMm = cx + cellW * (style.isMini ? 0.22 : 0.12);
+        if (style.dateAlign == "center") dXMm = cx + (cellW - dEstW) * 0.5;
+        else if (style.dateAlign == "right") dXMm = cx + cellW - dEstW - cellW * 0.10;
+        dXMm += style.dateOffsetXMm;
+        double dYMm = cy + cellH * (style.isMini ? 0.62 : 0.44) + style.dateOffsetYMm;
+        drawTextWithRot(s, pdfFontKey(style.dateBold && !cell.isContext, style.dateItalic), numPt,
+                        co.x(dXMm), co.yTop(dYMm), style.dateRotDeg, dayStr, fonts);
 
         if (opts.showThaban && !cell.isContext && !cell.thaban.empty()) {
             const auto& te = cell.thaban[0];
@@ -1116,6 +1175,18 @@ std::string CmykPdfWriter::exportDocumentBytes(
             double h = document::umToMm(obj->bounds.h);
             CmykTuple fc = toCmyk(obj->fill);
 
+            double objRotDeg = parseMetaDoublePdf(*obj, "rotationDeg", 0.0);
+            bool hasObjRot = std::abs(objRotDeg) > 0.05;
+            if (hasObjRot) {
+                double cxPt = co.x(x + w * 0.5);
+                double cyPt = co.yTop(y + h * 0.5);
+                double rad = -objRotDeg * 3.14159265358979323846 / 180.0;
+                double csVal = std::cos(rad), snVal = std::sin(rad);
+                cs << "q " << csVal << ' ' << snVal << ' ' << -snVal << ' ' << csVal << ' '
+                   << (cxPt - csVal * cxPt + snVal * cyPt) << ' '
+                   << (cyPt - snVal * cxPt - csVal * cyPt) << " cm\n";
+            }
+
             switch (obj->kind) {
                 case document::ObjectKind::Rect: {
                     std::string sv = parseMetaStrPdf(*obj, "shapeVariant");
@@ -1197,7 +1268,9 @@ std::string CmykPdfWriter::exportDocumentBytes(
                     if (vAlignStr == "top") baseY0 = y + fMm * 0.90;
                     else if (vAlignStr == "bottom") baseY0 = y + h - blockH + fMm * 0.82;
 
+                    auto richSpans = richtext::parseSpans(parseMetaStrPdf(*obj, "richRuns"));
                     std::string alignStr = parseMetaStrPdf(*obj, "textAlign", "left");
+                    int lineCpOffset = 0;
                     for (size_t li = 0; li < lines.size(); ++li) {
                         size_t gCnt = 0;
                         for (unsigned char ch : lines[li]) if ((ch & 0xC0) != 0x80) ++gCnt;
@@ -1207,25 +1280,59 @@ std::string CmykPdfWriter::exportDocumentBytes(
                         else if (alignStr == "right") txMm = x + w - estW;
                         double clampedX = std::max(x, txMm);
                         double lyMm = baseY0 + static_cast<double>(li) * lineStepMm;
-                        drawStyledText(cs, fn, fpt, co.x(clampedX), co.yTop(lyMm),
-                                       lines[li], &fontPack, fc,
-                                       useStroke ? &sc : nullptr, mmToPt(strokeMm),
-                                       useShadow ? &shc : nullptr, mmToPt(shadowMm));
-                        if (isUnderline || isStrike) {
-                            setStrokeCmyk(cs, fc.c, fc.m, fc.y, fc.k);
-                            double ruleW = std::max(0.4, fpt * 0.055);
-                            cs << ruleW << " w\n";
-                            double lineLenPt = mmToPt(std::min(w, std::max(2.0, estW)));
-                            double x0Pt = co.x(clampedX);
-                            if (isUnderline) {
-                                double uy = co.yTop(lyMm + fMm * 0.14);
-                                cs << x0Pt << ' ' << uy << " m " << (x0Pt + lineLenPt) << ' ' << uy << " l S\n";
+                        if (richSpans.empty()) {
+                            drawStyledText(cs, fn, fpt, co.x(clampedX), co.yTop(lyMm),
+                                           lines[li], &fontPack, fc,
+                                           useStroke ? &sc : nullptr, mmToPt(strokeMm),
+                                           useShadow ? &shc : nullptr, mmToPt(shadowMm));
+                            if (isUnderline || isStrike) {
+                                setStrokeCmyk(cs, fc.c, fc.m, fc.y, fc.k);
+                                double ruleW = std::max(0.4, fpt * 0.055);
+                                cs << ruleW << " w\n";
+                                double lineLenPt = mmToPt(std::min(w, std::max(2.0, estW)));
+                                double x0Pt = co.x(clampedX);
+                                if (isUnderline) {
+                                    double uy = co.yTop(lyMm + fMm * 0.14);
+                                    cs << x0Pt << ' ' << uy << " m " << (x0Pt + lineLenPt) << ' ' << uy << " l S\n";
+                                }
+                                if (isStrike) {
+                                    double sy = co.yTop(lyMm - fMm * 0.28);
+                                    cs << x0Pt << ' ' << sy << " m " << (x0Pt + lineLenPt) << ' ' << sy << " l S\n";
+                                }
                             }
-                            if (isStrike) {
-                                double sy = co.yTop(lyMm - fMm * 0.28);
-                                cs << x0Pt << ' ' << sy << " m " << (x0Pt + lineLenPt) << ' ' << sy << " l S\n";
+                        } else {
+                            auto runs = richtext::resolveLineRuns(
+                                lines[li], lineCpOffset, richSpans, "", fpt, isBold, isItalic, isUnderline);
+                            double runXMm = clampedX;
+                            for (const auto& rn : runs) {
+                                double rPt = (rn.sizePt > 0.5) ? std::clamp(rn.sizePt, 4.0, 200.0) : fpt;
+                                double rMm = rPt / kPtPerMm;
+                                CmykTuple rc = rn.colorHex.empty() ? fc : hexToCmykPdf(rn.colorHex, fc);
+                                const char* rFn = pdfFontKey(rn.bold, rn.italic);
+                                drawStyledText(cs, rFn, rPt, co.x(runXMm), co.yTop(lyMm),
+                                               rn.text, &fontPack, rc,
+                                               useStroke ? &sc : nullptr, mmToPt(strokeMm),
+                                               useShadow ? &shc : nullptr, mmToPt(shadowMm));
+                                int rg = richtext::utf8CodepointLength(rn.text);
+                                double rEstW = static_cast<double>(rg) * (rMm * (rn.bold ? 0.56 : 0.50));
+                                if (rn.underline || isStrike) {
+                                    setStrokeCmyk(cs, rc.c, rc.m, rc.y, rc.k);
+                                    cs << std::max(0.4, rPt * 0.055) << " w\n";
+                                    double rx0 = co.x(runXMm);
+                                    double rLen = mmToPt(std::max(1.0, rEstW));
+                                    if (rn.underline) {
+                                        double uy = co.yTop(lyMm + rMm * 0.14);
+                                        cs << rx0 << ' ' << uy << " m " << (rx0 + rLen) << ' ' << uy << " l S\n";
+                                    }
+                                    if (isStrike) {
+                                        double sy = co.yTop(lyMm - rMm * 0.28);
+                                        cs << rx0 << ' ' << sy << " m " << (rx0 + rLen) << ' ' << sy << " l S\n";
+                                    }
+                                }
+                                runXMm += rEstW;
                             }
                         }
+                        lineCpOffset += richtext::utf8CodepointLength(lines[li]) + 1;
                     }
                     break;
                 }
@@ -1300,6 +1407,18 @@ std::string CmykPdfWriter::exportDocumentBytes(
                     pStyle.holidaySizePt = parseMetaDoublePdf(*obj, "calHolidaySizePt", 0.0);
                     pStyle.holidayBold = (parseMetaStrPdf(*obj, "calHolidayBold", "1") == "1");
                     pStyle.holidayColor = parseMetaStrPdf(*obj, "calHolidayColor");
+                    auto loadSubPosPdf = [&](const std::string& pfx, std::string& al, double& oxm, double& oym, double& rdg) {
+                        al = parseMetaStrPdf(*obj, pfx + "Align");
+                        oxm = parseMetaDoublePdf(*obj, pfx + "OffsetXMm", 0.0);
+                        oym = parseMetaDoublePdf(*obj, pfx + "OffsetYMm", 0.0);
+                        rdg = parseMetaDoublePdf(*obj, pfx + "RotDeg", 0.0);
+                    };
+                    loadSubPosPdf("calMonth",    pStyle.monthAlign,    pStyle.monthOffsetXMm,    pStyle.monthOffsetYMm,    pStyle.monthRotDeg);
+                    loadSubPosPdf("calSubMonth", pStyle.subMonthAlign, pStyle.subMonthOffsetXMm, pStyle.subMonthOffsetYMm, pStyle.subMonthRotDeg);
+                    loadSubPosPdf("calWeekday",  pStyle.weekdayAlign,  pStyle.weekdayOffsetXMm,  pStyle.weekdayOffsetYMm,  pStyle.weekdayRotDeg);
+                    loadSubPosPdf("calDate",     pStyle.dateAlign,     pStyle.dateOffsetXMm,     pStyle.dateOffsetYMm,     pStyle.dateRotDeg);
+                    loadSubPosPdf("calThaban",   pStyle.thabanAlign,   pStyle.thabanOffsetXMm,   pStyle.thabanOffsetYMm,   pStyle.thabanRotDeg);
+                    loadSubPosPdf("calHoliday",  pStyle.holidayAlign,  pStyle.holidayOffsetXMm,  pStyle.holidayOffsetYMm,  pStyle.holidayRotDeg);
 
                     if ((mpp > 1 || hasStartOffset) && !calendar.months.empty()) {
                         if (gCols <= 0 || gRows <= 0) {
@@ -1339,6 +1458,9 @@ std::string CmykPdfWriter::exportDocumentBytes(
                     break;
                 default:
                     break;
+            }
+            if (hasObjRot) {
+                cs << "Q\n";
             }
         }
 

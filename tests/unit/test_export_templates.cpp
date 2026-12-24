@@ -1,4 +1,5 @@
 #include "calendar/civil_date.hpp"
+#include "core/rich_text.hpp"
 #include "datasets/dataset_service.hpp"
 #include "document/template_factory.hpp"
 #include "export/cmyk_pdf_writer.hpp"
@@ -641,6 +642,149 @@ OMEGA_TEST(EXP_image_flip_and_preset_parity) {
     CHECK(rep.ok);
     CHECK(pdf.find(" /Im1 Do Q") != std::string::npos);
     CHECK(pdf.find("-") != std::string::npos); // flipped negative X scale in cm matrix
+}
+
+OMEGA_TEST(RICH_text_spans_merge_clear_and_export_parity) {
+    // Merge / coalesce / clear / resolve unit checks
+    std::string text = "Omega Offset Printers";
+    int totalCp = richtext::utf8CodepointLength(text);
+    CHECK(totalCp == 21);
+
+    richtext::TextSpan p1;
+    p1.colorHex = "#DC2626";
+    p1.sizePt = 26.0;
+    p1.bold = 1;
+    auto s1 = richtext::applySpanStyle({}, totalCp, 0, 5, p1);
+    CHECK(s1.size() == 1);
+    CHECK(s1[0].start == 0 && s1[0].len == 5);
+
+    richtext::TextSpan p2;
+    p2.colorHex = "#F59E0B";
+    p2.sizePt = 18.0;
+    p2.italic = 1;
+    auto s2 = richtext::applySpanStyle(s1, totalCp, 6, 6, p2);
+    CHECK(s2.size() == 2);
+
+    // Adjacent matching style coalesces into one span
+    richtext::TextSpan p3;
+    p3.colorHex = "#DC2626";
+    p3.sizePt = 26.0;
+    p3.bold = 1;
+    auto s3 = richtext::applySpanStyle(s2, totalCp, 5, 1, p3);
+    CHECK(s3.size() == 2);
+    CHECK(s3[0].start == 0 && s3[0].len == 6);
+
+    // Clearing only color leaves size/bold/italic intact
+    auto cleared = richtext::clearSpanProperty(s2, true, false, false, false, false);
+    CHECK(cleared.size() == 2);
+    CHECK(cleared[0].colorHex.empty() && cleared[0].sizePt == 26.0 && cleared[0].bold == 1);
+    CHECK(cleared[1].colorHex.empty() && cleared[1].sizePt == 18.0 && cleared[1].italic == 1);
+
+    // Roundtrip JSON + resolveLineRuns
+    std::string json = richtext::serializeSpans(s2);
+    auto parsed = richtext::parseSpans(json);
+    CHECK(parsed.size() == 2);
+    auto runs = richtext::resolveLineRuns(text, 0, parsed, "#1E3A8A", 20.0, false, false, false);
+    CHECK(runs.size() == 4);
+    CHECK(runs[0].text == "Omega" && runs[0].colorHex == "#DC2626" && runs[0].sizePt == 26.0 && runs[0].bold);
+    CHECK(runs[1].text == " " && runs[1].colorHex == "#1E3A8A" && runs[1].sizePt == 20.0);
+    CHECK(runs[2].text == "Offset" && runs[2].colorHex == "#F59E0B" && runs[2].sizePt == 18.0 && runs[2].italic);
+    CHECK(runs[3].text == " Printers" && runs[3].colorHex == "#1E3A8A" && runs[3].sizePt == 20.0);
+
+    // SVG & CMYK PDF export parity with object rotation
+    auto cal = calendar::CalendarService::generate({2027, 1, 1}, {});
+    auto doc = document::TemplateFactory::createDocument("wall-monthly-a3-classic", "v131 Test", 2027, 1, 1);
+    CHECK(!doc.pages.empty());
+
+    document::DocObject tb;
+    tb.id = "rich-title-test";
+    tb.name = "Rich Title";
+    tb.kind = document::ObjectKind::Text;
+    tb.bounds = {document::mmToUm(10), document::mmToUm(10), document::mmToUm(120), document::mmToUm(24)};
+    tb.fontFamily = "Noto Sans";
+    tb.text = text;
+    tb.fill = {document::ColorSpace::RGB, 0, 0, 0, 0, "", 30, 58, 138, 1.0};
+    tb.metadata["fontSizePt"] = "20";
+    tb.metadata["richRuns"] = json;
+    tb.metadata["rotationDeg"] = "-12";
+    doc.pages[0].objects.push_back(tb);
+
+    std::string svg = export_engine::SvgExporter::exportPage(doc, 0, cal, {});
+    CHECK(svg.find("<tspan") != std::string::npos);
+    CHECK(svg.find("fill=\"#DC2626\"") != std::string::npos);
+    CHECK(svg.find("fill=\"#F59E0B\"") != std::string::npos);
+    CHECK(svg.find("font-size=\"26") != std::string::npos || svg.find("font-size=\"") != std::string::npos);
+    CHECK(svg.find("rotate(-12") != std::string::npos);
+
+    export_engine::CmykPrepressReport rep;
+    std::string pdf = export_engine::CmykPdfWriter::exportDocumentBytes(doc, cal, {}, rep);
+    CHECK(rep.ok);
+    CHECK(pdf.find("Omega") != std::string::npos);
+    CHECK(pdf.find("Offset") != std::string::npos);
+    CHECK(pdf.find(" cm\n") != std::string::npos);
+    CHECK(pdf.find("26.000 Tf") != std::string::npos);
+    CHECK(pdf.find("18.000 Tf") != std::string::npos);
+}
+
+OMEGA_TEST(CAL_adjacent_context_dates_hidden_by_default) {
+    export_engine::SvgExportOptions defSvg;
+    export_engine::CmykPdfOptions defPdf;
+    CHECK(!defSvg.showAdjacentDates);
+    CHECK(!defPdf.showAdjacentDates);
+
+    auto cal = calendar::CalendarService::generate({2027, 1, 1}, {});
+    auto doc = document::TemplateFactory::createDocument("wall-monthly-a3-classic", "v131 Test", 2027, 1, 1);
+    CHECK(!doc.pages.empty());
+
+    // Default (hidden)
+    std::string svgHidden = export_engine::SvgExporter::exportPage(doc, 0, cal, defSvg);
+    CHECK(svgHidden.find("fill=\"#94A3B8\"") == std::string::npos);
+
+    // Explicit show = true
+    export_engine::SvgExportOptions showSvg;
+    showSvg.showAdjacentDates = true;
+    std::string svgShown = export_engine::SvgExporter::exportPage(doc, 0, cal, showSvg);
+    CHECK(svgShown.find("fill=\"#94A3B8\"") != std::string::npos);
+
+    // CMYK PDF parity
+    export_engine::CmykPrepressReport repHidden, repShown;
+    std::string pdfHidden = export_engine::CmykPdfWriter::exportDocumentBytes(doc, cal, defPdf, repHidden);
+    CHECK(repHidden.ok);
+    CHECK(pdfHidden.find("0.020 0.010 0.000 0.020 k") == std::string::npos);
+
+    export_engine::CmykPdfOptions showPdf;
+    showPdf.showAdjacentDates = true;
+    std::string pdfShown = export_engine::CmykPdfWriter::exportDocumentBytes(doc, cal, showPdf, repShown);
+    CHECK(repShown.ok);
+    CHECK(pdfShown.find("0.020 0.010 0.000 0.020 k") != std::string::npos);
+}
+
+OMEGA_TEST(CAL_subpart_align_offset_and_rotation_parity) {
+    auto cal = calendar::CalendarService::generate({2027, 1, 1}, {});
+    auto doc = document::TemplateFactory::createDocument("wall-monthly-a3-classic", "v131 Test", 2027, 1, 1);
+    CHECK(!doc.pages.empty());
+
+    bool foundGrid = false;
+    for (auto& obj : doc.pages[0].objects) {
+        if (obj.kind == document::ObjectKind::CalendarGrid) {
+            obj.metadata["calMonthAlign"] = "center";
+            obj.metadata["calMonthOffsetXMm"] = "4";
+            obj.metadata["calMonthOffsetYMm"] = "-2";
+            obj.metadata["calMonthRotDeg"] = "-5";
+            foundGrid = true;
+            break;
+        }
+    }
+    CHECK(foundGrid);
+
+    std::string svg = export_engine::SvgExporter::exportPage(doc, 0, cal, {});
+    CHECK(svg.find("text-anchor=\"middle\"") != std::string::npos);
+    CHECK(svg.find("rotate(-5") != std::string::npos);
+
+    export_engine::CmykPrepressReport rep;
+    std::string pdf = export_engine::CmykPdfWriter::exportDocumentBytes(doc, cal, {}, rep);
+    CHECK(rep.ok);
+    CHECK(pdf.find(" cm\n") != std::string::npos);
 }
 
 

@@ -1,5 +1,7 @@
 #include "export/svg_exporter.hpp"
 
+#include "core/rich_text.hpp"
+
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
@@ -163,11 +165,15 @@ struct GridStyle {
     bool monthBold = true;
     bool monthItalic = false;
     std::string monthColor;
+    std::string monthAlign;
+    double monthOffsetXMm = 0.0, monthOffsetYMm = 0.0, monthRotDeg = 0.0;
 
     std::string subMonthFont;
     double subMonthSizePt = 0.0;
     bool subMonthItalic = false;
     std::string subMonthColor;
+    std::string subMonthAlign;
+    double subMonthOffsetXMm = 0.0, subMonthOffsetYMm = 0.0, subMonthRotDeg = 0.0;
 
     std::string weekdayFont;
     double weekdaySizePt = 0.0;
@@ -175,6 +181,8 @@ struct GridStyle {
     bool weekdayItalic = false;
     std::string weekdayColor;
     std::string sunColor;
+    std::string weekdayAlign;
+    double weekdayOffsetXMm = 0.0, weekdayOffsetYMm = 0.0, weekdayRotDeg = 0.0;
 
     std::string dateFont;
     double dateSizePt = 0.0;
@@ -182,15 +190,21 @@ struct GridStyle {
     bool dateItalic = false;
     std::string dateColor;
     std::string dateSunColor;
+    std::string dateAlign;
+    double dateOffsetXMm = 0.0, dateOffsetYMm = 0.0, dateRotDeg = 0.0;
 
     std::string thabanFont;
     double thabanSizePt = 0.0;
     std::string thabanColor;
+    std::string thabanAlign;
+    double thabanOffsetXMm = 0.0, thabanOffsetYMm = 0.0, thabanRotDeg = 0.0;
 
     std::string holidayFont;
     double holidaySizePt = 0.0;
     bool holidayBold = true;
     std::string holidayColor;
+    std::string holidayAlign;
+    double holidayOffsetXMm = 0.0, holidayOffsetYMm = 0.0, holidayRotDeg = 0.0;
 };
 
 double ptToMmOrAuto(double pt, double autoMm) {
@@ -366,11 +380,31 @@ void drawCalendarGridSvg(
             << "\" text-anchor=\"middle\" font-family=\"" << xmlEscape(mFam) << "\" font-size=\"" << mFs
             << "\" font-weight=\"" << mWeight << "\" font-style=\"" << mStyle << "\" fill=\"" << xmlEscape(mCol) << "\">" << numBadge << "</text>\n";
     }
+    auto alignAnchorX = [](double boxX, double boxW, double pad,
+                           const std::string& align, const std::string& defAlign,
+                           std::string& anchorOut) -> double {
+        const std::string& a = align.empty() ? defAlign : align;
+        if (a == "center") { anchorOut = "middle"; return boxX + boxW * 0.5; }
+        if (a == "right") { anchorOut = "end"; return boxX + boxW - pad; }
+        anchorOut = "start";
+        return boxX + pad;
+    };
+    auto rotAttr = [](double deg, double cx, double cy) -> std::string {
+        if (std::abs(deg) <= 0.05) return "";
+        return " transform=\"rotate(" + std::to_string(deg) + " " + std::to_string(cx) + " " + std::to_string(cy) + ")\"";
+    };
+
     double titlePad = style.isMini ? 2.0 : 4.0;
     std::string mainHdrText = style.isMini ? mLabel : (mLabel + " " + yrLabel);
-    oss << "    <text x=\"" << (gx + badgeW + titlePad) << "\" y=\"" << (gy + headerH * 0.69)
+    std::string mAnchor;
+    double mX = alignAnchorX(gx + badgeW, gw - badgeW, titlePad, style.monthAlign, "left", mAnchor) + style.monthOffsetXMm;
+    double mY = gy + headerH * 0.69 + style.monthOffsetYMm;
+    oss << "    <text x=\"" << mX << "\" y=\"" << mY
+        << "\" text-anchor=\"" << mAnchor
         << "\" font-family=\"" << xmlEscape(mFam) << "\" font-size=\"" << mFs
-        << "\" font-weight=\"" << mWeight << "\" font-style=\"" << mStyle << "\" fill=\"" << xmlEscape(mCol) << "\">" << xmlEscape(mainHdrText) << "</text>\n";
+        << "\" font-weight=\"" << mWeight << "\" font-style=\"" << mStyle
+        << "\" fill=\"" << xmlEscape(mCol) << "\"" << rotAttr(style.monthRotDeg, mX, mY)
+        << ">" << xmlEscape(mainHdrText) << "</text>\n";
     if (opts.bilingualWeekdays && month.month >= 1 && month.month <= 12 && !style.isMini) {
         std::string secLabel = useMteiHeader ? kMNamesMtei[month.month - 1] : kMNamesBeng[month.month - 1];
         if (opts.showThaban) {
@@ -394,11 +428,15 @@ void drawCalendarGridSvg(
                                 : (style.subMonthFont + ", Noto Sans, sans-serif");
         std::string smCol = style.subMonthColor.empty() ? "#FFFFFF" : style.subMonthColor;
         double smFs = ptToMmOrAuto(style.subMonthSizePt, headerH * 0.36);
-        oss << "    <text x=\"" << (gx + gw - 4.0) << "\" y=\"" << (gy + headerH * 0.68)
-            << "\" text-anchor=\"end\" font-family=\"" << xmlEscape(smFam)
+        std::string smAnchor;
+        double smX = alignAnchorX(gx + badgeW, gw - badgeW, 4.0, style.subMonthAlign, "right", smAnchor) + style.subMonthOffsetXMm;
+        double smY = gy + headerH * 0.68 + style.subMonthOffsetYMm;
+        oss << "    <text x=\"" << smX << "\" y=\"" << smY
+            << "\" text-anchor=\"" << smAnchor << "\" font-family=\"" << xmlEscape(smFam)
             << "\" font-size=\"" << smFs
             << "\" font-style=\"" << (style.subMonthItalic ? "italic" : "normal")
-            << "\" fill=\"" << xmlEscape(smCol) << "\" opacity=\"0.92\">" << xmlEscape(secLabel) << "</text>\n";
+            << "\" fill=\"" << xmlEscape(smCol) << "\" opacity=\"0.92\""
+            << rotAttr(style.subMonthRotDeg, smX, smY) << ">" << xmlEscape(secLabel) << "</text>\n";
     } else if (style.isMini && (opts.bilingualWeekdays || opts.showThaban)) {
         std::string secLabel;
         if (opts.bilingualWeekdays && month.month >= 1 && month.month <= 12) {
@@ -537,22 +575,29 @@ void drawCalendarGridSvg(
         bool hasHol = opts.showHolidays && !cell.holidays.empty() && !cell.isContext;
 
         std::string bg = "#FFFFFF";
-        if (cell.isContext) bg = "#F8FAFC";
+        if (cell.isContext) bg = opts.showAdjacentDates ? "#F8FAFC" : "#FFFFFF";
         else if (hasHol) bg = "#FEF2F2";
         else if (isSun) bg = "#FFF7ED";
 
         oss << "    <rect x=\"" << cx << "\" y=\"" << cy << "\" width=\"" << cellW << "\" height=\"" << cellH
             << "\" fill=\"" << bg << "\" stroke=\"#CBD5E1\" stroke-width=\"" << strokeW << "\"/>\n";
 
+        if (cell.isContext && !opts.showAdjacentDates) continue;
+
         std::string numStr = localization::formatInt(cell.date.day, opts.numeralScript);
         std::string numColor = cell.isContext ? "#94A3B8" : ((isSun || hasHol) ? dSunDef : dColDef);
         std::string numWeight = (!cell.isContext && style.dateBold) ? "700" : "400";
-        oss << "    <text x=\"" << (cx + (style.isMini ? cellW * 0.5 : cellW * 0.12))
-            << "\" y=\"" << (cy + (style.isMini ? cellH * 0.56 : numSize * 1.15))
-            << (style.isMini ? "\" text-anchor=\"middle\"" : "\"")
-            << " font-family=\"" << xmlEscape(dFam) << "\" font-size=\"" << numSize
+        std::string dAnchor;
+        double dxPos = alignAnchorX(cx, cellW, style.isMini ? cellW * 0.1 : cellW * 0.12,
+                                    style.dateAlign, style.isMini ? "center" : "left", dAnchor) + style.dateOffsetXMm;
+        double dyPos = cy + (style.isMini ? cellH * 0.56 : numSize * 1.15) + style.dateOffsetYMm;
+        oss << "    <text x=\"" << dxPos << "\" y=\"" << dyPos
+            << "\" text-anchor=\"" << dAnchor
+            << "\" font-family=\"" << xmlEscape(dFam) << "\" font-size=\"" << numSize
             << "\" font-weight=\"" << numWeight << "\" font-style=\"" << dStyle
-            << "\" fill=\"" << xmlEscape(numColor) << "\">" << xmlEscape(numStr) << "</text>\n";
+            << "\" fill=\"" << xmlEscape(numColor) << "\""
+            << rotAttr(style.dateRotDeg, dxPos, dyPos)
+            << ">" << xmlEscape(numStr) << "</text>\n";
 
         if (opts.showThaban && !cell.thaban.empty() && !cell.isContext) {
             const auto& te = cell.thaban[0];
@@ -857,6 +902,7 @@ std::string SvgExporter::exportPage(
                     emitTextLayer(lx, ly, content, fillHex, "");
                 };
 
+                auto richSpans = richtext::parseSpans(parseMetaStr(*obj, "richRuns"));
                 double lineH = fsize * (lineHeightPct / 100.0);
                 double blockH = (lines.size() <= 1)
                                     ? fsize
@@ -867,8 +913,44 @@ std::string SvgExporter::exportPage(
                 } else if (vAlignStr == "bottom") {
                     startY = y + h - blockH + fsize * 0.85;
                 }
+                int lineCpOffset = 0;
                 for (size_t li = 0; li < lines.size(); ++li) {
-                    emitStyledLine(tx, startY + static_cast<double>(li) * lineH, lines[li]);
+                    double ly = startY + static_cast<double>(li) * lineH;
+                    if (richSpans.empty()) {
+                        emitStyledLine(tx, ly, lines[li]);
+                    } else {
+                        auto runs = richtext::resolveLineRuns(
+                            lines[li], lineCpOffset, richSpans, fillHex,
+                            fontSizePt > 0.5 ? fontSizePt : (fsize * 72.0 / 25.4),
+                            isBold, isItalic, isUnderline);
+                        auto emitRuns = [&](double lx, double lly, const std::string& forceFill, const std::string& extra) {
+                            oss << "    <text x=\"" << lx << "\" y=\"" << lly
+                                << "\" text-anchor=\"" << anchor
+                                << "\" font-family=\"" << xmlEscape(fams) << "\""
+                                << spacingAttr << extra << ">";
+                            for (const auto& rn : runs) {
+                                double rFs = (rn.sizePt > 0.5) ? (rn.sizePt * (25.4 / 72.0)) : fsize;
+                                std::string rFill = forceFill.empty() ? rn.colorHex : forceFill;
+                                oss << "<tspan fill=\"" << xmlEscape(rFill)
+                                    << "\" font-size=\"" << rFs
+                                    << "\" font-weight=\"" << (rn.bold ? "700" : "400")
+                                    << "\" font-style=\"" << (rn.italic ? "italic" : "normal") << "\"";
+                                if (rn.underline && isStrike) oss << " text-decoration=\"underline line-through\"";
+                                else if (rn.underline) oss << " text-decoration=\"underline\"";
+                                else if (isStrike) oss << " text-decoration=\"line-through\"";
+                                oss << ">" << xmlEscape(rn.text) << "</tspan>";
+                            }
+                            oss << "</text>\n";
+                        };
+                        if (hasTextShadow) emitRuns(tx + textShadowOff, ly + textShadowOff, textShadowColor, "");
+                        if (hasTextStroke) {
+                            emitRuns(tx, ly, "none",
+                                     " stroke=\"" + textStrokeColor + "\" stroke-width=\"" +
+                                     std::to_string(textStrokeW) + "\" stroke-linejoin=\"round\" stroke-linecap=\"round\"");
+                        }
+                        emitRuns(tx, ly, "", "");
+                    }
+                    lineCpOffset += richtext::utf8CodepointLength(lines[li]) + 1;
                 }
                 break;
             }
@@ -1023,6 +1105,18 @@ std::string SvgExporter::exportPage(
                 gStyle.holidaySizePt = parseMetaDouble(*obj, "calHolidaySizePt", 0.0);
                 gStyle.holidayBold = (parseMetaStr(*obj, "calHolidayBold", "1") == "1");
                 gStyle.holidayColor = parseMetaStr(*obj, "calHolidayColor");
+                auto loadSubPosSvg = [&](const std::string& pfx, std::string& al, double& oxm, double& oym, double& rdg) {
+                    al = parseMetaStr(*obj, pfx + "Align");
+                    oxm = parseMetaDouble(*obj, pfx + "OffsetXMm", 0.0);
+                    oym = parseMetaDouble(*obj, pfx + "OffsetYMm", 0.0);
+                    rdg = parseMetaDouble(*obj, pfx + "RotDeg", 0.0);
+                };
+                loadSubPosSvg("calMonth",    gStyle.monthAlign,    gStyle.monthOffsetXMm,    gStyle.monthOffsetYMm,    gStyle.monthRotDeg);
+                loadSubPosSvg("calSubMonth", gStyle.subMonthAlign, gStyle.subMonthOffsetXMm, gStyle.subMonthOffsetYMm, gStyle.subMonthRotDeg);
+                loadSubPosSvg("calWeekday",  gStyle.weekdayAlign,  gStyle.weekdayOffsetXMm,  gStyle.weekdayOffsetYMm,  gStyle.weekdayRotDeg);
+                loadSubPosSvg("calDate",     gStyle.dateAlign,     gStyle.dateOffsetXMm,     gStyle.dateOffsetYMm,     gStyle.dateRotDeg);
+                loadSubPosSvg("calThaban",   gStyle.thabanAlign,   gStyle.thabanOffsetXMm,   gStyle.thabanOffsetYMm,   gStyle.thabanRotDeg);
+                loadSubPosSvg("calHoliday",  gStyle.holidayAlign,  gStyle.holidayOffsetXMm,  gStyle.holidayOffsetYMm,  gStyle.holidayRotDeg);
 
                 if ((mpp > 1 || hasStartOffset) && !calendar.months.empty()) {
                     drawMultiMonthGridSvg(oss, x, y, w, h, calendar, startIdx, step, mpp, gCols, gRows, opts, obj->fill, gStyle);
