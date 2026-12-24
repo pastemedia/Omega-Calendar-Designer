@@ -23,11 +23,13 @@ class QGroupBox;
 class QLabel;
 class QLineEdit;
 class QListWidget;
+class QPlainTextEdit;
 class QPushButton;
 class QSlider;
 class QSpinBox;
 class QStackedWidget;
 class QTabWidget;
+class QTimer;
 class QToolBar;
 class QToolButton;
 
@@ -58,6 +60,9 @@ public:
     size_t currentPageIndex() const { return currentPageIndex_; }
     void selectObjectById(const QString& id);
     void setPanelsHidden(bool hidden);
+    QString activeCalSubPart() const { return activeCalSubPart_; }
+    canvas::CalendarScene* scene() const { return scene_; }
+    QGraphicsView* canvasView() const { return view_; }
 
 protected:
     void showEvent(QShowEvent* event) override;
@@ -76,6 +81,13 @@ private:
     void syncSwatchButton(QPushButton* btn, const document::Color& c);
     void applyFillColorToSelected(const document::Color& c);
     void pickColorForSelected();
+    void pickCalPartColor(bool secondary);
+    void applyCalTypographyToAllPages();
+    void applyTextMetaKey(const std::string& key, const std::string& val, const QString& label);
+    void setActiveTextSizePt(double pt);
+    void setActiveCalPartSizePt(double pt);
+    void populateCalPartCombo(QComboBox* cb, bool isLegend);
+    void syncCalTypographyControls(const document::DocObject* obj);
     void regenerateCalendarFromInspector();
     void loadBundledManipur2027Datasets();
     void pushDocMutation(const QString& label, DocumentLayoutSnapshot beforeState);
@@ -93,7 +105,11 @@ private:
     void stepFontSize(int deltaPt);
     void toggleTextBold();
     void toggleTextItalic();
+    void toggleTextUnderline();
+    void toggleTextStrike();
+    void toggleTextUppercase();
     void setTextAlign(const QString& align);
+    void setTextVAlign(const QString& vAlign);
     void setSelectedOpacityPct(int pct);
     void stepLayerOrder(int delta);
     void toggleSelectedLock();
@@ -130,6 +146,20 @@ private:
     bool panelsHidden_ = false;
     bool showRulers_ = true;
     DocumentLayoutSnapshot sliderBeforeSnap_;
+
+    // Defaults applied when creating new Text boxes (also editable when Type tool active with no selection)
+    QString defaultTextFont_ = "Noto Sans";
+    int defaultTextSizePt_ = 18;
+    bool defaultTextBold_ = false;
+    bool defaultTextItalic_ = false;
+    bool defaultTextUnderline_ = false;
+    bool defaultTextUpper_ = false;
+    QString defaultTextAlign_ = "left";
+    document::Color defaultTextColor_{document::ColorSpace::RGB, 0, 0, 0, 0, "", 15, 23, 42, 1.0};
+
+    // Active sub-part when a CalendarGrid or Legend is selected
+    QString activeCalSubPart_ = "monthTitle";
+    QTimer* propTextTimer_ = nullptr;
 
     QUndoStack undoStack_;
     canvas::CalendarScene* scene_ = nullptr;
@@ -170,11 +200,13 @@ private:
     QToolButton* ctxGridToggle_ = nullptr;
     QToolButton* ctxBleedToggle_ = nullptr;
     QLabel* ctxZoomLbl_ = nullptr;
-    // Context 1: Text
+    // Context 1: Text (or Type tool defaults)
     QComboBox* ctxFont_ = nullptr;
-    QSpinBox* ctxFontSize_ = nullptr;
+    QComboBox* ctxFontSize_ = nullptr;
     QToolButton* ctxBold_ = nullptr;
     QToolButton* ctxItalic_ = nullptr;
+    QToolButton* ctxUnderline_ = nullptr;
+    QToolButton* ctxUpper_ = nullptr;
     QToolButton* ctxAlignL_ = nullptr;
     QToolButton* ctxAlignC_ = nullptr;
     QToolButton* ctxAlignR_ = nullptr;
@@ -192,6 +224,12 @@ private:
     QSpinBox* ctxShapeOpacity_ = nullptr;
     QToolButton* ctxShapeLock_ = nullptr;
     // Context 4: Calendar / Legend
+    QComboBox* ctxCalPart_ = nullptr;
+    QComboBox* ctxCalFont_ = nullptr;
+    QComboBox* ctxCalFontSize_ = nullptr;
+    QToolButton* ctxCalBold_ = nullptr;
+    QToolButton* ctxCalItalic_ = nullptr;
+    QPushButton* ctxCalPartColor_ = nullptr;
     QPushButton* ctxCalColor_ = nullptr;
     QCheckBox* ctxCalHol_ = nullptr;
     QCheckBox* ctxCalThaban_ = nullptr;
@@ -227,15 +265,29 @@ private:
     QLabel* propOpacityLbl_ = nullptr;
 
     // Text card controls
-    QLineEdit* propText_ = nullptr;
+    QPlainTextEdit* propText_ = nullptr;
     QComboBox* propFont_ = nullptr;
-    QSpinBox* propFontSize_ = nullptr;
-    QCheckBox* propBold_ = nullptr;
-    QCheckBox* propItalic_ = nullptr;
+    QComboBox* propFontSize_ = nullptr;
+    QSlider* propFontSizeSlider_ = nullptr;
+    QToolButton* propBoldBtn_ = nullptr;
+    QToolButton* propItalicBtn_ = nullptr;
+    QToolButton* propUnderlineBtn_ = nullptr;
+    QToolButton* propStrikeBtn_ = nullptr;
+    QToolButton* propUpperBtn_ = nullptr;
     QComboBox* propAlign_ = nullptr;
+    QToolButton* propVAlignT_ = nullptr;
+    QToolButton* propVAlignM_ = nullptr;
+    QToolButton* propVAlignB_ = nullptr;
     QSpinBox* propTracking_ = nullptr;
+    QSpinBox* propLineHeight_ = nullptr;
     QCheckBox* propTextOutline_ = nullptr;
+    QPushButton* propStrokeColorBtn_ = nullptr;
+    QDoubleSpinBox* propStrokeWidth_ = nullptr;
     QCheckBox* propTextShadow_ = nullptr;
+    QPushButton* propShadowColorBtn_ = nullptr;
+    QDoubleSpinBox* propShadowOffset_ = nullptr;
+    QCheckBox* propTextBg_ = nullptr;
+    QPushButton* propTextBgColorBtn_ = nullptr;
     QPushButton* propTextColorBtn_ = nullptr;
 
     // Shape card controls
@@ -245,7 +297,16 @@ private:
     QLabel* propCornerRadLbl_ = nullptr;
     QDoubleSpinBox* propCornerRadius_ = nullptr;
 
-    // Calendar obj card controls
+    // Calendar / Legend typography card controls
+    QComboBox* propCalPart_ = nullptr;
+    QComboBox* propCalFont_ = nullptr;
+    QComboBox* propCalFontSize_ = nullptr;
+    QSlider* propCalFontSizeSlider_ = nullptr;
+    QToolButton* propCalBoldBtn_ = nullptr;
+    QToolButton* propCalItalicBtn_ = nullptr;
+    QPushButton* propCalPartColorBtn_ = nullptr;
+    QLabel* propCalSunColorLbl_ = nullptr;
+    QPushButton* propCalSunColorBtn_ = nullptr;
     QPushButton* propCalColorBtn_ = nullptr;
 
     // Image card controls

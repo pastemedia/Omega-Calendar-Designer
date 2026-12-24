@@ -1121,10 +1121,12 @@ ShortcutsDialog::ShortcutsDialog(QWidget* parent) : QDialog(parent) {
         {"Typography", "Decrease Font Size (-2 pt)", "Ctrl + Shift + <"},
         {"Typography", "Toggle Bold", "Ctrl + B"},
         {"Typography", "Toggle Italic", "Ctrl + I"},
+        {"Typography", "Toggle Underline", "Ctrl + U"},
         {"Typography", "Align Text Left", "Ctrl + Shift + L"},
         {"Typography", "Align Text Center", "Ctrl + Shift + C"},
         {"Typography", "Align Text Right", "Ctrl + Shift + R"},
         {"Typography", "Edit Text on Canvas", "Double-click text"},
+        {"Typography", "Style Calendar / Legend Text", "Click text inside Calendar / Legend"},
 
         // Selection & Editing
         {"Edit", "Undo", "Ctrl + Z"},

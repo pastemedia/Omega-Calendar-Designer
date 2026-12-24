@@ -303,6 +303,32 @@ inline QIcon makeIcon(const QString& name, const QColor& stroke = QColor("#e2e8f
     } else if (name == "step_back") {
         p.drawRect(r(4.5, 4.5, 10, 10));
         p.setBrush(stroke); p.drawRect(r(9.5, 9.5, 10, 10));
+    } else if (name == "underline") {
+        QFont f; f.setBold(true); f.setPixelSize(std::max(10, static_cast<int>(13 * u)));
+        p.setFont(f);
+        p.drawText(QRectF(0, -1 * u, s, s - 2 * u), Qt::AlignCenter, "U");
+        ln(5.5, 19.5, 18.5, 19.5);
+    } else if (name == "strike") {
+        QFont f; f.setBold(true); f.setPixelSize(std::max(10, static_cast<int>(13 * u)));
+        p.setFont(f);
+        p.drawText(QRectF(0, 0, s, s), Qt::AlignCenter, "S");
+        ln(4.5, 12.2, 19.5, 12.2);
+    } else if (name == "caps") {
+        QFont f; f.setBold(true); f.setPixelSize(std::max(9, static_cast<int>(11 * u)));
+        p.setFont(f);
+        p.drawText(QRectF(0, 0, s, s), Qt::AlignCenter, "TT");
+    } else if (name == "valign_t") {
+        ln(4, 4.5, 20, 4.5);
+        ln(8, 9, 16, 9);
+        ln(6, 13.5, 18, 13.5);
+    } else if (name == "valign_m") {
+        ln(6, 8, 18, 8);
+        ln(4, 12, 20, 12);
+        ln(8, 16, 16, 16);
+    } else if (name == "valign_b") {
+        ln(6, 10.5, 18, 10.5);
+        ln(8, 15, 16, 15);
+        ln(4, 19.5, 20, 19.5);
     }
 
     p.end();

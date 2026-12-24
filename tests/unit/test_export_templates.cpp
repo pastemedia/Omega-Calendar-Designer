@@ -544,6 +544,66 @@ OMEGA_TEST(EXP_cmyk_pdf_respects_explicit_font_size_pt) {
     CHECK(pdf.find("36.000 Tf") != std::string::npos);
 }
 
+OMEGA_TEST(EXP_calendar_and_legend_custom_typography) {
+    auto doc = document::TemplateFactory::createDocument("wall-monthly-a3-classic", "CalTypo Test", 2027, 1, 1);
+    auto cal = calendar::CalendarService::generate({2027, 1, 1}, {});
+    bool setGrid = false, setLeg = false;
+    for (auto& o : doc.pages[0].objects) {
+        if (o.kind == document::ObjectKind::CalendarGrid) {
+            o.metadata["calMonthSizePt"] = "22";
+            o.metadata["calDateSizePt"] = "16";
+            o.metadata["calDateColor"] = "#1D4ED8";
+            setGrid = true;
+        } else if (o.kind == document::ObjectKind::Legend) {
+            o.metadata["legBodySizePt"] = "10";
+            setLeg = true;
+        }
+    }
+    CHECK(setGrid);
+    CHECK(setLeg);
+
+    std::string svg = export_engine::SvgExporter::exportPage(doc, 0, cal, {});
+    CHECK(svg.find("#1D4ED8") != std::string::npos);
+    CHECK(svg.find("font-size=\"7.76") != std::string::npos || svg.find("font-size=\"7.7") != std::string::npos); // 22 pt ~= 7.76 mm
+    CHECK(svg.find("font-size=\"5.64") != std::string::npos || svg.find("font-size=\"5.6") != std::string::npos); // 16 pt ~= 5.64 mm
+
+    export_engine::CmykPrepressReport rep;
+    std::string pdf = export_engine::CmykPdfWriter::exportDocumentBytes(doc, cal, {}, rep);
+    CHECK(rep.ok);
+    CHECK(pdf.find("22.000 Tf") != std::string::npos);
+    CHECK(pdf.find("16.000 Tf") != std::string::npos);
+}
+
+OMEGA_TEST(EXP_text_extended_typography_parity) {
+    auto doc = document::TemplateFactory::createDocument("wall-monthly-a3-classic", "ExtTypo Test", 2027, 1, 1);
+    auto cal = calendar::CalendarService::generate({2027, 1, 1}, {});
+    bool setText = false;
+    for (auto& o : doc.pages[0].objects) {
+        if (o.kind == document::ObjectKind::Text || o.kind == document::ObjectKind::VariableText) {
+            o.text = "Omega Offset";
+            o.metadata["fontSizePt"] = "24";
+            o.metadata["textUppercase"] = "1";
+            o.metadata["fontUnderline"] = "1";
+            o.metadata["lineHeightPct"] = "140";
+            o.metadata["textBgColor"] = "#1E3A8A";
+            setText = true;
+            break;
+        }
+    }
+    CHECK(setText);
+
+    std::string svg = export_engine::SvgExporter::exportPage(doc, 0, cal, {});
+    CHECK(svg.find("OMEGA OFFSET") != std::string::npos);
+    CHECK(svg.find("text-decoration=\"underline\"") != std::string::npos);
+    CHECK(svg.find("fill=\"#1E3A8A\"") != std::string::npos);
+
+    export_engine::CmykPrepressReport rep;
+    std::string pdf = export_engine::CmykPdfWriter::exportDocumentBytes(doc, cal, {}, rep);
+    CHECK(rep.ok);
+    CHECK(pdf.find("OMEGA OFFSET") != std::string::npos);
+    CHECK(pdf.find("24.000 Tf") != std::string::npos);
+}
+
 
 
 

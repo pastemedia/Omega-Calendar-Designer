@@ -442,7 +442,49 @@ struct PdfGridStyle {
     bool monthBadge = false;
     std::string weekdayBg;
     std::string sunHeaderBg;
+
+    double monthSizePt = 0.0;
+    bool monthBold = true;
+    bool monthItalic = false;
+    std::string monthColor;
+
+    double subMonthSizePt = 0.0;
+    bool subMonthItalic = false;
+    std::string subMonthColor;
+
+    double weekdaySizePt = 0.0;
+    bool weekdayBold = true;
+    bool weekdayItalic = false;
+    std::string weekdayColor;
+    std::string sunColor;
+
+    double dateSizePt = 0.0;
+    bool dateBold = true;
+    bool dateItalic = false;
+    std::string dateColor;
+    std::string dateSunColor;
+
+    double thabanSizePt = 0.0;
+    std::string thabanColor;
+
+    double holidaySizePt = 0.0;
+    bool holidayBold = true;
+    std::string holidayColor;
 };
+
+const char* pdfFontKey(bool bold, bool italic) {
+    if (bold && italic) return "F4";
+    if (bold) return "F2";
+    if (italic) return "F3";
+    return "F1";
+}
+
+std::string toAsciiUpperPdf(std::string s) {
+    for (char& ch : s) {
+        if (ch >= 'a' && ch <= 'z') ch = static_cast<char>(ch - 'a' + 'A');
+    }
+    return s;
+}
 
 void drawCalendarGridPdf(std::ostringstream& s, const Coord& co,
                          double gx, double gy, double gw, double gh,
@@ -462,20 +504,24 @@ void drawCalendarGridPdf(std::ostringstream& s, const Coord& co,
     setFillCmyk(s, accent.c, accent.m, accent.y, accent.k);
     s << co.x(gx) << ' ' << co.yRect(gy, headerH) << ' ' << mmToPt(gw) << ' ' << mmToPt(headerH) << " re f\n";
     double badgeW = style.monthBadge ? std::max(headerH * 1.15, std::min(gw * 0.16, 16.0)) : 0.0;
+    CmykTuple mCol = style.monthColor.empty() ? CmykTuple{0.0, 0.0, 0.0, 0.0}
+                                              : hexToCmykPdf(style.monthColor, {0.0, 0.0, 0.0, 0.0});
+    const char* mFn = pdfFontKey(style.monthBold, style.monthItalic);
+    double hdrPt = (style.monthSizePt > 0.5)
+                       ? std::clamp(style.monthSizePt, 4.0, 120.0)
+                       : std::max(style.isMini ? 4.2 : 6.0, mmToPt(headerH * 0.52));
     if (style.monthBadge) {
         setFillCmyk(s, std::min(1.0, accent.c + 0.12), std::min(1.0, accent.m + 0.12),
                     std::min(1.0, accent.y + 0.12), std::min(1.0, accent.k + 0.25));
         s << co.x(gx) << ' ' << co.yRect(gy, headerH) << ' ' << mmToPt(badgeW) << ' ' << mmToPt(headerH) << " re f\n";
-        setFillCmyk(s, 0.0, 0.0, 0.0, 0.0);
+        setFillCmyk(s, mCol.c, mCol.m, mCol.y, mCol.k);
         std::string bTxt = (month.month < 10 ? "0" : "") + std::to_string(month.month);
-        drawText(s, "F2", std::max(4.0, mmToPt(headerH * 0.50)),
-                 co.x(gx + badgeW * 0.22), co.yTop(gy + headerH * 0.69), bTxt, fonts);
+        drawText(s, mFn, hdrPt, co.x(gx + badgeW * 0.22), co.yTop(gy + headerH * 0.69), bTxt, fonts);
     }
-    setFillCmyk(s, 0.0, 0.0, 0.0, 0.0);
+    setFillCmyk(s, mCol.c, mCol.m, mCol.y, mCol.k);
     std::string mLabel = opts.primaryDict.lookup("month." + std::to_string(month.month), monthNameEn(month.month));
-    double hdrPt = std::max(style.isMini ? 4.2 : 6.0, mmToPt(headerH * 0.52));
     std::string hdrTxt = style.isMini ? mLabel : (mLabel + " " + std::to_string(month.year));
-    drawText(s, "F2", hdrPt, co.x(gx + badgeW + (style.isMini ? 1.8 : 3.5)), co.yTop(gy + headerH * 0.68), hdrTxt, fonts);
+    drawText(s, mFn, hdrPt, co.x(gx + badgeW + (style.isMini ? 1.8 : 3.5)), co.yTop(gy + headerH * 0.68), hdrTxt, fonts);
 
     // Optional bilingual lunar month subtitle on header right
     bool useMteiHeader = (opts.secondaryWeekdayLocale == localization::LocaleId::MniMtei);
@@ -492,8 +538,13 @@ void drawCalendarGridPdf(std::ostringstream& s, const Coord& co,
         };
         if (month.month >= 1 && month.month <= 12) {
             std::string secLbl = useMteiHeader ? kMNamesMtei[month.month - 1] : kMNamesBeng[month.month - 1];
-            double secPt = std::max(4.5, mmToPt(headerH * 0.34));
-            drawText(s, "F1", secPt, co.x(gx + gw * 0.62), co.yTop(gy + headerH * 0.68), secLbl, fonts);
+            double secPt = (style.subMonthSizePt > 0.5)
+                               ? std::clamp(style.subMonthSizePt, 4.0, 72.0)
+                               : std::max(4.5, mmToPt(headerH * 0.34));
+            CmykTuple smCol = style.subMonthColor.empty() ? CmykTuple{0.0, 0.0, 0.0, 0.0}
+                                                          : hexToCmykPdf(style.subMonthColor, {0.0, 0.0, 0.0, 0.0});
+            setFillCmyk(s, smCol.c, smCol.m, smCol.y, smCol.k);
+            drawText(s, style.subMonthItalic ? "F3" : "F1", secPt, co.x(gx + gw * 0.62), co.yTop(gy + headerH * 0.68), secLbl, fonts);
         }
     }
 
@@ -515,7 +566,14 @@ void drawCalendarGridPdf(std::ostringstream& s, const Coord& co,
     bool showBilingDow = opts.bilingualWeekdays && !style.isMini && fonts &&
                          ((useMteiHeader && fonts->meitei && fonts->meitei->isLoaded()) ||
                           (!useMteiHeader && fonts->bengali && fonts->bengali->isLoaded()));
-    double dowPt = std::max(style.isMini ? 2.8 : 4.0, mmToPt(dowH * (showBilingDow ? 0.34 : 0.44)));
+    double dowPt = (style.weekdaySizePt > 0.5)
+                       ? std::clamp(style.weekdaySizePt, 3.0, 48.0)
+                       : std::max(style.isMini ? 2.8 : 4.0, mmToPt(dowH * (showBilingDow ? 0.34 : 0.44)));
+    const char* wdFn = pdfFontKey(style.weekdayBold, style.weekdayItalic);
+    CmykTuple wdCol = style.weekdayColor.empty() ? CmykTuple{0.25, 0.15, 0.0, 0.78}
+                                                 : hexToCmykPdf(style.weekdayColor, {0.25, 0.15, 0.0, 0.78});
+    CmykTuple sunCol = style.sunColor.empty() ? CmykTuple{0.0, 0.92, 0.85, 0.15}
+                                              : hexToCmykPdf(style.sunColor, {0.0, 0.92, 0.85, 0.15});
     for (int c = 0; c < 7; ++c) {
         int wd = (startDow + c) % 7;
         if (wd == 0 && hasSunBg) {
@@ -524,21 +582,35 @@ void drawCalendarGridPdf(std::ostringstream& s, const Coord& co,
         }
         std::string wLabel = opts.primaryDict.lookup("weekday." + std::to_string(wd) + ".short", weekdayShortEn(wd));
         if (wd == 0 && hasSunBg) setFillCmyk(s, 0.0, 0.0, 0.0, 0.0);
-        else if (wd == 0) setFillCmyk(s, 0.0, 0.92, 0.85, 0.15);
-        else setFillCmyk(s, 0.25, 0.15, 0.0, 0.78);
+        else if (wd == 0) setFillCmyk(s, sunCol.c, sunCol.m, sunCol.y, sunCol.k);
+        else setFillCmyk(s, wdCol.c, wdCol.m, wdCol.y, wdCol.k);
         if (showBilingDow) {
-            drawText(s, "F2", dowPt, co.x(gx + c * cellW + cellW * 0.26), co.yTop(gy + headerH + dowH * 0.44), wLabel, fonts);
-            double subPt = std::max(3.2, std::min(mmToPt(dowH * 0.28), mmToPt(cellW * 0.14)));
-            drawText(s, "F1", subPt, co.x(gx + c * cellW + cellW * 0.14), co.yTop(gy + headerH + dowH * 0.84),
+            drawText(s, wdFn, dowPt, co.x(gx + c * cellW + cellW * 0.26), co.yTop(gy + headerH + dowH * 0.44), wLabel, fonts);
+            double subPt = (style.weekdaySizePt > 0.5)
+                               ? std::max(3.0, dowPt * 0.78)
+                               : std::max(3.2, std::min(mmToPt(dowH * 0.28), mmToPt(cellW * 0.14)));
+            drawText(s, style.weekdayItalic ? "F3" : "F1", subPt, co.x(gx + c * cellW + cellW * 0.14), co.yTop(gy + headerH + dowH * 0.84),
                      useMteiHeader ? kMteiDow[wd] : kBengDow[wd], fonts);
         } else {
-            drawText(s, "F2", dowPt, co.x(gx + c * cellW + cellW * (style.isMini ? 0.14 : 0.22)), co.yTop(gy + headerH + dowH * 0.68), wLabel, fonts);
+            drawText(s, wdFn, dowPt, co.x(gx + c * cellW + cellW * (style.isMini ? 0.14 : 0.22)), co.yTop(gy + headerH + dowH * 0.68), wLabel, fonts);
         }
     }
 
     // Cells
     setStrokeCmyk(s, 0.08, 0.04, 0.0, 0.18);
     s << (style.isMini ? "0.25 w\n" : "0.4 w\n");
+    CmykTuple dCol = style.dateColor.empty() ? CmykTuple{0.0, 0.0, 0.0, 0.95}
+                                             : hexToCmykPdf(style.dateColor, {0.0, 0.0, 0.0, 0.95});
+    CmykTuple dSunCol = style.dateSunColor.empty() ? CmykTuple{0.0, 0.92, 0.85, 0.15}
+                                                   : hexToCmykPdf(style.dateSunColor, {0.0, 0.92, 0.85, 0.15});
+    CmykTuple thCol = style.thabanColor.empty() ? CmykTuple{0.15, 0.08, 0.0, 0.68}
+                                                : hexToCmykPdf(style.thabanColor, {0.15, 0.08, 0.0, 0.68});
+    CmykTuple holCol = style.holidayColor.empty() ? CmykTuple{0.0, 0.92, 0.85, 0.15}
+                                                  : hexToCmykPdf(style.holidayColor, {0.0, 0.92, 0.85, 0.15});
+    double numPt = (style.dateSizePt > 0.5)
+                       ? std::clamp(style.dateSizePt, 3.5, 96.0)
+                       : std::max(style.isMini ? 3.2 : 4.5,
+                                  std::min(mmToPt(cellH * (style.isMini ? 0.48 : 0.38)), mmToPt(cellW * 0.34)));
     for (const auto& cell : month.cells) {
         double cx = gx + cell.col * cellW;
         double cy = bodyY + cell.row * cellH;
@@ -553,12 +625,10 @@ void drawCalendarGridPdf(std::ostringstream& s, const Coord& co,
         s << co.x(cx) << ' ' << co.yRect(cy, cellH) << ' ' << mmToPt(cellW) << ' ' << mmToPt(cellH) << " re B\n";
 
         if (cell.isContext) setFillCmyk(s, 0.0, 0.0, 0.0, 0.35);
-        else if (isSun || hasHol) setFillCmyk(s, 0.0, 0.92, 0.85, 0.15);
-        else setFillCmyk(s, 0.0, 0.0, 0.0, 0.95);
+        else if (isSun || hasHol) setFillCmyk(s, dSunCol.c, dSunCol.m, dSunCol.y, dSunCol.k);
+        else setFillCmyk(s, dCol.c, dCol.m, dCol.y, dCol.k);
 
-        double numPt = std::max(style.isMini ? 3.2 : 4.5,
-                                std::min(mmToPt(cellH * (style.isMini ? 0.48 : 0.38)), mmToPt(cellW * 0.34)));
-        drawText(s, cell.isContext ? "F1" : "F2", numPt,
+        drawText(s, pdfFontKey(style.dateBold && !cell.isContext, style.dateItalic), numPt,
                  co.x(cx + cellW * (style.isMini ? 0.22 : 0.12)),
                  co.yTop(cy + cellH * (style.isMini ? 0.62 : 0.44)),
                  std::to_string(cell.date.day), fonts);
@@ -571,8 +641,10 @@ void drawCalendarGridPdf(std::ostringstream& s, const Coord& co,
                 else if (opts.thabanScript == localization::LocaleId::MniBeng && !te.displayBeng.empty()) tLabel = te.displayBeng;
                 else tLabel = !te.rawLabel.empty() ? te.rawLabel : (!te.displayMtei.empty() ? te.displayMtei : te.displayBeng);
                 if (!tLabel.empty()) {
-                    setFillCmyk(s, 0.15, 0.08, 0.0, 0.68);
-                    double tPt = std::max(3.2, std::min(mmToPt(cellH * 0.13), mmToPt(cellW * 0.11)));
+                    setFillCmyk(s, thCol.c, thCol.m, thCol.y, thCol.k);
+                    double tPt = (style.thabanSizePt > 0.5)
+                                     ? std::clamp(style.thabanSizePt, 3.0, 36.0)
+                                     : std::max(3.2, std::min(mmToPt(cellH * 0.13), mmToPt(cellW * 0.11)));
                     double ty = hasHol ? (cy + cellH - std::max(4.6, cellH * 0.20)) : (cy + cellH - 1.8);
                     drawText(s, "F1", tPt, co.x(cx + cellW * 0.08), co.yTop(ty), tLabel, fonts);
                 }
@@ -597,11 +669,13 @@ void drawCalendarGridPdf(std::ostringstream& s, const Coord& co,
             }
         }
         if (hasHol && !style.isMini) {
-            setFillCmyk(s, 0.0, 0.92, 0.85, 0.15);
+            setFillCmyk(s, holCol.c, holCol.m, holCol.y, holCol.k);
             std::string hName = cell.holidays[0].nameEn;
             if (hName.size() > 15) hName = hName.substr(0, 14) + ".";
-            double hPt = std::max(3.2, std::min(mmToPt(cellH * 0.13), mmToPt(cellW * 0.11)));
-            drawText(s, "F1", hPt, co.x(cx + cellW * 0.08), co.yTop(cy + cellH - 1.5), hName, fonts);
+            double hPt = (style.holidaySizePt > 0.5)
+                             ? std::clamp(style.holidaySizePt, 3.0, 36.0)
+                             : std::max(3.2, std::min(mmToPt(cellH * 0.13), mmToPt(cellW * 0.11)));
+            drawText(s, style.holidayBold ? "F2" : "F1", hPt, co.x(cx + cellW * 0.08), co.yTop(cy + cellH - 1.5), hName, fonts);
         }
     }
 }
@@ -614,6 +688,18 @@ void drawLegendPdf(std::ostringstream& s, const Coord& co,
                    const calendar::MonthGrid* month) {
     std::string lStyle = parseMetaStrPdf(obj, "legendStyle");
     if (lStyle.empty() && obj.id == "cover-holidays") lStyle = "table";
+
+    double ltPt = parseMetaDoublePdf(obj, "legTitleSizePt", 0.0);
+    bool ltBold = (parseMetaStrPdf(obj, "legTitleBold", "1") == "1");
+    bool ltItalic = (parseMetaStrPdf(obj, "legTitleItalic", "0") == "1");
+    std::string ltColHex = parseMetaStrPdf(obj, "legTitleColor");
+    const char* ltFn = pdfFontKey(ltBold, ltItalic);
+
+    double lbPt = parseMetaDoublePdf(obj, "legBodySizePt", 0.0);
+    bool lbBold = (parseMetaStrPdf(obj, "legBodyBold", "0") == "1");
+    bool lbItalic = (parseMetaStrPdf(obj, "legBodyItalic", "0") == "1");
+    std::string lbColHex = parseMetaStrPdf(obj, "legBodyColor");
+    const char* lbFn = pdfFontKey(lbBold, lbItalic);
 
     if (lStyle == "inline") {
         setFillCmyk(s, 0.03, 0.01, 0.0, 0.02);
@@ -630,11 +716,12 @@ void drawLegendPdf(std::ostringstream& s, const Coord& co,
             }
         }
         if (strip.empty()) strip = "No public holidays this month";
-        double fPt = std::clamp(mmToPt(h * 0.34), 3.8, 7.0);
+        double fPt = (lbPt > 0.5) ? std::clamp(lbPt, 3.5, 48.0) : std::clamp(mmToPt(h * 0.34), 3.8, 7.0);
         size_t maxChars = static_cast<size_t>(std::max(12.0, ((w - 4.0) * kPtPerMm) / (fPt * 0.56)));
         if (strip.size() > maxChars) strip = strip.substr(0, maxChars - 2) + "..";
-        setFillCmyk(s, 0.0, 0.90, 0.85, 0.18);
-        drawText(s, "F2", fPt, co.x(x + 2.0), co.yTop(y + h * 0.62), strip);
+        CmykTuple c = lbColHex.empty() ? CmykTuple{0.0, 0.90, 0.85, 0.18} : hexToCmykPdf(lbColHex, {0.0, 0.90, 0.85, 0.18});
+        setFillCmyk(s, c.c, c.m, c.y, c.k);
+        drawText(s, lbPt > 0.5 ? lbFn : "F2", fPt, co.x(x + 2.0), co.yTop(y + h * 0.62), strip);
         return;
     }
 
@@ -645,19 +732,22 @@ void drawLegendPdf(std::ostringstream& s, const Coord& co,
         double pillH = std::clamp(h * 0.14, 5.0, 9.0);
         setFillCmyk(s, accent.c, accent.m, accent.y, accent.k);
         s << co.x(x) << ' ' << co.yRect(y, pillH) << ' ' << mmToPt(w) << ' ' << mmToPt(pillH) << " re f\n";
-        setFillCmyk(s, 0.0, 0.0, 0.0, 0.0);
-        drawText(s, "F2", std::clamp(mmToPt(pillH * 0.45), 5.0, 10.0),
-                 co.x(x + 2.5), co.yTop(y + pillH * 0.68), obj.name);
+        CmykTuple tc = ltColHex.empty() ? CmykTuple{0.0, 0.0, 0.0, 0.0} : hexToCmykPdf(ltColHex, {0.0, 0.0, 0.0, 0.0});
+        setFillCmyk(s, tc.c, tc.m, tc.y, tc.k);
+        double tPt = (ltPt > 0.5) ? std::clamp(ltPt, 4.0, 48.0) : std::clamp(mmToPt(pillH * 0.45), 5.0, 10.0);
+        drawText(s, ltFn, tPt, co.x(x + 2.5), co.yTop(y + pillH * 0.68), obj.name);
         auto lines = splitLinesPdf(obj.text);
         double availH = std::max(4.0, h - pillH - 3.0);
         double rowStep = std::clamp(availH / std::max<size_t>(1, lines.size() + 1), 2.8, 7.5);
-        double fPt = std::clamp(mmToPt(rowStep * 0.46), 4.5, 10.0);
-        double ly = y + pillH + rowStep * 0.85;
-        setFillCmyk(s, 0.0, 0.0, 0.0, 0.88);
+        double fPt = (lbPt > 0.5) ? std::clamp(lbPt, 3.5, 48.0) : std::clamp(mmToPt(rowStep * 0.46), 4.5, 10.0);
+        double stepY = std::max(rowStep, (fPt / kPtPerMm) * 1.25);
+        double ly = y + pillH + stepY * 0.85;
+        CmykTuple bc = lbColHex.empty() ? CmykTuple{0.0, 0.0, 0.0, 0.88} : hexToCmykPdf(lbColHex, {0.0, 0.0, 0.0, 0.88});
+        setFillCmyk(s, bc.c, bc.m, bc.y, bc.k);
         for (const auto& ln : lines) {
             if (ln.empty() || ly > y + h - 1.5) continue;
-            drawText(s, "F1", fPt, co.x(x + 2.8), co.yTop(ly), "- " + ln);
-            ly += rowStep;
+            drawText(s, lbFn, fPt, co.x(x + 2.8), co.yTop(ly), "- " + ln);
+            ly += stepY;
         }
         return;
     }
@@ -666,9 +756,10 @@ void drawLegendPdf(std::ostringstream& s, const Coord& co,
         setFillCmyk(s, accent.c, accent.m, accent.y, accent.k);
         s << co.x(x) << ' ' << co.yRect(y, h) << ' ' << mmToPt(w) << ' ' << mmToPt(h) << " re f\n";
         double hdrH = std::clamp(h * 0.14, 4.5, 7.5);
-        setFillCmyk(s, 0.0, 0.0, 0.0, 0.0);
-        drawText(s, "F2", std::clamp(mmToPt(hdrH * 0.50), 5.5, 10.0),
-                 co.x(x + 2.8), co.yTop(y + hdrH * 0.72), obj.name);
+        CmykTuple tc = ltColHex.empty() ? CmykTuple{0.0, 0.0, 0.0, 0.0} : hexToCmykPdf(ltColHex, {0.0, 0.0, 0.0, 0.0});
+        setFillCmyk(s, tc.c, tc.m, tc.y, tc.k);
+        double tPt = (ltPt > 0.5) ? std::clamp(ltPt, 4.0, 48.0) : std::clamp(mmToPt(hdrH * 0.50), 5.5, 10.0);
+        drawText(s, ltFn, tPt, co.x(x + 2.8), co.yTop(y + hdrH * 0.72), obj.name);
         std::vector<std::string> entries;
         for (const auto& m : calendar.months) {
             for (const auto& cell : m.cells) {
@@ -685,14 +776,17 @@ void drawLegendPdf(std::ostringstream& s, const Coord& co,
         double bodyH = std::max(4.0, h - hdrH - 2.0);
         int perCol = std::max(1, static_cast<int>((entries.size() + cols - 1) / cols));
         double rowStep = std::clamp(bodyH / perCol, 2.1, 4.0);
-        double fPt = std::clamp(mmToPt(rowStep * 0.62), 3.8, 7.5);
+        double fPt = (lbPt > 0.5) ? std::clamp(lbPt, 3.0, 36.0) : std::clamp(mmToPt(rowStep * 0.62), 3.8, 7.5);
+        double stepY = std::max(rowStep, (fPt / kPtPerMm) * 1.18);
+        CmykTuple bc = lbColHex.empty() ? CmykTuple{0.0, 0.0, 0.0, 0.0} : hexToCmykPdf(lbColHex, {0.0, 0.0, 0.0, 0.0});
+        setFillCmyk(s, bc.c, bc.m, bc.y, bc.k);
         for (size_t idx = 0; idx < entries.size(); ++idx) {
             int c = static_cast<int>(idx) / perCol;
             int r = static_cast<int>(idx) % perCol;
             if (c >= cols) break;
-            double ey = y + hdrH + 2.0 + r * rowStep + rowStep * 0.5;
+            double ey = y + hdrH + 2.0 + r * stepY + stepY * 0.5;
             if (ey > y + h - 1.0) continue;
-            drawText(s, "F1", fPt, co.x(x + 2.8 + c * colW), co.yTop(ey), entries[idx]);
+            drawText(s, lbFn, fPt, co.x(x + 2.8 + c * colW), co.yTop(ey), entries[idx]);
         }
         return;
     }
@@ -704,8 +798,10 @@ void drawLegendPdf(std::ostringstream& s, const Coord& co,
     if (lStyle == "table") {
         setFillCmyk(s, 0.88, 0.65, 0.0, 0.25);
         s << co.x(x) << ' ' << co.yRect(y, 6.0) << ' ' << mmToPt(w) << ' ' << mmToPt(6.0) << " re f\n";
-        setFillCmyk(s, 0.0, 0.0, 0.0, 0.0);
-        drawText(s, "F2", mmToPt(2.8), co.x(x + 3.0), co.yTop(y + 4.1), "PUBLIC HOLIDAYS & FESTIVALS");
+        CmykTuple tc = ltColHex.empty() ? CmykTuple{0.0, 0.0, 0.0, 0.0} : hexToCmykPdf(ltColHex, {0.0, 0.0, 0.0, 0.0});
+        setFillCmyk(s, tc.c, tc.m, tc.y, tc.k);
+        double tPt = (ltPt > 0.5) ? std::clamp(ltPt, 4.0, 48.0) : mmToPt(2.8);
+        drawText(s, ltFn, tPt, co.x(x + 3.0), co.yTop(y + 4.1), "PUBLIC HOLIDAYS & FESTIVALS");
 
         double ly = y + 9.2;
         setFillCmyk(s, 0.20, 0.12, 0.0, 0.72);
@@ -714,6 +810,9 @@ void drawLegendPdf(std::ostringstream& s, const Coord& co,
         drawText(s, "F2", mmToPt(2.0), co.x(x + w * 0.64), co.yTop(ly), "Date");
         drawText(s, "F2", mmToPt(2.0), co.x(x + w * 0.82), co.yTop(ly), "Type");
         ly += 3.8;
+        double bPt = (lbPt > 0.5) ? std::clamp(lbPt, 3.0, 36.0) : mmToPt(1.9);
+        double stepY = std::max(3.2, (bPt / kPtPerMm) * 1.45);
+        CmykTuple bc = lbColHex.empty() ? CmykTuple{0.0, 0.0, 0.0, 0.85} : hexToCmykPdf(lbColHex, {0.0, 0.0, 0.0, 0.85});
         int sl = 1;
         for (const auto& m : calendar.months) {
             for (const auto& cell : m.cells) {
@@ -722,42 +821,47 @@ void drawLegendPdf(std::ostringstream& s, const Coord& co,
                     if (ly > y + h - 2.0) break;
                     if (sl % 2 == 0) {
                         setFillCmyk(s, 0.06, 0.04, 0.0, 0.0);
-                        s << co.x(x + 1.0) << ' ' << co.yRect(ly - 2.3, 3.2) << ' ' << mmToPt(w - 2.0) << ' ' << mmToPt(3.2) << " re f\n";
+                        s << co.x(x + 1.0) << ' ' << co.yRect(ly - stepY * 0.72, stepY) << ' ' << mmToPt(w - 2.0) << ' ' << mmToPt(stepY) << " re f\n";
                     }
                     std::string hn = hEntry.nameEn;
                     if (hn.size() > 30) hn = hn.substr(0, 29) + ".";
                     std::string ds = std::to_string(cell.date.day) + " " + monthNameEn(m.month).substr(0, 3);
                     std::string cat = hEntry.category.empty() ? "Holiday" : hEntry.category;
                     if (cat.size() > 10) cat = cat.substr(0, 10);
-                    setFillCmyk(s, 0.0, 0.0, 0.0, 0.85);
-                    drawText(s, "F1", mmToPt(1.9), co.x(x + 2.5), co.yTop(ly), std::to_string(sl));
-                    drawText(s, "F1", mmToPt(1.9), co.x(x + 10.0), co.yTop(ly), hn);
+                    setFillCmyk(s, bc.c, bc.m, bc.y, bc.k);
+                    drawText(s, lbFn, bPt, co.x(x + 2.5), co.yTop(ly), std::to_string(sl));
+                    drawText(s, lbFn, bPt, co.x(x + 10.0), co.yTop(ly), hn);
                     setFillCmyk(s, 0.0, 0.92, 0.85, 0.15);
-                    drawText(s, "F2", mmToPt(1.9), co.x(x + w * 0.64), co.yTop(ly), ds);
+                    drawText(s, "F2", bPt, co.x(x + w * 0.64), co.yTop(ly), ds);
                     setFillCmyk(s, 0.0, 0.0, 0.0, 0.65);
-                    drawText(s, "F1", mmToPt(1.8), co.x(x + w * 0.82), co.yTop(ly), cat);
-                    ly += 3.2;
+                    drawText(s, "F1", std::max(3.0, bPt * 0.95), co.x(x + w * 0.82), co.yTop(ly), cat);
+                    ly += stepY;
                     ++sl;
                 }
             }
         }
     } else {
-        setFillCmyk(s, 0.20, 0.12, 0.0, 0.72);
-        drawText(s, "F2", mmToPt(2.8), co.x(x + 2.5), co.yTop(y + 4.4), "HOLIDAYS & EVENTS");
+        CmykTuple tc = ltColHex.empty() ? CmykTuple{0.20, 0.12, 0.0, 0.72} : hexToCmykPdf(ltColHex, {0.20, 0.12, 0.0, 0.72});
+        setFillCmyk(s, tc.c, tc.m, tc.y, tc.k);
+        double tPt = (ltPt > 0.5) ? std::clamp(ltPt, 4.0, 48.0) : mmToPt(2.8);
+        drawText(s, ltFn, tPt, co.x(x + 2.5), co.yTop(y + (tPt / kPtPerMm) * 1.45), "HOLIDAYS & EVENTS");
         if (!month) return;
-        double ly = y + 8.4;
+        double bPt = (lbPt > 0.5) ? std::clamp(lbPt, 3.0, 36.0) : mmToPt(2.2);
+        double stepY = std::max(3.7, (bPt / kPtPerMm) * 1.5);
+        double ly = y + (tPt / kPtPerMm) * 1.45 + stepY * 1.05;
+        CmykTuple bc = lbColHex.empty() ? CmykTuple{0.0, 0.0, 0.0, 0.88} : hexToCmykPdf(lbColHex, {0.0, 0.0, 0.0, 0.88});
         int shown = 0;
         for (const auto& cell : month->cells) {
             if (cell.isContext || cell.holidays.empty()) continue;
             for (const auto& hEntry : cell.holidays) {
                 if (ly > y + h - 2.0 || shown >= 8) break;
                 setFillCmyk(s, 0.0, 0.92, 0.85, 0.15);
-                drawCircle(s, co.x(x + 3.5), co.yTop(ly - 0.8), mmToPt(0.8), true, false);
-                setFillCmyk(s, 0.0, 0.0, 0.0, 0.88);
+                drawCircle(s, co.x(x + 3.5), co.yTop(ly - (bPt / kPtPerMm) * 0.35), mmToPt(0.8), true, false);
+                setFillCmyk(s, bc.c, bc.m, bc.y, bc.k);
                 std::string label = std::to_string(cell.date.day) + " - " + hEntry.nameEn;
                 if (label.size() > 36) label = label.substr(0, 35) + ".";
-                drawText(s, "F1", mmToPt(2.2), co.x(x + 5.8), co.yTop(ly), label);
-                ly += 3.7;
+                drawText(s, lbFn, bPt, co.x(x + 5.8), co.yTop(ly), label);
+                ly += stepY;
                 ++shown;
             }
         }
@@ -1029,9 +1133,24 @@ std::string CmykPdfWriter::exportDocumentBytes(
                     break;
                 case document::ObjectKind::Text:
                 case document::ObjectKind::VariableText: {
-                    bool isBold = (obj->variableKey == "company_name") || parseMetaStrPdf(*obj, "fontBold", "0") == "1";
+                    bool isBold = (obj->variableKey == "company_name" &&
+                                   obj->metadata.find("fontBold") == obj->metadata.end()) ||
+                                  parseMetaStrPdf(*obj, "fontBold", "0") == "1";
                     bool isItalic = parseMetaStrPdf(*obj, "fontItalic", "0") == "1";
-                    const char* fn = (isBold && isItalic) ? "F4" : (isBold ? "F2" : (isItalic ? "F3" : "F1"));
+                    bool isUnderline = parseMetaStrPdf(*obj, "fontUnderline", "0") == "1";
+                    bool isStrike = parseMetaStrPdf(*obj, "fontStrike", "0") == "1";
+                    bool isUpper = parseMetaStrPdf(*obj, "textUppercase", "0") == "1";
+                    double lineHeightPct = std::clamp(parseMetaDoublePdf(*obj, "lineHeightPct", 120.0), 80.0, 250.0);
+                    std::string vAlignStr = parseMetaStrPdf(*obj, "textVAlign", "middle");
+                    const char* fn = pdfFontKey(isBold, isItalic);
+
+                    std::string bgHex = parseMetaStrPdf(*obj, "textBgColor");
+                    if (!bgHex.empty()) {
+                        CmykTuple bgc = hexToCmykPdf(bgHex, {0, 0, 0, 0});
+                        setFillCmyk(cs, bgc.c, bgc.m, bgc.y, bgc.k);
+                        cs << co.x(x) << ' ' << co.yRect(y, h) << ' ' << mmToPt(w) << ' ' << mmToPt(h) << " re f\n";
+                    }
+
                     std::string strokeHex = parseMetaStrPdf(*obj, "textStrokeColor");
                     double strokeMm = parseMetaDoublePdf(*obj, "textStrokeWidthMm", 0.0);
                     std::string shadowHex = parseMetaStrPdf(*obj, "textShadowColor");
@@ -1041,14 +1160,15 @@ std::string CmykPdfWriter::exportDocumentBytes(
                     CmykTuple sc = useStroke ? hexToCmykPdf(strokeHex, {0, 0, 0, 0}) : CmykTuple{};
                     CmykTuple shc = useShadow ? hexToCmykPdf(shadowHex, {0, 0, 0, 0.8}) : CmykTuple{};
 
-                    auto lines = splitLinesPdf(obj->text);
-                    double lineH = h / static_cast<double>(std::max<size_t>(1, lines.size()));
+                    std::string rawTxt = isUpper ? toAsciiUpperPdf(obj->text) : obj->text;
+                    auto lines = splitLinesPdf(rawTxt);
+                    double autoLineH = h / static_cast<double>(std::max<size_t>(1, lines.size()));
                     double explicitPt = parseMetaDoublePdf(*obj, "fontSizePt", 0.0);
                     double fpt = 12.0;
                     if (explicitPt > 0.5) {
                         fpt = std::clamp(explicitPt, 4.0, 200.0);
                     } else {
-                        fpt = std::max(4.0, mmToPt(lineH * 0.54));
+                        fpt = std::max(4.0, mmToPt(autoLineH * 0.54));
                         size_t maxLen = 0;
                         for (const auto& ln : lines) {
                             size_t gCnt = 0;
@@ -1060,18 +1180,44 @@ std::string CmykPdfWriter::exportDocumentBytes(
                             if (fpt > maxPt) fpt = std::max(4.0, maxPt);
                         }
                     }
+                    double fMm = fpt / kPtPerMm;
+                    double lineStepMm = fMm * (lineHeightPct / 100.0);
+                    double blockH = (lines.size() <= 1)
+                                        ? fMm
+                                        : ((static_cast<double>(lines.size()) - 1.0) * lineStepMm + fMm);
+                    double baseY0 = y + (h - blockH) * 0.5 + fMm * 0.82;
+                    if (vAlignStr == "top") baseY0 = y + fMm * 0.90;
+                    else if (vAlignStr == "bottom") baseY0 = y + h - blockH + fMm * 0.82;
+
                     std::string alignStr = parseMetaStrPdf(*obj, "textAlign", "left");
                     for (size_t li = 0; li < lines.size(); ++li) {
                         size_t gCnt = 0;
                         for (unsigned char ch : lines[li]) if ((ch & 0xC0) != 0x80) ++gCnt;
-                        double estW = static_cast<double>(gCnt) * ((fpt / kPtPerMm) * (isBold ? 0.56 : 0.50));
+                        double estW = static_cast<double>(gCnt) * (fMm * (isBold ? 0.56 : 0.50));
                         double txMm = x;
                         if (alignStr == "center") txMm = x + (w - estW) * 0.5;
                         else if (alignStr == "right") txMm = x + w - estW;
-                        drawStyledText(cs, fn, fpt, co.x(std::max(x, txMm)), co.yTop(y + (li + 0.72) * lineH),
+                        double clampedX = std::max(x, txMm);
+                        double lyMm = baseY0 + static_cast<double>(li) * lineStepMm;
+                        drawStyledText(cs, fn, fpt, co.x(clampedX), co.yTop(lyMm),
                                        lines[li], &fontPack, fc,
                                        useStroke ? &sc : nullptr, mmToPt(strokeMm),
                                        useShadow ? &shc : nullptr, mmToPt(shadowMm));
+                        if (isUnderline || isStrike) {
+                            setStrokeCmyk(cs, fc.c, fc.m, fc.y, fc.k);
+                            double ruleW = std::max(0.4, fpt * 0.055);
+                            cs << ruleW << " w\n";
+                            double lineLenPt = mmToPt(std::min(w, std::max(2.0, estW)));
+                            double x0Pt = co.x(clampedX);
+                            if (isUnderline) {
+                                double uy = co.yTop(lyMm + fMm * 0.14);
+                                cs << x0Pt << ' ' << uy << " m " << (x0Pt + lineLenPt) << ' ' << uy << " l S\n";
+                            }
+                            if (isStrike) {
+                                double sy = co.yTop(lyMm - fMm * 0.28);
+                                cs << x0Pt << ' ' << sy << " m " << (x0Pt + lineLenPt) << ' ' << sy << " l S\n";
+                            }
+                        }
                     }
                     break;
                 }
@@ -1114,6 +1260,28 @@ std::string CmykPdfWriter::exportDocumentBytes(
                     pStyle.monthBadge = (parseMetaStrPdf(*obj, "monthBadge", "0") == "1");
                     pStyle.weekdayBg = parseMetaStrPdf(*obj, "weekdayBg");
                     pStyle.sunHeaderBg = parseMetaStrPdf(*obj, "sunHeaderBg");
+                    pStyle.monthSizePt = parseMetaDoublePdf(*obj, "calMonthSizePt", 0.0);
+                    pStyle.monthBold = (parseMetaStrPdf(*obj, "calMonthBold", "1") == "1");
+                    pStyle.monthItalic = (parseMetaStrPdf(*obj, "calMonthItalic", "0") == "1");
+                    pStyle.monthColor = parseMetaStrPdf(*obj, "calMonthColor");
+                    pStyle.subMonthSizePt = parseMetaDoublePdf(*obj, "calSubMonthSizePt", 0.0);
+                    pStyle.subMonthItalic = (parseMetaStrPdf(*obj, "calSubMonthItalic", "0") == "1");
+                    pStyle.subMonthColor = parseMetaStrPdf(*obj, "calSubMonthColor");
+                    pStyle.weekdaySizePt = parseMetaDoublePdf(*obj, "calWeekdaySizePt", 0.0);
+                    pStyle.weekdayBold = (parseMetaStrPdf(*obj, "calWeekdayBold", "1") == "1");
+                    pStyle.weekdayItalic = (parseMetaStrPdf(*obj, "calWeekdayItalic", "0") == "1");
+                    pStyle.weekdayColor = parseMetaStrPdf(*obj, "calWeekdayColor");
+                    pStyle.sunColor = parseMetaStrPdf(*obj, "calSunColor");
+                    pStyle.dateSizePt = parseMetaDoublePdf(*obj, "calDateSizePt", 0.0);
+                    pStyle.dateBold = (parseMetaStrPdf(*obj, "calDateBold", "1") == "1");
+                    pStyle.dateItalic = (parseMetaStrPdf(*obj, "calDateItalic", "0") == "1");
+                    pStyle.dateColor = parseMetaStrPdf(*obj, "calDateColor");
+                    pStyle.dateSunColor = parseMetaStrPdf(*obj, "calDateSunColor");
+                    pStyle.thabanSizePt = parseMetaDoublePdf(*obj, "calThabanSizePt", 0.0);
+                    pStyle.thabanColor = parseMetaStrPdf(*obj, "calThabanColor");
+                    pStyle.holidaySizePt = parseMetaDoublePdf(*obj, "calHolidaySizePt", 0.0);
+                    pStyle.holidayBold = (parseMetaStrPdf(*obj, "calHolidayBold", "1") == "1");
+                    pStyle.holidayColor = parseMetaStrPdf(*obj, "calHolidayColor");
 
                     if ((mpp > 1 || hasStartOffset) && !calendar.months.empty()) {
                         if (gCols <= 0 || gRows <= 0) {

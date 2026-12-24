@@ -79,6 +79,10 @@ public:
     void exitCropMode();
     bool enterCropModeForSelected();
     bool beginInlineTextEdit(const QString& objectId);
+    QString commitActiveInlineTextEdit();
+    QString activeSubPartKey() const { return activeSubPartKey_; }
+    QString activeSubPartObjectId() const { return activeSubPartObjId_; }
+    void setActiveSubPart(const QString& objectId, const QString& subPartKey);
     bool isCropEditing() const { return !cropEditingId_.isEmpty(); }
     void refreshOverlayForViewport();
     void clearCaches();
@@ -88,6 +92,7 @@ public:
 
 signals:
     void objectSelected(const QString& objectId);
+    void calendarSubPartSelected(const QString& objectId, const QString& subPartKey);
     void objectMoved(const QString& objectId, int64_t newXUm, int64_t newYUm);
     void objectsMoved(const QStringList& ids, const QList<QPointF>& newPositionsMm);
     void objectResized(const QString& objectId, int64_t newXUm, int64_t newYUm, int64_t newWUm, int64_t newHUm);
@@ -125,9 +130,14 @@ private:
     QPointF computeSmartMoveSnap(const QString& movingId, const QRectF& candidateRect, bool disableSnap);
     QRectF computeSmartResizeSnap(const QString& resizingId, const QRectF& r, HandleId handle, bool disableSnap);
     HandleId hitTestHandle(const QPointF& scenePos) const;
+    bool hitTestCalendarSubPart(const QPointF& scenePos, QString& outObjId, QString& outPart, QRectF& outSceneRect) const;
+    void updateSubPartOverlay();
+    void clearSubPartOverlay();
 
     CanvasTool activeTool_ = CanvasTool::Select;
     QString selectedObjectId_;
+    QString activeSubPartObjId_;
+    QString activeSubPartKey_;
     bool draggingCreate_ = false;
     QPointF dragStartScene_;
     class QGraphicsRectItem* rubberBand_ = nullptr;
@@ -135,6 +145,11 @@ private:
     // Hover outline
     class QGraphicsRectItem* hoverBox_ = nullptr;
     QString hoveredObjectId_;
+
+    // Calendar / Legend sub-part selection highlight
+    class QGraphicsRectItem* subPartBox_ = nullptr;
+    class QGraphicsRectItem* subPartBadgeBg_ = nullptr;
+    class QGraphicsSimpleTextItem* subPartBadgeTxt_ = nullptr;
 
     // Drop target highlight for smart drag-and-drop onto image slots
     class QGraphicsRectItem* dropTargetBox_ = nullptr;
