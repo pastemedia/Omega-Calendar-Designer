@@ -39,6 +39,7 @@ public:
     localization::NumeralScript numeralScript() const;
 
 private:
+    QComboBox* categoryCombo_ = nullptr;
     QListWidget* templateList_ = nullptr;
     QLabel* descLabel_ = nullptr;
     QLineEdit* titleEdit_ = nullptr;

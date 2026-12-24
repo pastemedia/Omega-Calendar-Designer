@@ -37,33 +37,30 @@ namespace omega::ui {
 
 NewProjectDialog::NewProjectDialog(QWidget* parent) : QDialog(parent) {
     setWindowTitle("New Calendar Project — Omega Calendar Studio");
-    resize(780, 500);
+    resize(900, 580);
     templates_ = document::TemplateFactory::builtInTemplates();
 
     auto* main = new QHBoxLayout(this);
 
     auto* left = new QVBoxLayout();
     left->addWidget(new QLabel("<b>Choose a Template</b>", this));
+    categoryCombo_ = new QComboBox(this);
+    categoryCombo_->addItem(QString("All Templates (%1)").arg(templates_.size()), "all");
+    categoryCombo_->addItem("Wall Monthly", "wall");
+    categoryCombo_->addItem("Desk / Table Top", "desk");
+    categoryCombo_->addItem("Annual DC / Demy Posters", "annual");
+    categoryCombo_->addItem("Tall Slim Multi-Sheet", "quarterly");
+    left->addWidget(categoryCombo_);
+
     templateList_ = new QListWidget(this);
-    templateList_->setIconSize(QSize(72, 56));
+    templateList_->setIconSize(QSize(86, 68));
     templateList_->setSpacing(4);
-    for (const auto& t : templates_) {
-        QString dim = QString("%1 × %2 mm")
-                          .arg(document::umToMm(t.trimWidthUm), 0, 'f', 0)
-                          .arg(document::umToMm(t.trimHeightUm), 0, 'f', 0);
-        auto* item = new QListWidgetItem(
-            QIcon(renderTemplateThumbnail(t, 72, 56)),
-            QString("%1\n%2  •  %3 mo").arg(QString::fromStdString(t.name), dim).arg(t.defaultMonths)
-        );
-        templateList_->addItem(item);
-    }
-    templateList_->setCurrentRow(0);
     left->addWidget(templateList_, 1);
     descLabel_ = new QLabel(this);
     descLabel_->setWordWrap(true);
     descLabel_->setStyleSheet("color: #94a3b8; font-size: 11px;");
     left->addWidget(descLabel_);
-    main->addLayout(left, 3);
+    main->addLayout(left, 4);
 
     auto* right = new QVBoxLayout();
     auto* form = new QFormLayout();
@@ -134,10 +131,11 @@ NewProjectDialog::NewProjectDialog(QWidget* parent) : QDialog(parent) {
     connect(buttons, &QDialogButtonBox::accepted, this, &QDialog::accept);
     connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);
     right->addWidget(buttons);
-    main->addLayout(right, 4);
+    main->addLayout(right, 3);
 
     auto updateDesc = [this, updateSummary]() {
-        int idx = templateList_->currentRow();
+        auto* cur = templateList_->currentItem();
+        int idx = cur ? cur->data(Qt::UserRole).toInt() : -1;
         if (idx >= 0 && static_cast<size_t>(idx) < templates_.size()) {
             const auto& t = templates_[static_cast<size_t>(idx)];
             descLabel_->setText(
@@ -149,7 +147,11 @@ NewProjectDialog::NewProjectDialog(QWidget* parent) : QDialog(parent) {
             );
             int targetIdx = calPagesCombo_->findData(t.defaultMonths);
             if (targetIdx >= 0) calPagesCombo_->setCurrentIndex(targetIdx);
-            if (t.type == document::ProductType::Desk) {
+            if (t.id == "desk-8x6-tent") {
+                coverChk_->setChecked(true);
+                backCoverChk_->setChecked(false);
+                plannerChk_->setChecked(false);
+            } else if (t.type == document::ProductType::Desk) {
                 coverChk_->setChecked(true);
                 backCoverChk_->setChecked(true);
                 plannerChk_->setChecked(false);
@@ -165,13 +167,41 @@ NewProjectDialog::NewProjectDialog(QWidget* parent) : QDialog(parent) {
             updateSummary();
         }
     };
+
+    auto populateList = [this, updateDesc]() {
+        QString cat = categoryCombo_->currentData().toString();
+        templateList_->clear();
+        for (size_t i = 0; i < templates_.size(); ++i) {
+            const auto& t = templates_[i];
+            bool match = (cat == "all") ||
+                         (cat == "wall" && (t.type == document::ProductType::Wall || t.type == document::ProductType::Dual)) ||
+                         (cat == "desk" && t.type == document::ProductType::Desk) ||
+                         (cat == "annual" && t.type == document::ProductType::Annual) ||
+                         (cat == "quarterly" && t.type == document::ProductType::Quarterly);
+            if (!match) continue;
+            QString dim = QString("%1 × %2 mm")
+                              .arg(document::umToMm(t.trimWidthUm), 0, 'f', 0)
+                              .arg(document::umToMm(t.trimHeightUm), 0, 'f', 0);
+            auto* item = new QListWidgetItem(
+                QIcon(renderTemplateThumbnail(t, 86, 68)),
+                QString("%1\n%2  •  %3 sheet(s)").arg(QString::fromStdString(t.name), dim).arg(t.defaultMonths)
+            );
+            item->setData(Qt::UserRole, static_cast<int>(i));
+            templateList_->addItem(item);
+        }
+        if (templateList_->count() > 0) templateList_->setCurrentRow(0);
+        updateDesc();
+    };
+
     connect(templateList_, &QListWidget::currentRowChanged, this, updateDesc);
-    updateDesc();
+    connect(categoryCombo_, QOverload<int>::of(&QComboBox::currentIndexChanged), this, populateList);
+    populateList();
 }
 
 QString NewProjectDialog::selectedTemplateId() const {
-    int idx = templateList_->currentRow();
-    if (idx < 0 || static_cast<size_t>(idx) >= templates_.size()) return "wall-monthly-a3-classic";
+    auto* cur = templateList_->currentItem();
+    int idx = cur ? cur->data(Qt::UserRole).toInt() : -1;
+    if (idx < 0 || static_cast<size_t>(idx) >= templates_.size()) return "wall-monthly-demy-placeholder";
     return QString::fromStdString(templates_[static_cast<size_t>(idx)].id);
 }
 QString NewProjectDialog::projectTitle() const { return titleEdit_->text(); }

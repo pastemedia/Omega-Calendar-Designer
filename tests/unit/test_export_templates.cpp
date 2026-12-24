@@ -21,9 +21,10 @@ std::string readFixture(const std::string& relPath) {
 }
 } // namespace
 
-OMEGA_TEST(TPL_all_16_templates_generate_valid_docs) {
+OMEGA_TEST(TPL_all_26_templates_generate_valid_docs) {
     auto templates = document::TemplateFactory::builtInTemplates();
-    CHECK(templates.size() == 16);
+    CHECK(templates.size() == 26);
+    auto cal = calendar::CalendarService::generate({2027, 1, 12}, {});
     for (const auto& t : templates) {
         auto doc = document::TemplateFactory::createDocument(t.id, t.name, 2027, 1, t.defaultMonths);
         CHECK(!doc.pages.empty());
@@ -34,6 +35,12 @@ OMEGA_TEST(TPL_all_16_templates_generate_valid_docs) {
             if (o.kind == document::ObjectKind::CalendarGrid) hasGrid = true;
         }
         CHECK(hasGrid);
+        std::string svg = export_engine::SvgExporter::exportPage(doc, 0, cal, {});
+        CHECK(svg.find("<svg") != std::string::npos);
+        export_engine::CmykPrepressReport rep;
+        std::string pdf = export_engine::CmykPdfWriter::exportDocumentBytes(doc, cal, {}, rep);
+        CHECK(rep.ok);
+        CHECK(!pdf.empty());
     }
 }
 
@@ -317,6 +324,129 @@ OMEGA_TEST(EXP_svg_embeds_base64_image_data_uri) {
     CHECK(svg.find("<image ") != std::string::npos);
     CHECK(svg.find("href=\"data:image/png;base64,iVBORw0KGgoAAAAN\"") != std::string::npos);
     CHECK(svg.find(">Image Placeholder<") == std::string::npos);
+}
+
+OMEGA_TEST(TPL_pdf_matched_layouts_structure_and_export) {
+    auto cal = calendar::CalendarService::generate({2027, 1, 12}, {});
+    auto findObj = [](const document::Page& p, const std::string& idSub) -> const document::DocObject* {
+        for (const auto& o : p.objects) {
+            if (o.id.find(idSub) != std::string::npos) return &o;
+        }
+        return nullptr;
+    };
+    auto countKind = [](const document::Page& p, document::ObjectKind k) {
+        int n = 0;
+        for (const auto& o : p.objects) if (o.kind == k) ++n;
+        return n;
+    };
+    auto checkAll12Months = [](const std::string& blob) {
+        static constexpr const char* kMonths[12] = {
+            "January","February","March","April","May","June",
+            "July","August","September","October","November","December"
+        };
+        for (const char* m : kMonths) CHECK(blob.find(m) != std::string::npos);
+    };
+
+    // 1. NPCCHH (wall-monthly-demy-placeholder): grid above advisory; p0 advisory+2 photos, p1 6 photos+objectives
+    auto npcc = document::TemplateFactory::createDocument("wall-monthly-demy-placeholder", "NPCCHH", 2027, 1, 12);
+    CHECK(npcc.pages.size() == 12);
+    const auto* nGrid0 = findObj(npcc.pages[0], "-grid");
+    const auto* nAdv0 = findObj(npcc.pages[0], "advisory-");
+    CHECK(nGrid0 != nullptr && nAdv0 != nullptr);
+    CHECK(nGrid0->bounds.y < nAdv0->bounds.y);
+    const auto* nObj1 = findObj(npcc.pages[1], "objectives-");
+    CHECK(nObj1 != nullptr);
+    int p1GalCount = 0;
+    for (const auto& o : npcc.pages[1].objects) {
+        if (o.kind == document::ObjectKind::Image && o.id.find("-gal-") != std::string::npos) ++p1GalCount;
+    }
+    CHECK(p1GalCount == 6);
+
+    // 2. DMU Desk (desk-8x6-tent): cover table right & photo left; month photo left & grid right + weekdayBg
+    document::PageConfig dmuCfg{12, true, false, false};
+    auto dmu = document::TemplateFactory::createDocumentWithConfig("desk-8x6-tent", "DMU", 2027, 1, dmuCfg);
+    CHECK(dmu.pages.size() == 13);
+    const auto* dCovHol = findObj(dmu.pages[0], "cover-holidays");
+    const auto* dCovPhoto = findObj(dmu.pages[0], "cover-photo");
+    CHECK(dCovHol != nullptr && dCovPhoto != nullptr && dCovHol->bounds.x > dCovPhoto->bounds.x);
+    const auto* dPhoto = findObj(dmu.pages[1], "-photo");
+    const auto* dGrid = findObj(dmu.pages[1], "-grid");
+    const auto* dLeg = findObj(dmu.pages[1], "legend-");
+    CHECK(dPhoto != nullptr && dGrid != nullptr && dLeg != nullptr);
+    CHECK(dGrid->bounds.x > dPhoto->bounds.x);
+    CHECK(dGrid->metadata.at("weekdayBg") == "#A3E635");
+    CHECK(dLeg->metadata.at("legendStyle") == "inline");
+
+    // 3. 4x3 Posters export all 12 months in SVG & CMYK PDF
+    for (const char* id : {"dc-fullbleed-hero-4x3", "dc-hospital-collage-4x3",
+                           "dc-coaching-group-4x3", "dc-college-club-poster", "demy-training-poster"}) {
+        auto doc = document::TemplateFactory::createDocument(id, id, 2027, 1, 1);
+        const auto* g = findObj(doc.pages[0], "annual-grid");
+        CHECK(g != nullptr);
+        CHECK(g->metadata.at("gridCols") == "4");
+        CHECK(g->metadata.at("gridRows") == "3");
+        std::string svg = export_engine::SvgExporter::exportPage(doc, 0, cal, {});
+        checkAll12Months(svg);
+        export_engine::CmykPrepressReport rep;
+        std::string pdf = export_engine::CmykPdfWriter::exportDocumentBytes(doc, cal, {}, rep);
+        CHECK(rep.ok);
+        checkAll12Months(pdf);
+    }
+
+    // 4. MPP Flanking 6+6 (odd/even)
+    auto mpp = document::TemplateFactory::createDocument("dc-flanking-center-panel", "MPP", 2027, 1, 1);
+    CHECK(countKind(mpp.pages[0], document::ObjectKind::CalendarGrid) == 2);
+    const auto* mOdd = findObj(mpp.pages[0], "grid-odd");
+    const auto* mEven = findObj(mpp.pages[0], "grid-even");
+    CHECK(mOdd != nullptr && mEven != nullptr);
+    CHECK(mOdd->metadata.at("monthStep") == "2" && mOdd->metadata.at("startMonthOffset") == "0");
+    CHECK(mEven->metadata.at("monthStep") == "2" && mEven->metadata.at("startMonthOffset") == "1");
+    checkAll12Months(export_engine::SvgExporter::exportPage(mpp, 0, cal, {}));
+    export_engine::CmykPrepressReport mppRep;
+    std::string mppPdf = export_engine::CmykPdfWriter::exportDocumentBytes(mpp, cal, {}, mppRep);
+    CHECK(mppRep.ok);
+    checkAll12Months(mppPdf);
+
+    // 5. Andro Split 2x3 + 2x3
+    auto andro = document::TemplateFactory::createDocument("demy-cultural-split-gallery", "Andro", 2027, 1, 1);
+    CHECK(countKind(andro.pages[0], document::ObjectKind::CalendarGrid) == 2);
+    const auto* aH1 = findObj(andro.pages[0], "grid-h1");
+    const auto* aH2 = findObj(andro.pages[0], "grid-h2");
+    CHECK(aH1 != nullptr && aH2 != nullptr);
+    CHECK(aH1->metadata.at("gridCols") == "2" && aH1->metadata.at("gridRows") == "3");
+    CHECK(aH2->metadata.at("startMonthOffset") == "6");
+
+    // 6. Divine Panthou 2x6
+    auto dp = document::TemplateFactory::createDocument("dc-spiritual-schedule-2x6", "Divine", 2027, 1, 1);
+    const auto* dpG = findObj(dp.pages[0], "annual-grid");
+    const auto* dpS = findObj(dp.pages[0], "thagi-thouram");
+    CHECK(dpG != nullptr && dpS != nullptr);
+    CHECK(dpS->bounds.x < dpG->bounds.x);
+    CHECK(dpG->metadata.at("gridCols") == "2" && dpG->metadata.at("gridRows") == "6");
+
+    // 7. Kha Manipur sidebar 3x4
+    auto km = document::TemplateFactory::createDocument("dc-college-sidebar-3x4", "KMC", 2027, 1, 1);
+    const auto* kmHol = findObj(km.pages[0], "cover-holidays");
+    const auto* kmG = findObj(km.pages[0], "annual-grid");
+    CHECK(kmHol != nullptr && kmG != nullptr && kmHol->bounds.x < kmG->bounds.x);
+
+    // 8. NET clinic circular doctor portrait + 3x4
+    auto net = document::TemplateFactory::createDocument("demy-clinic-profile-3x4", "NET", 2027, 1, 1);
+    const auto* netPort = findObj(net.pages[0], "portrait");
+    CHECK(netPort != nullptr && netPort->metadata.at("clipShape") == "circle");
+
+    // 9. Tall slim multi-sheet: Senapati 4x(1x3) & Beikul 3x(1x4)
+    auto sen = document::TemplateFactory::createDocument("slim-quarterly-bilingual", "Senapati", 2027, 1, 4);
+    CHECK(sen.pages.size() == 4);
+    const auto* senG = findObj(sen.pages[0], "stacked-grid");
+    CHECK(senG != nullptr && senG->metadata.at("gridCols") == "1" && senG->metadata.at("gridRows") == "3");
+
+    auto bei = document::TemplateFactory::createDocument("slim-3sheet-almanac", "Beikul", 2027, 1, 3);
+    CHECK(bei.pages.size() == 3);
+    const auto* beiG = findObj(bei.pages[0], "stacked-grid");
+    const auto* beiA = findObj(bei.pages[0], "almanac-");
+    CHECK(beiG != nullptr && beiA != nullptr && beiA->bounds.x < beiG->bounds.x);
+    CHECK(beiG->metadata.at("gridCols") == "1" && beiG->metadata.at("gridRows") == "4");
 }
 
 

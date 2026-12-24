@@ -271,66 +271,137 @@ inline QPixmap renderPageThumbnail(const document::Document& doc, size_t pageInd
                   std::max(1.2, document::umToMm(o->bounds.h) * scale));
         QColor fill(QString::fromStdString(export_engine::SvgExporter::colorToCssHex(o->fill)));
         switch (o->kind) {
-            case document::ObjectKind::Rect:
+            case document::ObjectKind::Rect: {
                 p.setPen(Qt::NoPen);
                 p.setBrush(fill);
-                p.drawRect(rr);
+                double rad = 0.0;
+                if (auto itR = o->metadata.find("cornerRadiusMm"); itR != o->metadata.end() && !itR->second.empty()) {
+                    try { rad = std::stod(itR->second) * scale; } catch (...) {}
+                }
+                if (rad > 0.3) p.drawRoundedRect(rr, rad, rad);
+                else p.drawRect(rr);
                 break;
+            }
             case document::ObjectKind::Ellipse:
                 p.setPen(Qt::NoPen);
                 p.setBrush(fill);
                 p.drawEllipse(rr);
                 break;
             case document::ObjectKind::Image: {
+                bool isCircle = false;
+                if (auto itC = o->metadata.find("clipShape"); itC != o->metadata.end() && itC->second == "circle") {
+                    isCircle = true;
+                }
                 bool drew = false;
                 auto it = doc.assets.find(o->assetPath);
                 if (!o->assetPath.empty() && it != doc.assets.end() && !it->second.empty()) {
                     static QHash<QString, QImage> thumbCache;
                     QString cacheKey = QString::fromStdString(o->assetPath) + "|" + QString::number(it->second.size());
                     auto cit = thumbCache.find(cacheKey);
+                    QImage src;
                     if (cit != thumbCache.end()) {
-                        p.drawImage(rr, cit.value());
-                        drew = true;
+                        src = cit.value();
                     } else {
                         QImage img;
                         if (img.loadFromData(reinterpret_cast<const uchar*>(it->second.data()),
                                              static_cast<int>(it->second.size()))) {
-                            QImage scaled = (img.width() > 160 || img.height() > 160)
-                                                ? img.scaled(160, 160, Qt::KeepAspectRatio, Qt::SmoothTransformation)
-                                                : img;
+                            src = (img.width() > 160 || img.height() > 160)
+                                      ? img.scaled(160, 160, Qt::KeepAspectRatio, Qt::SmoothTransformation)
+                                      : img;
                             if (thumbCache.size() >= 32) thumbCache.clear();
-                            thumbCache.insert(cacheKey, scaled);
-                            p.drawImage(rr, scaled);
-                            drew = true;
+                            thumbCache.insert(cacheKey, src);
                         }
+                    }
+                    if (!src.isNull()) {
+                        if (isCircle) {
+                            p.save();
+                            QPainterPath cp; cp.addEllipse(rr);
+                            p.setClipPath(cp);
+                            p.drawImage(rr, src);
+                            p.restore();
+                        } else {
+                            p.drawImage(rr, src);
+                        }
+                        drew = true;
                     }
                 }
                 if (!drew) {
                     p.setPen(QPen(QColor("#94a3b8"), 0.5));
                     p.setBrush(QColor("#cbd5e1"));
-                    p.drawRect(rr);
+                    if (isCircle) p.drawEllipse(rr);
+                    else p.drawRect(rr);
                 }
                 break;
             }
             case document::ObjectKind::CalendarGrid: {
-                double hdrH = std::max(2.5, rr.height() * 0.17);
-                p.setPen(Qt::NoPen);
-                p.setBrush(fill);
-                p.drawRect(QRectF(rr.left(), rr.top(), rr.width(), hdrH));
-                p.setBrush(QColor("#f8fafc"));
-                p.setPen(QPen(QColor("#cbd5e1"), 0.4));
-                p.drawRect(QRectF(rr.left(), rr.top() + hdrH, rr.width(), rr.height() - hdrH));
-                double cw = rr.width() / 7.0;
-                double ch = (rr.height() - hdrH) / 5.0;
-                for (int c = 1; c < 7; ++c) p.drawLine(QPointF(rr.left() + c * cw, rr.top() + hdrH), QPointF(rr.left() + c * cw, rr.bottom()));
-                for (int r = 1; r < 5; ++r) p.drawLine(QPointF(rr.left(), rr.top() + hdrH + r * ch), QPointF(rr.right(), rr.top() + hdrH + r * ch));
+                int mpp = 1, gCols = 0, gRows = 0;
+                if (auto itM = o->metadata.find("monthsPerPage"); itM != o->metadata.end() && !itM->second.empty()) {
+                    try { mpp = std::max(1, std::stoi(itM->second)); } catch (...) {}
+                }
+                if (auto itC = o->metadata.find("gridCols"); itC != o->metadata.end() && !itC->second.empty()) {
+                    try { gCols = std::max(0, std::stoi(itC->second)); } catch (...) {}
+                }
+                if (auto itR = o->metadata.find("gridRows"); itR != o->metadata.end() && !itR->second.empty()) {
+                    try { gRows = std::max(0, std::stoi(itR->second)); } catch (...) {}
+                }
+                if (gCols <= 0 || gRows <= 0) {
+                    if (mpp == 12) { gCols = (rr.width() > rr.height()) ? 4 : 3; gRows = (rr.width() > rr.height()) ? 3 : 4; }
+                    else if (mpp == 6) { gCols = (rr.width() > rr.height() * 1.1) ? 3 : (rr.width() > rr.height() * 0.65 ? 2 : 1); gRows = (mpp + gCols - 1) / gCols; }
+                    else if (mpp == 4) { gCols = (rr.width() > rr.height() * 0.75) ? 2 : 1; gRows = (mpp + gCols - 1) / gCols; }
+                    else { gCols = 1; gRows = mpp; }
+                }
+                if (mpp > 1) {
+                    double gap = 1.0;
+                    double tw = std::max(1.5, (rr.width() - gap * (gCols - 1)) / gCols);
+                    double th = std::max(1.5, (rr.height() - gap * (gRows - 1)) / gRows);
+                    for (int i = 0; i < mpp; ++i) {
+                        int r = i / gCols;
+                        int c = i % gCols;
+                        QRectF mr(rr.left() + c * (tw + gap), rr.top() + r * (th + gap), tw, th);
+                        double mh = std::max(1.2, th * 0.24);
+                        p.setPen(Qt::NoPen);
+                        p.setBrush(fill);
+                        p.drawRect(QRectF(mr.left(), mr.top(), mr.width(), mh));
+                        p.setBrush(QColor("#f8fafc"));
+                        p.setPen(QPen(QColor("#cbd5e1"), 0.25));
+                        p.drawRect(QRectF(mr.left(), mr.top() + mh, mr.width(), mr.height() - mh));
+                    }
+                } else {
+                    double hdrH = std::max(2.5, rr.height() * 0.17);
+                    p.setPen(Qt::NoPen);
+                    p.setBrush(fill);
+                    p.drawRect(QRectF(rr.left(), rr.top(), rr.width(), hdrH));
+                    p.setBrush(QColor("#f8fafc"));
+                    p.setPen(QPen(QColor("#cbd5e1"), 0.4));
+                    p.drawRect(QRectF(rr.left(), rr.top() + hdrH, rr.width(), rr.height() - hdrH));
+                    double cw = rr.width() / 7.0;
+                    double ch = (rr.height() - hdrH) / 5.0;
+                    for (int c = 1; c < 7; ++c) p.drawLine(QPointF(rr.left() + c * cw, rr.top() + hdrH), QPointF(rr.left() + c * cw, rr.bottom()));
+                    for (int r = 1; r < 5; ++r) p.drawLine(QPointF(rr.left(), rr.top() + hdrH + r * ch), QPointF(rr.right(), rr.top() + hdrH + r * ch));
+                }
                 break;
             }
-            case document::ObjectKind::Legend:
-                p.setPen(QPen(QColor("#cbd5e1"), 0.4));
-                p.setBrush(QColor("#eef2ff"));
-                p.drawRect(rr);
+            case document::ObjectKind::Legend: {
+                std::string ls;
+                if (auto itL = o->metadata.find("legendStyle"); itL != o->metadata.end()) ls = itL->second;
+                if (ls == "multicolumn") {
+                    p.setPen(Qt::NoPen);
+                    p.setBrush(fill);
+                    p.drawRect(rr);
+                } else if (ls == "advisory") {
+                    p.setPen(QPen(fill, 0.5));
+                    p.setBrush(QColor("#fefce8"));
+                    p.drawRect(rr);
+                    p.setPen(Qt::NoPen);
+                    p.setBrush(fill);
+                    p.drawRect(QRectF(rr.left(), rr.top(), rr.width(), std::max(1.5, rr.height() * 0.16)));
+                } else {
+                    p.setPen(QPen(QColor("#cbd5e1"), 0.4));
+                    p.setBrush(QColor("#eef2ff"));
+                    p.drawRect(rr);
+                }
                 break;
+            }
             case document::ObjectKind::Text:
             case document::ObjectKind::VariableText:
                 p.setPen(Qt::NoPen);
@@ -365,69 +436,17 @@ inline QPixmap renderPageThumbnail(const document::Document& doc, size_t pageInd
     return pm;
 }
 
-inline QPixmap renderTemplateThumbnail(const document::TemplateInfo& tpl, int maxW = 72, int maxH = 56) {
-    const int dpr = 2;
-    QPixmap pm(maxW * dpr, maxH * dpr);
-    pm.setDevicePixelRatio(dpr);
-    pm.fill(Qt::transparent);
+inline QPixmap renderTemplateThumbnail(const document::TemplateInfo& tpl, int maxW = 86, int maxH = 68) {
+    static QHash<QString, QPixmap> tplThumbCache;
+    QString key = QString::fromStdString(tpl.id) + "|" + QString::number(maxW) + "x" + QString::number(maxH);
+    auto it = tplThumbCache.find(key);
+    if (it != tplThumbCache.end()) return it.value();
 
-    double wMm = std::max(1.0, document::umToMm(tpl.trimWidthUm));
-    double hMm = std::max(1.0, document::umToMm(tpl.trimHeightUm));
-    double scale = std::min((maxW - 8.0) / wMm, (maxH - 8.0) / hMm);
-    double dw = wMm * scale;
-    double dh = hMm * scale;
-    double ox = (maxW - dw) * 0.5;
-    double oy = (maxH - dh) * 0.5;
-
-    QPainter p(&pm);
-    p.setRenderHint(QPainter::Antialiasing, true);
-
-    p.setPen(Qt::NoPen);
-    p.setBrush(QColor(0, 0, 0, 100));
-    p.drawRoundedRect(QRectF(ox + 1.5, oy + 2.0, dw, dh), 2, 2);
-    p.setBrush(Qt::white);
-    p.setPen(QPen(QColor("#64748b"), 0.8));
-    p.drawRect(QRectF(ox, oy, dw, dh));
-
-    // Authentic template accent color
-    QColor accent(tpl.accentHex.empty()
-                      ? ((tpl.type == document::ProductType::Desk)   ? "#0f766e"
-                         : (tpl.type == document::ProductType::Annual) ? "#7c3aed"
-                                                                       : "#1e3a8a")
-                      : QString::fromStdString(tpl.accentHex));
-    if (!accent.isValid()) accent = QColor("#1e3a8a");
-    // Top header band
-    double hdrH = std::max(3.5, dh * 0.14);
-    p.setPen(Qt::NoPen);
-    p.setBrush(accent);
-    p.drawRect(QRectF(ox, oy, dw, hdrH));
-
-    // Wire-O dots for desk or eyelet for wall
-    p.setBrush(QColor("#cbd5e1"));
-    if (tpl.type == document::ProductType::Desk) {
-        for (int i = 1; i <= 7; ++i) {
-            p.drawEllipse(QPointF(ox + dw * i / 8.0, oy + hdrH * 0.45), 1.0, 1.0);
-        }
-    } else {
-        p.drawEllipse(QPointF(ox + dw * 0.5, oy + hdrH * 0.5), 1.3, 1.3);
-    }
-
-    // Hero area
-    double heroY = oy + hdrH + 2.0;
-    double heroH = dh * 0.36;
-    p.setBrush(QColor("#dbeafe"));
-    p.drawRect(QRectF(ox + 2.0, heroY, dw - 4.0, heroH));
-
-    // Mini grid area
-    double gy = heroY + heroH + 2.0;
-    double gh = std::max(6.0, oy + dh - gy - 2.5);
-    p.setBrush(accent);
-    p.drawRect(QRectF(ox + 2.0, gy, dw - 4.0, std::max(2.5, gh * 0.2)));
-    p.setPen(QPen(QColor("#94a3b8"), 0.4));
-    p.setBrush(QColor("#f8fafc"));
-    p.drawRect(QRectF(ox + 2.0, gy + gh * 0.2, dw - 4.0, gh * 0.8));
-
-    p.end();
+    auto doc = document::TemplateFactory::createDocument(
+        tpl.id, tpl.name, 2027, 1, tpl.defaultMonths);
+    QPixmap pm = renderPageThumbnail(doc, 0, maxW, maxH);
+    if (tplThumbCache.size() >= 64) tplThumbCache.clear();
+    tplThumbCache.insert(key, pm);
     return pm;
 }
 

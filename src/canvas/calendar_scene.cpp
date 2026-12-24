@@ -186,11 +186,270 @@ CalendarScene::CalendarScene(QObject* parent) : QGraphicsScene(parent) {
     });
 }
 
+namespace {
+
+struct SceneGridStyle {
+    bool isMini = false;
+    bool monthBadge = false;
+    QString weekdayBg;
+    QString sunHeaderBg;
+};
+
+int sceneMetaInt(const document::DocObject& obj, const std::string& key, int fallback) {
+    auto it = obj.metadata.find(key);
+    if (it == obj.metadata.end() || it->second.empty()) return fallback;
+    try { return std::stoi(it->second); } catch (...) { return fallback; }
+}
+
+double sceneMetaDouble(const document::DocObject& obj, const std::string& key, double fallback) {
+    auto it = obj.metadata.find(key);
+    if (it == obj.metadata.end() || it->second.empty()) return fallback;
+    try { return std::stod(it->second); } catch (...) { return fallback; }
+}
+
+std::string sceneMetaStr(const document::DocObject& obj, const std::string& key, const std::string& fallback = "") {
+    auto it = obj.metadata.find(key);
+    return (it != obj.metadata.end() && !it->second.empty()) ? it->second : fallback;
+}
+
+void drawSingleMonthGrid(
+    QGraphicsItem* wrap,
+    double ox, double oy, double ow, double oh,
+    const calendar::MonthGrid& month,
+    const QColor& accent,
+    const CanvasRenderOptions& opts,
+    const SceneGridStyle& style
+) {
+    double headerH = style.isMini ? std::max(10.0, oh * 0.145) : std::max(18.0, oh * 0.14);
+    double dowH = style.isMini
+                      ? std::max(opts.bilingualWeekdays ? 10.5 : 8.0, oh * (opts.bilingualWeekdays ? 0.12 : 0.09))
+                      : std::max(opts.bilingualWeekdays ? 20.0 : 14.0, oh * (opts.bilingualWeekdays ? 0.12 : 0.09));
+    double bodyY = oy + headerH + dowH;
+    double bodyH = std::max(1.0, oh - headerH - dowH);
+    double weekColW = (opts.showIsoWeeks && !style.isMini) ? ow * 0.08 : 0.0;
+    double cellW = (ow - weekColW) / 7.0;
+    double cellH = bodyH / static_cast<double>(std::max(1, month.rows));
+
+    auto* hdr = new QGraphicsRectItem(ox, oy, ow, headerH, wrap);
+    hdr->setBrush(accent);
+    hdr->setPen(Qt::NoPen);
+
+    double badgeW = style.monthBadge ? std::max(headerH * 1.15, std::min(ow * 0.16, 40.0)) : 0.0;
+    if (style.monthBadge) {
+        auto* bRect = new QGraphicsRectItem(ox, oy, badgeW, headerH, wrap);
+        bRect->setBrush(QColor(0, 0, 0, 56));
+        bRect->setPen(Qt::NoPen);
+        auto* bLbl = new QGraphicsSimpleTextItem(QString("%1").arg(month.month, 2, 10, QChar('0')), wrap);
+        QFont bf = typography::TextShaper::makeBilingualFont("Noto Sans", std::max(6.5, headerH * 0.54), true);
+        bLbl->setFont(bf);
+        bLbl->setBrush(Qt::white);
+        bLbl->setPos(ox + (badgeW - bLbl->boundingRect().width()) * 0.5,
+                     oy + (headerH - bLbl->boundingRect().height()) * 0.5);
+    }
+
+    static constexpr const char* kMNames[12] = {
+        "January","February","March","April","May","June",
+        "July","August","September","October","November","December"
+    };
+    static constexpr const char* kMNamesBeng[12] = {
+        "জানুয়ারী","ফেব্রুয়ারী","মার্চ","এপ্রিল","মে","জুন",
+        "জুলাই","আগস্ট","সেপ্টেম্বর","অক্টোবর","নভেম্বর","ডিসেম্বর"
+    };
+    static constexpr const char* kMNamesMtei[12] = {
+        "ꯖꯥꯅꯨꯋꯥꯔꯤ","ꯐꯦꯕ꯭ꯔꯨꯋꯥꯔꯤ","ꯃꯥꯔ꯭ꯆ","ꯑꯦꯄ꯭ꯔꯤꯜ","ꯃꯦ","ꯖꯨꯟ",
+        "ꯖꯨꯂꯥꯏ","ꯑꯣꯒꯁ꯭ꯠ","ꯁꯦꯞꯇꯦꯝꯕꯔ","ꯑꯣꯛꯇꯣꯕꯔ","ꯅꯚꯦꯝꯕꯔ","ꯗꯤꯁꯦꯝꯕꯔ"
+    };
+    std::string mKey = "month." + std::to_string(month.month);
+    std::string mTxt = opts.primaryDict.lookup(
+        mKey, (month.month >= 1 && month.month <= 12) ? kMNames[month.month - 1] : "Month");
+    std::string yTxt = localization::formatInt(month.year, opts.numeralScript);
+    bool useMtei = (opts.secondaryWeekdayLocale == localization::LocaleId::MniMtei);
+
+    QString hdrMain = style.isMini ? QString::fromStdString(mTxt)
+                                   : QString::fromStdString(mTxt + " " + yTxt);
+    QFont mf = typography::TextShaper::makeBilingualFont("Noto Sans", std::max(style.isMini ? 7.0 : 11.0, headerH * 0.56), true);
+    auto* mLbl = new QGraphicsSimpleTextItem(hdrMain, wrap);
+    mLbl->setFont(mf);
+    mLbl->setBrush(Qt::white);
+    mLbl->setPos(ox + badgeW + (style.isMini ? 4.0 : 8.0),
+                 oy + (headerH - mLbl->boundingRect().height()) * 0.5);
+
+    if (opts.bilingualWeekdays && month.month >= 1 && month.month <= 12 && !style.isMini) {
+        QStringList lunarMonths;
+        if (opts.showThaban) {
+            for (const auto& cell : month.cells) {
+                if (cell.isContext || cell.thaban.empty()) continue;
+                const auto& te = cell.thaban[0];
+                QString lm = QString::fromStdString(
+                    useMtei ? (!te.lunarMonthMtei.empty() ? te.lunarMonthMtei : te.lunarMonthBeng)
+                            : (!te.lunarMonthBeng.empty() ? te.lunarMonthBeng : te.lunarMonthMtei));
+                if (!lm.isEmpty() && !lunarMonths.contains(lm)) lunarMonths.push_back(lm);
+            }
+        }
+        QString secMonth = QString::fromUtf8(useMtei ? kMNamesMtei[month.month - 1]
+                                                     : kMNamesBeng[month.month - 1]);
+        if (!lunarMonths.isEmpty()) secMonth += "  •  " + lunarMonths.join(" / ");
+        QFont sfBase = typography::TextShaper::makeBilingualFont(
+            useMtei ? "Noto Sans Meetei Mayek" : "Noto Sans Bengali",
+            std::max(8.0, headerH * 0.34), false);
+        double maxRightW = std::max(30.0, ow - badgeW - mLbl->boundingRect().width() - 26.0);
+        QFont sf = typography::TextShaper::fitFontToWidth(secMonth, sfBase, maxRightW, 7.0);
+        auto* secLbl = new QGraphicsSimpleTextItem(secMonth, wrap);
+        secLbl->setFont(sf);
+        secLbl->setBrush(QColor(255, 255, 255, 235));
+        secLbl->setPos(ox + ow - secLbl->boundingRect().width() - 10,
+                       oy + (headerH - secLbl->boundingRect().height()) * 0.5);
+    }
+
+    QColor wdBg = style.weekdayBg.isEmpty() ? QColor("#f1f5f9") : QColor(style.weekdayBg);
+    if (!wdBg.isValid()) wdBg = QColor("#f1f5f9");
+    auto* dBar = new QGraphicsRectItem(ox, oy + headerH, ow, dowH, wrap);
+    dBar->setBrush(wdBg);
+    dBar->setPen(Qt::NoPen);
+
+    bool hasSunBg = !style.sunHeaderBg.isEmpty();
+    QColor sunBg = hasSunBg ? QColor(style.sunHeaderBg) : QColor();
+    if (hasSunBg && !sunBg.isValid()) hasSunBg = false;
+
+    static constexpr const char* kWNames[7] = {"SUN","MON","TUE","WED","THU","FRI","SAT"};
+    static constexpr const char* kBengDow[7] = {
+        "নোংমাইজিং", "নিংথৌকাবা", "লৈপাকপোকপা", "য়ুমশকৈশা", "শগোলশেল", "ইরাই", "থাংজ"
+    };
+    static constexpr const char* kMteiDow[7] = {
+        "ꯅꯣꯡꯃꯥꯏꯖꯤꯡ", "ꯅꯤꯡꯊꯧꯀꯥꯕ", "ꯂꯩꯄꯥꯛꯄꯣꯛꯄ", "ꯌꯨꯝꯁꯀꯩꯁ", "ꯁꯒꯣꯜꯁꯦꯜ", "ꯏꯔꯥꯏ", "ꯊꯥꯡꯖ"
+    };
+    int startDow = static_cast<int>(month.firstWeekday);
+    for (int c = 0; c < 7; ++c) {
+        int wd = (startDow + c) % 7;
+        bool isSun = (wd == 0);
+        if (isSun && hasSunBg) {
+            auto* sr = new QGraphicsRectItem(ox + weekColW + c * cellW, oy + headerH, cellW, dowH, wrap);
+            sr->setBrush(sunBg);
+            sr->setPen(Qt::NoPen);
+        }
+        std::string wk = "weekday." + std::to_string(wd) + ".short";
+        QString wText = QString::fromStdString(opts.primaryDict.lookup(wk, kWNames[wd]));
+        QFont wf = typography::TextShaper::makeBilingualFont(
+            "Noto Sans", std::max(style.isMini ? 4.8 : 7.0, dowH * (opts.bilingualWeekdays ? 0.36 : 0.48)), true);
+        auto* wt = new QGraphicsSimpleTextItem(wText, wrap);
+        wt->setFont(wf);
+        wt->setBrush((isSun && hasSunBg) ? Qt::white : (isSun ? QColor("#c00000") : QColor("#1e293b")));
+        if (opts.bilingualWeekdays && !style.isMini) {
+            wt->setPos(ox + weekColW + c * cellW + (cellW - wt->boundingRect().width()) * 0.5,
+                       oy + headerH + (dowH * 0.48 - wt->boundingRect().height()) * 0.5);
+            QString sText = QString::fromUtf8(useMtei ? kMteiDow[wd] : kBengDow[wd]);
+            QFont sfBase = typography::TextShaper::makeBilingualFont(
+                useMtei ? "Noto Sans Meetei Mayek" : "Noto Sans Bengali",
+                std::max(6.0, std::min(dowH * 0.30, cellW * 0.16)), false);
+            QFont sf = typography::TextShaper::fitFontToWidth(sText, sfBase, std::max(10.0, cellW - 4.0), 5.5);
+            auto* st = new QGraphicsSimpleTextItem(sText, wrap);
+            st->setFont(sf);
+            st->setBrush((isSun && hasSunBg) ? Qt::white : (isSun ? QColor("#b91c1c") : QColor("#334155")));
+            st->setPos(ox + weekColW + c * cellW + (cellW - st->boundingRect().width()) * 0.5,
+                       oy + headerH + dowH * 0.48 + (dowH * 0.50 - st->boundingRect().height()) * 0.5);
+        } else {
+            wt->setPos(ox + weekColW + c * cellW + (cellW - wt->boundingRect().width()) * 0.5,
+                       oy + headerH + (dowH - wt->boundingRect().height()) * 0.5);
+        }
+    }
+
+    QPen cellPen(QColor("#cbd5e1"), style.isMini ? 0.4 : 0.6);
+    for (const auto& cell : month.cells) {
+        double cx = ox + weekColW + cell.col * cellW;
+        double cy = bodyY + cell.row * cellH;
+        int wd = calendar::weekdaySundayZero(cell.date);
+        bool isSun = (wd == 0);
+        bool hasHol = opts.showHolidays && !cell.holidays.empty() && !cell.isContext;
+
+        auto* cr = new QGraphicsRectItem(cx, cy, cellW, cellH, wrap);
+        cr->setPen(cellPen);
+        if (cell.isContext) cr->setBrush(QColor("#f8fafc"));
+        else if (hasHol) cr->setBrush(QColor("#fef2f2"));
+        else if (isSun) cr->setBrush(QColor("#fff7ed"));
+        else cr->setBrush(Qt::white);
+
+        std::string numStr = localization::formatInt(cell.date.day, opts.numeralScript);
+        auto* nt = new QGraphicsSimpleTextItem(QString::fromStdString(numStr), wrap);
+        QFont nf;
+        nf.setPixelSize(std::max(style.isMini ? 5 : 8,
+                                 static_cast<int>(std::min(cellH * (style.isMini ? 0.52 : 0.42),
+                                                           cellW * (style.isMini ? 0.40 : 0.34)))));
+        nf.setBold(!cell.isContext);
+        nt->setFont(nf);
+        nt->setBrush(cell.isContext ? QColor("#94a3b8")
+                                    : ((isSun || hasHol) ? QColor("#b91c1c") : QColor("#0f172a")));
+        if (style.isMini) {
+            nt->setPos(cx + (cellW - nt->boundingRect().width()) * 0.5,
+                       cy + (cellH - nt->boundingRect().height()) * 0.5);
+        } else {
+            nt->setPos(cx + 3, cy + 1);
+        }
+
+        if (opts.showThaban && !cell.thaban.empty() && !cell.isContext) {
+            const auto& te = cell.thaban[0];
+            if (!style.isMini) {
+                std::string tl;
+                if (opts.thabanScript == localization::LocaleId::MniMtei && !te.displayMtei.empty()) tl = te.displayMtei;
+                else if (opts.thabanScript == localization::LocaleId::MniBeng && !te.displayBeng.empty()) tl = te.displayBeng;
+                else tl = !te.rawLabel.empty() ? te.rawLabel : (!te.displayMtei.empty() ? te.displayMtei : te.displayBeng);
+
+                auto* tt = new QGraphicsSimpleTextItem(QString::fromStdString(tl), wrap);
+                QFont tf("Noto Sans Meetei Mayek");
+                if (opts.thabanScript == localization::LocaleId::MniBeng) tf.setFamily("Noto Sans Bengali");
+                else if (opts.thabanScript == localization::LocaleId::En) tf.setFamily("Sans Serif");
+                tf.setPixelSize(std::max(6, static_cast<int>(cellH * 0.145)));
+                tt->setFont(tf);
+                tt->setBrush(QColor("#475569"));
+                double yOff = hasHol ? (cellH - tt->boundingRect().height() - 10) : (cellH - tt->boundingRect().height() - 1);
+                tt->setPos(cx + cellW - tt->boundingRect().width() - 2, cy + yOff);
+            }
+            if (!te.phase.empty()) {
+                bool isFull = te.phase.find("Purnima") != std::string::npos || te.phase.find("Full") != std::string::npos;
+                bool isNew = te.phase.find("Thashi") != std::string::npos || te.phase.find("New") != std::string::npos;
+                bool isEkadashi = te.phase.find("Ekadashi") != std::string::npos;
+                double dSize = style.isMini ? std::min(4.2, cellH * 0.22) : 6.5;
+                if (isFull || isNew) {
+                    auto* md = new QGraphicsEllipseItem(cx + cellW - dSize - 2.0, cy + 2.0, dSize, dSize, wrap);
+                    md->setBrush(isNew ? QColor("#0f172a") : QColor("#ffffff"));
+                    md->setPen(QPen(QColor("#0f172a"), style.isMini ? 0.5 : 0.9));
+                } else if (isEkadashi) {
+                    QPainterPath cp;
+                    double ex = cx + cellW - (style.isMini ? 4.2 : 7.0);
+                    double ey = cy + (style.isMini ? 4.2 : 7.5);
+                    double ew = style.isMini ? 2.4 : 4.0;
+                    cp.moveTo(ex - ew, ey);
+                    cp.quadTo(ex, ey - ew * 1.1, ex + ew, ey);
+                    cp.quadTo(ex, ey - ew * 0.35, ex - ew, ey);
+                    cp.closeSubpath();
+                    auto* ek = new QGraphicsPathItem(cp, wrap);
+                    ek->setBrush(QColor("#0f766e"));
+                    ek->setPen(Qt::NoPen);
+                }
+            }
+        }
+        if (hasHol && !style.isMini) {
+            std::string hName = !cell.holidays[0].nameEn.empty()
+                                    ? cell.holidays[0].nameEn
+                                    : cell.holidays[0].nameHi;
+            auto* ht = new QGraphicsSimpleTextItem(QString::fromStdString(hName).left(14), wrap);
+            QFont hf; hf.setPixelSize(std::max(6, static_cast<int>(cellH * 0.14))); hf.setBold(true);
+            ht->setFont(hf);
+            ht->setBrush(QColor(cell.holidays[0].color.empty()
+                                    ? "#c00000"
+                                    : QString::fromStdString(cell.holidays[0].color)));
+            ht->setPos(cx + 2, cy + cellH - ht->boundingRect().height() - 1);
+        }
+    }
+}
+
+} // namespace
+
 void CalendarScene::renderPage(
     const document::Document& doc,
     size_t pageIndex,
     const calendar::MonthGrid* month,
-    const CanvasRenderOptions& opts
+    const CanvasRenderOptions& opts,
+    const calendar::CalendarModel* fullCalendar
 ) {
     rebuilding_ = true;
     clear();
@@ -353,11 +612,21 @@ void CalendarScene::renderPage(
 
         switch (obj->kind) {
             case document::ObjectKind::Rect: {
-                auto* r = new QGraphicsRectItem(0, 0, ow, oh, wrap);
-                r->setBrush(toQColor(obj->fill));
-                r->setPen(obj->stroke ? QPen(toQColor(*obj->stroke),
-                                             std::max(0.8, document::umToMm(obj->strokeWidthUm) * kPxPerMm))
-                                      : Qt::NoPen);
+                double radPx = sceneMetaDouble(*obj, "cornerRadiusMm", 0.0) * kPxPerMm;
+                QPen rPen = obj->stroke ? QPen(toQColor(*obj->stroke),
+                                               std::max(0.8, document::umToMm(obj->strokeWidthUm) * kPxPerMm))
+                                        : Qt::NoPen;
+                if (radPx > 0.5) {
+                    QPainterPath rp;
+                    rp.addRoundedRect(0, 0, ow, oh, radPx, radPx);
+                    auto* pItem = new QGraphicsPathItem(rp, wrap);
+                    pItem->setBrush(toQColor(obj->fill));
+                    pItem->setPen(rPen);
+                } else {
+                    auto* r = new QGraphicsRectItem(0, 0, ow, oh, wrap);
+                    r->setBrush(toQColor(obj->fill));
+                    r->setPen(rPen);
+                }
                 break;
             }
             case document::ObjectKind::Ellipse: {
@@ -433,11 +702,12 @@ void CalendarScene::renderPage(
 
                     int tw = std::max(1, static_cast<int>(ow));
                     int th = std::max(1, static_cast<int>(oh));
-                    QString cacheKey = QString("%1|%2x%3|%4,%5,%6,%7|%8,%9,%10|%11:%12")
+                    QString cacheKey = QString("%1|%2x%3|%4,%5,%6,%7|%8,%9,%10|%11:%12|%13")
                         .arg(QString::fromStdString(obj->assetPath)).arg(tw).arg(th)
                         .arg(cL).arg(cT).arg(cR).arg(cB)
                         .arg(rawBright).arg(contrast).arg(gray ? 1 : 0)
-                        .arg(QString::fromStdString(gMode)).arg(gStr);
+                        .arg(QString::fromStdString(gMode)).arg(gStr)
+                        .arg(QString::fromStdString(metaStr("clipShape", "rect")));
 
                     auto cached = imageCache_.find(cacheKey);
                     if (cached != imageCache_.end()) {
@@ -532,6 +802,21 @@ void CalendarScene::renderPage(
                                 mp.end();
                             }
 
+                            // 5. Optional circular clip mask
+                            bool isCircleClip = (metaStr("clipShape", "") == "circle");
+                            if (isCircleClip) {
+                                QImage masked(img.size(), QImage::Format_ARGB32);
+                                masked.fill(Qt::transparent);
+                                QPainter cp(&masked);
+                                cp.setRenderHint(QPainter::Antialiasing, true);
+                                QPainterPath path;
+                                path.addEllipse(masked.rect());
+                                cp.setClipPath(path);
+                                cp.drawImage(0, 0, img);
+                                cp.end();
+                                img = masked;
+                            }
+
                             QPixmap pm = QPixmap::fromImage(img);
                             if (imageCache_.size() >= 64) imageCache_.clear();
                             imageCache_.insert(cacheKey, pm);
@@ -543,13 +828,20 @@ void CalendarScene::renderPage(
                 }
                 imageHasAsset_.insert(idStr, drewImg);
                 if (!drewImg) {
-                    auto* ph = new QGraphicsRectItem(0, 0, ow, oh, wrap);
-                    ph->setBrush(QColor("#e2e8f0"));
-                    ph->setPen(QPen(QColor("#94a3b8"), 1.0, Qt::DashLine));
-                    auto* lbl = new QGraphicsTextItem(
+                    bool isCirclePh = (metaStr("clipShape", "") == "circle");
+                    if (isCirclePh) {
+                        auto* ph = new QGraphicsEllipseItem(0, 0, ow, oh, wrap);
+                        ph->setBrush(QColor("#e2e8f0"));
+                        ph->setPen(QPen(QColor("#94a3b8"), 1.0, Qt::DashLine));
+                    } else {
+                        auto* ph = new QGraphicsRectItem(0, 0, ow, oh, wrap);
+                        ph->setBrush(QColor("#e2e8f0"));
+                        ph->setPen(QPen(QColor("#94a3b8"), 1.0, Qt::DashLine));
+                    }
+                    auto* lbl = new QGraphicsSimpleTextItem(
                         QString::fromStdString(obj->name.empty() ? "Drop / Insert Image" : obj->name), wrap);
-                    lbl->setDefaultTextColor(QColor("#64748b"));
-                    QFont f; f.setPixelSize(std::clamp(static_cast<int>(oh * 0.08), 11, 20));
+                    lbl->setBrush(QColor("#64748b"));
+                    QFont f; f.setPixelSize(std::clamp(static_cast<int>(std::min(oh * 0.14, ow * 0.11)), 7, 16));
                     lbl->setFont(f);
                     lbl->setPos((ow - lbl->boundingRect().width()) / 2.0,
                                 (oh - lbl->boundingRect().height()) / 2.0);
@@ -557,217 +849,206 @@ void CalendarScene::renderPage(
                 break;
             }
             case document::ObjectKind::CalendarGrid: {
-                if (!month) break;
                 QColor accent = toQColor(obj->fill);
-                double headerH = std::max(18.0, oh * 0.14);
-                double dowH = std::max(opts.bilingualWeekdays ? 20.0 : 14.0,
-                                       oh * (opts.bilingualWeekdays ? 0.12 : 0.09));
-                double bodyY = headerH + dowH;
-                double bodyH = oh - bodyY;
-                double weekColW = opts.showIsoWeeks ? ow * 0.08 : 0.0;
-                double cellW = (ow - weekColW) / 7.0;
-                double cellH = bodyH / static_cast<double>(std::max(1, month->rows));
+                int mpp = sceneMetaInt(*obj, "monthsPerPage", 1);
+                int gCols = sceneMetaInt(*obj, "gridCols", 0);
+                int gRows = sceneMetaInt(*obj, "gridRows", 0);
+                int step = std::max(1, sceneMetaInt(*obj, "monthStep", 1));
+                bool hasStartOffset = (obj->metadata.find("startMonthOffset") != obj->metadata.end() &&
+                                       !obj->metadata.at("startMonthOffset").empty());
+                int startIdx = hasStartOffset
+                                   ? sceneMetaInt(*obj, "startMonthOffset", 0)
+                                   : (sceneMetaInt(*obj, "sheetIndex", static_cast<int>(pageIndex)) * mpp);
 
-                auto* hdr = new QGraphicsRectItem(0, 0, ow, headerH, wrap);
-                hdr->setBrush(accent);
-                hdr->setPen(Qt::NoPen);
+                SceneGridStyle gStyle;
+                gStyle.monthBadge = (sceneMetaStr(*obj, "monthBadge", "0") == "1");
+                gStyle.weekdayBg = QString::fromStdString(sceneMetaStr(*obj, "weekdayBg"));
+                gStyle.sunHeaderBg = QString::fromStdString(sceneMetaStr(*obj, "sunHeaderBg"));
 
-                static constexpr const char* kMNames[12] = {
-                    "January","February","March","April","May","June",
-                    "July","August","September","October","November","December"
-                };
-                static constexpr const char* kMNamesBeng[12] = {
-                    "জানুয়ারী","ফেব্রুয়ারী","মার্চ","এপ্রিল","মে","জুন",
-                    "জুলাই","আগস্ট","সেপ্টেম্বর","অক্টোবর","নভেম্বর","ডিসেম্বর"
-                };
-                static constexpr const char* kMNamesMtei[12] = {
-                    "ꯖꯥꯅꯨꯋꯥꯔꯤ","ꯐꯦꯕ꯭ꯔꯨꯋꯥꯔꯤ","ꯃꯥꯔ꯭ꯆ","ꯑꯦꯄ꯭ꯔꯤꯜ","ꯃꯦ","ꯖꯨꯟ",
-                    "ꯖꯨꯂꯥꯏ","ꯑꯣꯒꯁ꯭ꯠ","ꯁꯦꯞꯇꯦꯝꯕꯔ","ꯑꯣꯛꯇꯣꯕꯔ","ꯅꯚꯦꯝꯕꯔ","ꯗꯤꯁꯦꯝꯕꯔ"
-                };
-                std::string mKey = "month." + std::to_string(month->month);
-                std::string mTxt = opts.primaryDict.lookup(
-                    mKey, (month->month >= 1 && month->month <= 12) ? kMNames[month->month - 1] : "Month");
-                std::string yTxt = localization::formatInt(month->year, opts.numeralScript);
-                bool useMtei = (opts.secondaryWeekdayLocale == localization::LocaleId::MniMtei);
-
-                // Collect unique lunar month names from Thaban entries for the authentic header subtitle
-                QStringList lunarMonths;
-                if (opts.showThaban) {
-                    for (const auto& cell : month->cells) {
-                        if (cell.isContext || cell.thaban.empty()) continue;
-                        const auto& te = cell.thaban[0];
-                        QString lm = QString::fromStdString(
-                            useMtei ? (!te.lunarMonthMtei.empty() ? te.lunarMonthMtei : te.lunarMonthBeng)
-                                    : (!te.lunarMonthBeng.empty() ? te.lunarMonthBeng : te.lunarMonthMtei));
-                        if (!lm.isEmpty() && !lunarMonths.contains(lm)) lunarMonths.push_back(lm);
+                if ((mpp > 1 || hasStartOffset) && fullCalendar && !fullCalendar->months.empty()) {
+                    if (gCols <= 0 || gRows <= 0) {
+                        if (mpp == 12) { gCols = (ow > oh) ? 4 : 3; gRows = (ow > oh) ? 3 : 4; }
+                        else if (mpp == 6) { gCols = (ow > oh * 1.1) ? 3 : (ow > oh * 0.65 ? 2 : 1); gRows = (mpp + gCols - 1) / gCols; }
+                        else if (mpp == 4) { gCols = (ow > oh * 0.75) ? 2 : 1; gRows = (mpp + gCols - 1) / gCols; }
+                        else { gCols = 1; gRows = mpp; }
                     }
-                }
-
-                QFont mf = typography::TextShaper::makeBilingualFont("Noto Sans", std::max(11.0, headerH * 0.56), true);
-                auto* mLbl = new QGraphicsTextItem(QString::fromStdString(mTxt + " " + yTxt), wrap);
-                mLbl->setFont(mf);
-                mLbl->setDefaultTextColor(Qt::white);
-                mLbl->setPos(8, typography::TextShaper::opticalTopOffset(mf, headerH));
-
-                if (opts.bilingualWeekdays && month->month >= 1 && month->month <= 12) {
-                    QString secMonth = QString::fromUtf8(useMtei ? kMNamesMtei[month->month - 1]
-                                                                 : kMNamesBeng[month->month - 1]);
-                    if (!lunarMonths.isEmpty()) {
-                        secMonth += "  •  " + lunarMonths.join(" / ");
+                    double gap = (mpp >= 6) ? 6.0 : 8.5;
+                    double cellW = (ow - gap * (gCols - 1)) / gCols;
+                    double cellH = (oh - gap * (gRows - 1)) / gRows;
+                    gStyle.isMini = (mpp >= 4 || cellW < 220.0 || cellH < 150.0);
+                    for (int i = 0; i < mpp; ++i) {
+                        int idx = startIdx + i * step;
+                        if (idx < 0 || static_cast<size_t>(idx) >= fullCalendar->months.size()) break;
+                        int r = i / gCols;
+                        int c = i % gCols;
+                        drawSingleMonthGrid(wrap, c * (cellW + gap), r * (cellH + gap),
+                                            cellW, cellH, fullCalendar->months[static_cast<size_t>(idx)],
+                                            accent, opts, gStyle);
                     }
-                    QFont sfBase = typography::TextShaper::makeBilingualFont(
-                        useMtei ? "Noto Sans Meetei Mayek" : "Noto Sans Bengali",
-                        std::max(8.0, headerH * 0.34), false);
-                    double maxRightW = std::max(30.0, ow - mLbl->boundingRect().width() - 26.0);
-                    QFont sf = typography::TextShaper::fitFontToWidth(secMonth, sfBase, maxRightW, 7.0);
-                    auto* secLbl = new QGraphicsTextItem(secMonth, wrap);
-                    secLbl->setFont(sf);
-                    secLbl->setDefaultTextColor(QColor(255, 255, 255, 235));
-                    secLbl->setPos(ow - secLbl->boundingRect().width() - 10,
-                                   typography::TextShaper::opticalTopOffset(sf, headerH));
-                }
-
-                auto* dBar = new QGraphicsRectItem(0, headerH, ow, dowH, wrap);
-                dBar->setBrush(QColor("#f1f5f9"));
-                dBar->setPen(Qt::NoPen);
-
-                static constexpr const char* kWNames[7] = {"SUN","MON","TUE","WED","THU","FRI","SAT"};
-                static constexpr const char* kBengDow[7] = {
-                    "নোংমাইজিং", "নিংথৌকাবা", "লৈপাকপোকপা", "য়ুমশকৈশা", "শগোলশেল", "ইরাই", "থাংজ"
-                };
-                static constexpr const char* kMteiDow[7] = {
-                    "ꯅꯣꯡꯃꯥꯏꯖꯤꯡ", "ꯅꯤꯡꯊꯧꯀꯥꯕ", "ꯂꯩꯄꯥꯛꯄꯣꯛꯄ", "ꯌꯨꯝꯁꯀꯩꯁ", "ꯁꯒꯣꯜꯁꯦꯜ", "ꯏꯔꯥꯏ", "ꯊꯥꯡꯖ"
-                };
-                int startDow = static_cast<int>(month->firstWeekday);
-                for (int c = 0; c < 7; ++c) {
-                    int wd = (startDow + c) % 7;
-                    std::string wk = "weekday." + std::to_string(wd) + ".short";
-                    QString wText = QString::fromStdString(opts.primaryDict.lookup(wk, kWNames[wd]));
-                    QFont wf = typography::TextShaper::makeBilingualFont(
-                        "Noto Sans", std::max(7.0, dowH * (opts.bilingualWeekdays ? 0.36 : 0.48)), true);
-                    auto* wt = new QGraphicsTextItem(wText, wrap);
-                    wt->setFont(wf);
-                    wt->setDefaultTextColor(wd == 0 ? QColor("#c00000") : QColor("#1e293b"));
-                    if (opts.bilingualWeekdays) {
-                        wt->setPos(weekColW + c * cellW + (cellW - wt->boundingRect().width()) / 2.0,
-                                   headerH + typography::TextShaper::opticalTopOffset(wf, dowH * 0.48));
-                        QString sText = QString::fromUtf8(useMtei ? kMteiDow[wd] : kBengDow[wd]);
-                        QFont sfBase = typography::TextShaper::makeBilingualFont(
-                            useMtei ? "Noto Sans Meetei Mayek" : "Noto Sans Bengali",
-                            std::max(6.0, std::min(dowH * 0.30, cellW * 0.16)), false);
-                        QFont sf = typography::TextShaper::fitFontToWidth(sText, sfBase, std::max(10.0, cellW - 4.0), 5.5);
-                        auto* st = new QGraphicsTextItem(sText, wrap);
-                        st->setFont(sf);
-                        st->setDefaultTextColor(wd == 0 ? QColor("#b91c1c") : QColor("#334155"));
-                        st->setPos(weekColW + c * cellW + (cellW - st->boundingRect().width()) / 2.0,
-                                   headerH + dowH * 0.46 + typography::TextShaper::opticalTopOffset(sf, dowH * 0.52));
-                    } else {
-                        wt->setPos(weekColW + c * cellW + (cellW - wt->boundingRect().width()) / 2.0,
-                                   headerH + typography::TextShaper::opticalTopOffset(wf, dowH));
-                    }
-                }
-
-                for (const auto& cell : month->cells) {
-                    double cx = weekColW + cell.col * cellW;
-                    double cy = bodyY + cell.row * cellH;
-                    int wd = calendar::weekdaySundayZero(cell.date);
-                    bool isSun = (wd == 0);
-                    bool hasHol = opts.showHolidays && !cell.holidays.empty() && !cell.isContext;
-
-                    auto* cr = new QGraphicsRectItem(cx, cy, cellW, cellH, wrap);
-                    cr->setPen(QPen(QColor("#cbd5e1"), 0.6));
-                    if (cell.isContext) cr->setBrush(QColor("#f8fafc"));
-                    else if (hasHol) cr->setBrush(QColor("#fef2f2"));
-                    else if (isSun) cr->setBrush(QColor("#fff7ed"));
-                    else cr->setBrush(Qt::white);
-
-                    std::string numStr = localization::formatInt(cell.date.day, opts.numeralScript);
-                    auto* nt = new QGraphicsTextItem(QString::fromStdString(numStr), wrap);
-                    QFont nf;
-                    nf.setPixelSize(std::max(8, static_cast<int>(std::min(cellH * 0.42, cellW * 0.34))));
-                    nf.setBold(!cell.isContext);
-                    nt->setFont(nf);
-                    nt->setDefaultTextColor(cell.isContext ? QColor("#94a3b8")
-                                                           : ((isSun || hasHol) ? QColor("#b91c1c") : QColor("#0f172a")));
-                    nt->setPos(cx + 3, cy + 1);
-
-                    if (opts.showThaban && !cell.thaban.empty() && !cell.isContext) {
-                        const auto& te = cell.thaban[0];
-                        std::string tl;
-                        if (opts.thabanScript == localization::LocaleId::MniMtei && !te.displayMtei.empty()) tl = te.displayMtei;
-                        else if (opts.thabanScript == localization::LocaleId::MniBeng && !te.displayBeng.empty()) tl = te.displayBeng;
-                        else tl = !te.rawLabel.empty() ? te.rawLabel : (!te.displayMtei.empty() ? te.displayMtei : te.displayBeng);
-
-                        auto* tt = new QGraphicsTextItem(QString::fromStdString(tl), wrap);
-                        QFont tf("Noto Sans Meetei Mayek");
-                        if (opts.thabanScript == localization::LocaleId::MniBeng) tf.setFamily("Noto Sans Bengali");
-                        else if (opts.thabanScript == localization::LocaleId::En) tf.setFamily("Sans Serif");
-                        tf.setPixelSize(std::max(6, static_cast<int>(cellH * 0.145)));
-                        tt->setFont(tf);
-                        tt->setDefaultTextColor(QColor("#475569"));
-                        double yOff = hasHol ? (cellH - tt->boundingRect().height() - 10) : (cellH - tt->boundingRect().height() - 1);
-                        tt->setPos(cx + cellW - tt->boundingRect().width() - 2, cy + yOff);
-
-                        if (!te.phase.empty()) {
-                            bool isFull = te.phase.find("Purnima") != std::string::npos || te.phase.find("Full") != std::string::npos;
-                            bool isNew = te.phase.find("Thashi") != std::string::npos || te.phase.find("New") != std::string::npos;
-                            bool isEkadashi = te.phase.find("Ekadashi") != std::string::npos;
-                            if (isFull || isNew) {
-                                auto* md = new QGraphicsEllipseItem(cx + cellW - 9, cy + 4, 6.5, 6.5, wrap);
-                                md->setBrush(isNew ? QColor("#0f172a") : QColor("#ffffff"));
-                                md->setPen(QPen(QColor("#0f172a"), 0.9));
-                            } else if (isEkadashi) {
-                                QPainterPath cp;
-                                double ex = cx + cellW - 7.0;
-                                double ey = cy + 7.5;
-                                cp.moveTo(ex - 4.0, ey);
-                                cp.quadTo(ex, ey - 4.5, ex + 4.0, ey);
-                                cp.quadTo(ex, ey - 1.3, ex - 4.0, ey);
-                                cp.closeSubpath();
-                                auto* ek = new QGraphicsPathItem(cp, wrap);
-                                ek->setBrush(QColor("#0f766e"));
-                                ek->setPen(Qt::NoPen);
-                            }
-                        }
-                    }
-                    if (hasHol) {
-                        std::string hName = !cell.holidays[0].nameEn.empty()
-                                                ? cell.holidays[0].nameEn
-                                                : cell.holidays[0].nameHi;
-                        auto* ht = new QGraphicsTextItem(QString::fromStdString(hName).left(14), wrap);
-                        QFont hf; hf.setPixelSize(std::max(6, static_cast<int>(cellH * 0.14))); hf.setBold(true);
-                        ht->setFont(hf);
-                        ht->setDefaultTextColor(QColor(cell.holidays[0].color.empty()
-                                                           ? "#c00000"
-                                                           : QString::fromStdString(cell.holidays[0].color)));
-                        ht->setPos(cx + 2, cy + cellH - ht->boundingRect().height() - 1);
-                    }
+                } else if (month) {
+                    drawSingleMonthGrid(wrap, 0, 0, ow, oh, *month, accent, opts, gStyle);
                 }
                 break;
             }
             case document::ObjectKind::Legend: {
-                auto* box = new QGraphicsRectItem(0, 0, ow, oh, wrap);
-                box->setBrush(QColor("#f8fafc"));
-                box->setPen(QPen(QColor("#cbd5e1"), 0.8));
-                auto* title = new QGraphicsTextItem("HOLIDAYS & EVENTS", wrap);
-                QFont tf; tf.setPixelSize(9); tf.setBold(true);
-                title->setFont(tf);
-                title->setDefaultTextColor(QColor("#334155"));
-                title->setPos(6, 3);
-                if (month) {
-                    double ly = 19;
-                    for (const auto& cell : month->cells) {
-                        if (cell.isContext || cell.holidays.empty()) continue;
-                        for (const auto& hEntry : cell.holidays) {
-                            if (ly > oh - 12) break;
-                            auto* line = new QGraphicsTextItem(
-                                QString("%1 — %2").arg(cell.date.day).arg(QString::fromStdString(hEntry.nameEn)),
-                                wrap);
-                            QFont lf; lf.setPixelSize(8);
-                            line->setFont(lf);
-                            line->setDefaultTextColor(QColor("#1e293b"));
-                            line->setPos(8, ly);
-                            ly += 11;
+                std::string lStyle = sceneMetaStr(*obj, "legendStyle");
+                if (lStyle.empty() && obj->id == "cover-holidays") lStyle = "table";
+                QColor accent = toQColor(obj->fill);
+                if (accent == Qt::white || accent == Qt::black) accent = QColor("#1e3a8a");
+
+                if (lStyle == "inline") {
+                    auto* box = new QGraphicsRectItem(0, 0, ow, oh, wrap);
+                    box->setBrush(QColor("#f8fafc"));
+                    box->setPen(QPen(QColor("#cbd5e1"), 0.7));
+                    QString strip;
+                    if (month) {
+                        for (const auto& cell : month->cells) {
+                            if (cell.isContext || cell.holidays.empty()) continue;
+                            for (const auto& hEntry : cell.holidays) {
+                                if (!strip.isEmpty()) strip += "   ";
+                                strip += QString("■ %1 %2").arg(cell.date.day).arg(QString::fromStdString(hEntry.nameEn));
+                            }
+                        }
+                    }
+                    if (strip.isEmpty()) strip = "No public holidays this month";
+                    auto* st = new QGraphicsSimpleTextItem(strip.left(95), wrap);
+                    QFont sf; sf.setPixelSize(std::clamp(static_cast<int>(oh * 0.40), 7, 13)); sf.setBold(true);
+                    st->setFont(sf);
+                    st->setBrush(QColor("#991b1b"));
+                    st->setPos(6, (oh - st->boundingRect().height()) * 0.5);
+                } else if (lStyle == "advisory") {
+                    auto* box = new QGraphicsRectItem(0, 0, ow, oh, wrap);
+                    box->setBrush(QColor("#fefce8"));
+                    box->setPen(QPen(accent, 1.2));
+                    double pillH = std::clamp(oh * 0.14, 14.0, 24.0);
+                    auto* pill = new QGraphicsRectItem(0, 0, ow, pillH, wrap);
+                    pill->setBrush(accent);
+                    pill->setPen(Qt::NoPen);
+                    auto* title = new QGraphicsSimpleTextItem(QString::fromStdString(obj->name), wrap);
+                    QFont tf; tf.setPixelSize(std::clamp(static_cast<int>(pillH * 0.50), 8, 13)); tf.setBold(true);
+                    title->setFont(tf);
+                    title->setBrush(Qt::white);
+                    title->setPos(7, (pillH - title->boundingRect().height()) * 0.5);
+
+                    QStringList lines = QString::fromStdString(obj->text).split('\n', Qt::SkipEmptyParts);
+                    double availH = std::max(10.0, oh - pillH - 6.0);
+                    double rowStep = std::clamp(availH / std::max<int>(1, lines.size() + 1), 9.0, 20.0);
+                    QFont lf; lf.setPixelSize(std::clamp(static_cast<int>(rowStep * 0.50), 7, 12));
+                    double ly = pillH + 5.0;
+                    for (const auto& ln : lines) {
+                        if (ly > oh - 8.0) break;
+                        auto* li = new QGraphicsSimpleTextItem("◆ " + ln.trimmed(), wrap);
+                        li->setFont(lf);
+                        li->setBrush(QColor("#1e293b"));
+                        li->setPos(8, ly);
+                        ly += rowStep;
+                    }
+                } else if (lStyle == "multicolumn") {
+                    auto* box = new QGraphicsRectItem(0, 0, ow, oh, wrap);
+                    box->setBrush(accent);
+                    box->setPen(Qt::NoPen);
+                    double hdrH = std::clamp(oh * 0.16, 12.0, 20.0);
+                    auto* title = new QGraphicsSimpleTextItem(QString::fromStdString(obj->name), wrap);
+                    QFont tf; tf.setPixelSize(std::clamp(static_cast<int>(hdrH * 0.54), 8, 13)); tf.setBold(true);
+                    title->setFont(tf);
+                    title->setBrush(Qt::white);
+                    title->setPos(8, (hdrH - title->boundingRect().height()) * 0.5);
+
+                    const calendar::CalendarModel* srcCal = fullCalendar;
+                    QStringList entries;
+                    if (srcCal) {
+                        for (const auto& m : srcCal->months) {
+                            for (const auto& cell : m.cells) {
+                                if (cell.isContext || cell.holidays.empty()) continue;
+                                for (const auto& hEntry : cell.holidays) {
+                                    entries.push_back(QString("%1/%2 %3")
+                                                          .arg(cell.date.day).arg(m.month)
+                                                          .arg(QString::fromStdString(hEntry.nameEn).left(20)));
+                                }
+                            }
+                        }
+                    }
+                    int cols = (ow > 650.0) ? 4 : ((ow > 360.0) ? 3 : 2);
+                    double colW = (ow - 16.0) / cols;
+                    double bodyH = std::max(10.0, oh - hdrH - 6.0);
+                    int perCol = std::max(1, static_cast<int>((entries.size() + cols - 1) / cols));
+                    double rowStep = std::clamp(bodyH / perCol, 7.5, 13.0);
+                    QFont lf; lf.setPixelSize(std::clamp(static_cast<int>(rowStep * 0.68), 6, 10));
+                    for (int idx = 0; idx < entries.size(); ++idx) {
+                        int c = idx / perCol;
+                        int r = idx % perCol;
+                        if (c >= cols) break;
+                        double ey = hdrH + 4.0 + r * rowStep;
+                        if (ey > oh - 6.0) continue;
+                        auto* li = new QGraphicsSimpleTextItem(entries[idx], wrap);
+                        li->setFont(lf);
+                        li->setBrush(QColor("#f8fafc"));
+                        li->setPos(8.0 + c * colW, ey);
+                    }
+                } else if (lStyle == "table") {
+                    auto* box = new QGraphicsRectItem(0, 0, ow, oh, wrap);
+                    box->setBrush(QColor("#f8fafc"));
+                    box->setPen(QPen(QColor("#cbd5e1"), 0.8));
+                    auto* hdr = new QGraphicsRectItem(0, 0, ow, 18.0, wrap);
+                    hdr->setBrush(accent);
+                    hdr->setPen(Qt::NoPen);
+                    auto* title = new QGraphicsSimpleTextItem("PUBLIC HOLIDAYS & FESTIVALS", wrap);
+                    QFont tf; tf.setPixelSize(9); tf.setBold(true);
+                    title->setFont(tf);
+                    title->setBrush(Qt::white);
+                    title->setPos(8, 3);
+                    double ly = 23.0;
+                    int sl = 1;
+                    if (fullCalendar) {
+                        for (const auto& m : fullCalendar->months) {
+                            for (const auto& cell : m.cells) {
+                                if (cell.isContext || cell.holidays.empty()) continue;
+                                for (const auto& hEntry : cell.holidays) {
+                                    if (ly > oh - 11.0) break;
+                                    if (sl % 2 == 0) {
+                                        auto* stripe = new QGraphicsRectItem(2, ly - 1, ow - 4, 10.5, wrap);
+                                        stripe->setBrush(QColor("#eef2ff"));
+                                        stripe->setPen(Qt::NoPen);
+                                    }
+                                    QString rowTxt = QString("%1. %2  (%3/%4)")
+                                                         .arg(sl)
+                                                         .arg(QString::fromStdString(hEntry.nameEn).left(26))
+                                                         .arg(cell.date.day).arg(m.month);
+                                    auto* line = new QGraphicsSimpleTextItem(rowTxt, wrap);
+                                    QFont lf; lf.setPixelSize(8);
+                                    line->setFont(lf);
+                                    line->setBrush(QColor("#0f172a"));
+                                    line->setPos(7, ly);
+                                    ly += 10.5;
+                                    ++sl;
+                                }
+                            }
+                        }
+                    }
+                } else {
+                    auto* box = new QGraphicsRectItem(0, 0, ow, oh, wrap);
+                    box->setBrush(QColor("#f8fafc"));
+                    box->setPen(QPen(QColor("#cbd5e1"), 0.8));
+                    auto* title = new QGraphicsSimpleTextItem("HOLIDAYS & EVENTS", wrap);
+                    QFont tf; tf.setPixelSize(9); tf.setBold(true);
+                    title->setFont(tf);
+                    title->setBrush(QColor("#334155"));
+                    title->setPos(6, 3);
+                    if (month) {
+                        double ly = 19;
+                        for (const auto& cell : month->cells) {
+                            if (cell.isContext || cell.holidays.empty()) continue;
+                            for (const auto& hEntry : cell.holidays) {
+                                if (ly > oh - 12) break;
+                                auto* line = new QGraphicsSimpleTextItem(
+                                    QString("%1 — %2").arg(cell.date.day).arg(QString::fromStdString(hEntry.nameEn)),
+                                    wrap);
+                                QFont lf; lf.setPixelSize(8);
+                                line->setFont(lf);
+                                line->setBrush(QColor("#1e293b"));
+                                line->setPos(8, ly);
+                                ly += 11;
+                            }
                         }
                     }
                 }

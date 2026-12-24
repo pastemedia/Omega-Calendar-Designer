@@ -62,7 +62,8 @@ public:
         const document::Document& doc,
         size_t pageIndex,
         const calendar::MonthGrid* month,
-        const CanvasRenderOptions& opts
+        const CanvasRenderOptions& opts,
+        const calendar::CalendarModel* fullCalendar = nullptr
     );
 
     void renderMonthPreview(const document::PageBoxes& boxes, const calendar::MonthGrid& month);

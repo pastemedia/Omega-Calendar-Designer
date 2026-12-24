@@ -152,18 +152,61 @@ void drawCropAndRegMarks(std::ostringstream& oss, double ox, double oy, double t
     }
 }
 
+struct GridStyle {
+    bool monthBadge = false;
+    std::string weekdayBg;
+    std::string sunHeaderBg;
+    bool isMini = false;
+};
+
+int parseMetaInt(const document::DocObject& obj, const std::string& key, int fallback) {
+    auto it = obj.metadata.find(key);
+    if (it == obj.metadata.end() || it->second.empty()) return fallback;
+    try { return std::stoi(it->second); } catch (...) { return fallback; }
+}
+
+double parseMetaDouble(const document::DocObject& obj, const std::string& key, double fallback) {
+    auto it = obj.metadata.find(key);
+    if (it == obj.metadata.end() || it->second.empty()) return fallback;
+    try { return std::stod(it->second); } catch (...) { return fallback; }
+}
+
+std::string parseMetaStr(const document::DocObject& obj, const std::string& key, const std::string& fallback = "") {
+    auto it = obj.metadata.find(key);
+    return (it != obj.metadata.end() && !it->second.empty()) ? it->second : fallback;
+}
+
+std::vector<std::string> splitLines(const std::string& text) {
+    std::vector<std::string> lines;
+    std::string cur;
+    for (char c : text) {
+        if (c == '\r') continue;
+        if (c == '\n') {
+            lines.push_back(cur);
+            cur.clear();
+        } else {
+            cur.push_back(c);
+        }
+    }
+    if (!cur.empty() || lines.empty()) lines.push_back(cur);
+    return lines;
+}
+
 void drawCalendarGridSvg(
     std::ostringstream& oss,
     double gx, double gy, double gw, double gh,
     const calendar::MonthGrid& month,
     const SvgExportOptions& opts,
-    const document::Color& accentColor
+    const document::Color& accentColor,
+    const GridStyle& style = {}
 ) {
     std::string accentHex = SvgExporter::colorToCssHex(accentColor);
-    double headerH = std::max(7.0, gh * 0.14);
-    double dowH = std::max(opts.bilingualWeekdays ? 7.5 : 5.0, gh * (opts.bilingualWeekdays ? 0.12 : 0.09));
+    double headerH = style.isMini ? std::max(3.6, gh * 0.145) : std::max(7.0, gh * 0.14);
+    double dowH = style.isMini
+                      ? std::max(opts.bilingualWeekdays ? 4.0 : 2.8, gh * (opts.bilingualWeekdays ? 0.115 : 0.09))
+                      : std::max(opts.bilingualWeekdays ? 7.5 : 5.0, gh * (opts.bilingualWeekdays ? 0.12 : 0.09));
     double bodyY = gy + headerH + dowH;
-    double bodyH = gh - headerH - dowH;
+    double bodyH = std::max(1.0, gh - headerH - dowH);
 
     static constexpr const char* kMNamesBeng[12] = {
         "জানুয়ারী","ফেব্রুয়ারী","মার্চ","এপ্রিল","মে","জুন",
@@ -179,12 +222,23 @@ void drawCalendarGridSvg(
     std::string yrLabel = localization::formatInt(month.year, opts.numeralScript);
 
     // Header band
+    double badgeW = style.monthBadge ? std::max(headerH * 1.15, std::min(gw * 0.16, 18.0)) : 0.0;
     oss << "    <rect x=\"" << gx << "\" y=\"" << gy << "\" width=\"" << gw << "\" height=\"" << headerH
-        << "\" fill=\"" << accentHex << "\" rx=\"1.2\"/>\n";
-    oss << "    <text x=\"" << (gx + 4.0) << "\" y=\"" << (gy + headerH * 0.68)
-        << "\" font-family=\"Noto Sans, sans-serif\" font-size=\"" << (headerH * 0.56)
-        << "\" font-weight=\"700\" fill=\"#FFFFFF\">" << xmlEscape(mLabel + " " + yrLabel) << "</text>\n";
-    if (opts.bilingualWeekdays && month.month >= 1 && month.month <= 12) {
+        << "\" fill=\"" << accentHex << "\" rx=\"" << (style.isMini ? 0.6 : 1.2) << "\"/>\n";
+    if (style.monthBadge) {
+        oss << "    <rect x=\"" << gx << "\" y=\"" << gy << "\" width=\"" << badgeW << "\" height=\"" << headerH
+            << "\" fill=\"#000000\" fill-opacity=\"0.22\" rx=\"" << (style.isMini ? 0.6 : 1.2) << "\"/>\n";
+        std::string numBadge = (month.month < 10 ? "0" : "") + std::to_string(month.month);
+        oss << "    <text x=\"" << (gx + badgeW * 0.5) << "\" y=\"" << (gy + headerH * 0.70)
+            << "\" text-anchor=\"middle\" font-family=\"Noto Sans, sans-serif\" font-size=\"" << (headerH * 0.54)
+            << "\" font-weight=\"700\" fill=\"#FFFFFF\">" << numBadge << "</text>\n";
+    }
+    double titlePad = style.isMini ? 2.0 : 4.0;
+    std::string mainHdrText = style.isMini ? mLabel : (mLabel + " " + yrLabel);
+    oss << "    <text x=\"" << (gx + badgeW + titlePad) << "\" y=\"" << (gy + headerH * 0.69)
+        << "\" font-family=\"Noto Sans, sans-serif\" font-size=\"" << (headerH * (style.isMini ? 0.58 : 0.56))
+        << "\" font-weight=\"700\" fill=\"#FFFFFF\">" << xmlEscape(mainHdrText) << "</text>\n";
+    if (opts.bilingualWeekdays && month.month >= 1 && month.month <= 12 && !style.isMini) {
         std::string secLabel = useMteiHeader ? kMNamesMtei[month.month - 1] : kMNamesBeng[month.month - 1];
         if (opts.showThaban) {
             std::string lunarSub;
@@ -207,10 +261,40 @@ void drawCalendarGridSvg(
                               : "Noto Sans Bengali, Noto Sans, sans-serif")
             << "\" font-size=\"" << (headerH * 0.36)
             << "\" fill=\"#FFFFFF\" opacity=\"0.92\">" << xmlEscape(secLabel) << "</text>\n";
+    } else if (style.isMini && (opts.bilingualWeekdays || opts.showThaban)) {
+        std::string secLabel;
+        if (opts.bilingualWeekdays && month.month >= 1 && month.month <= 12) {
+            secLabel = useMteiHeader ? kMNamesMtei[month.month - 1] : kMNamesBeng[month.month - 1];
+        }
+        if (opts.showThaban) {
+            std::string lunarSub;
+            for (const auto& cell : month.cells) {
+                if (cell.isContext || cell.thaban.empty()) continue;
+                const auto& te = cell.thaban[0];
+                std::string lm = useMteiHeader
+                                     ? (!te.lunarMonthMtei.empty() ? te.lunarMonthMtei : te.lunarMonthBeng)
+                                     : (!te.lunarMonthBeng.empty() ? te.lunarMonthBeng : te.lunarMonthMtei);
+                if (!lm.empty() && lunarSub.find(lm) == std::string::npos) {
+                    if (!lunarSub.empty()) lunarSub += "–";
+                    lunarSub += lm;
+                }
+            }
+            if (!lunarSub.empty()) {
+                if (!secLabel.empty()) secLabel += " • ";
+                secLabel += lunarSub;
+            }
+        }
+        if (!secLabel.empty()) {
+            oss << "    <text x=\"" << (gx + gw - 1.8) << "\" y=\"" << (gy + headerH * 0.68)
+                << "\" text-anchor=\"end\" font-family=\""
+                << (useMteiHeader ? "Noto Sans Meetei Mayek, sans-serif" : "Noto Sans Bengali, sans-serif")
+                << "\" font-size=\"" << std::max(1.35, headerH * 0.31)
+                << "\" fill=\"#FFFFFF\" opacity=\"0.92\">" << xmlEscape(secLabel) << "</text>\n";
+        }
     }
 
     // Weekday strip (bilingual: English + Manipuri Bengali/Meitei Mayek)
-    double weekColW = opts.showIsoWeeks ? gw * 0.08 : 0.0;
+    double weekColW = (opts.showIsoWeeks && !style.isMini) ? gw * 0.08 : 0.0;
     double cellW = (gw - weekColW) / 7.0;
     double cellH = bodyH / static_cast<double>(std::max(1, month.rows));
     int startDow = static_cast<int>(month.firstWeekday);
@@ -222,9 +306,19 @@ void drawCalendarGridSvg(
         "ꯅꯣꯡꯃꯥꯏꯖꯤꯡ", "ꯅꯤꯡꯊꯧꯀꯥꯕ", "ꯂꯩꯄꯥꯛꯄꯣꯛꯄ", "ꯌꯨꯝꯁꯀꯩꯁ", "ꯁꯒꯣꯜꯁꯦꯜ", "ꯏꯔꯥꯏ", "ꯊꯥꯡꯖ"
     };
 
+    std::string wdBg = style.weekdayBg.empty() ? "#F1F5F9" : style.weekdayBg;
     oss << "    <rect x=\"" << gx << "\" y=\"" << (gy + headerH) << "\" width=\"" << gw
-        << "\" height=\"" << dowH << "\" fill=\"#F1F5F9\"/>\n";
-    if (opts.showIsoWeeks) {
+        << "\" height=\"" << dowH << "\" fill=\"" << xmlEscape(wdBg) << "\"/>\n";
+    if (!style.sunHeaderBg.empty()) {
+        for (int c = 0; c < 7; ++c) {
+            if (((startDow + c) % 7) == 0) {
+                oss << "    <rect x=\"" << (gx + weekColW + c * cellW) << "\" y=\"" << (gy + headerH)
+                    << "\" width=\"" << cellW << "\" height=\"" << dowH
+                    << "\" fill=\"" << xmlEscape(style.sunHeaderBg) << "\"/>\n";
+            }
+        }
+    }
+    if (opts.showIsoWeeks && !style.isMini) {
         oss << "    <text x=\"" << (gx + weekColW / 2.0) << "\" y=\"" << (gy + headerH + dowH * 0.62)
             << "\" text-anchor=\"middle\" font-family=\"sans-serif\" font-size=\"" << (dowH * 0.34)
             << "\" font-weight=\"700\" fill=\"#64748B\">WK</text>\n";
@@ -234,12 +328,14 @@ void drawCalendarGridSvg(
         std::string wKey = "weekday." + std::to_string(wd) + ".short";
         std::string wLabel = opts.primaryDict.lookup(wKey, weekdayShortFallback(wd));
         bool isSun = (wd == 0);
+        std::string wColor = (isSun && !style.sunHeaderBg.empty()) ? "#FFFFFF" : (isSun ? "#C00000" : "#1E293B");
+        std::string sColor = (isSun && !style.sunHeaderBg.empty()) ? "#FFFFFF" : (isSun ? "#B91C1C" : "#334155");
         double cxMid = gx + weekColW + c * cellW + cellW / 2.0;
         if (opts.bilingualWeekdays) {
             oss << "    <text x=\"" << cxMid
                 << "\" y=\"" << (gy + headerH + dowH * 0.44)
                 << "\" text-anchor=\"middle\" font-family=\"sans-serif\" font-size=\"" << (dowH * 0.36)
-                << "\" font-weight=\"700\" fill=\"" << (isSun ? "#C00000" : "#1E293B") << "\">"
+                << "\" font-weight=\"700\" fill=\"" << wColor << "\">"
                 << xmlEscape(wLabel) << "</text>\n";
             bool useMtei = (opts.secondaryWeekdayLocale == localization::LocaleId::MniMtei);
             oss << "    <text x=\"" << cxMid
@@ -247,20 +343,20 @@ void drawCalendarGridSvg(
                 << "\" text-anchor=\"middle\" font-family=\""
                 << (useMtei ? "Noto Sans Meetei Mayek, sans-serif" : "Noto Sans Bengali, sans-serif")
                 << "\" font-size=\"" << std::min(dowH * 0.30, cellW * 0.145)
-                << "\" fill=\"" << (isSun ? "#B91C1C" : "#334155") << "\">"
+                << "\" fill=\"" << sColor << "\">"
                 << xmlEscape(useMtei ? kMteiDow[wd] : kBengDow[wd]) << "</text>\n";
         } else {
             oss << "    <text x=\"" << cxMid
                 << "\" y=\"" << (gy + headerH + dowH * 0.68)
                 << "\" text-anchor=\"middle\" font-family=\"sans-serif\" font-size=\"" << (dowH * 0.48)
-                << "\" font-weight=\"700\" fill=\"" << (isSun ? "#C00000" : "#1E293B") << "\">"
+                << "\" font-weight=\"700\" fill=\"" << wColor << "\">"
                 << xmlEscape(wLabel) << "</text>\n";
         }
     }
 
     // Cells
-    for (int r = 0; r < month.rows; ++r) {
-        if (opts.showIsoWeeks) {
+    if (opts.showIsoWeeks && !style.isMini) {
+        for (int r = 0; r < month.rows; ++r) {
             for (const auto& cell : month.cells) {
                 if (cell.row == r && cell.col == 0 && cell.isoWeek.has_value()) {
                     oss << "    <rect x=\"" << gx << "\" y=\"" << (bodyY + r * cellH)
@@ -275,6 +371,7 @@ void drawCalendarGridSvg(
         }
     }
 
+    double strokeW = style.isMini ? 0.14 : 0.2;
     for (const auto& cell : month.cells) {
         double cx = gx + weekColW + cell.col * cellW;
         double cy = bodyY + cell.row * cellH;
@@ -288,52 +385,58 @@ void drawCalendarGridSvg(
         else if (isSun) bg = "#FFF7ED";
 
         oss << "    <rect x=\"" << cx << "\" y=\"" << cy << "\" width=\"" << cellW << "\" height=\"" << cellH
-            << "\" fill=\"" << bg << "\" stroke=\"#CBD5E1\" stroke-width=\"0.2\"/>\n";
+            << "\" fill=\"" << bg << "\" stroke=\"#CBD5E1\" stroke-width=\"" << strokeW << "\"/>\n";
 
         std::string numStr = localization::formatInt(cell.date.day, opts.numeralScript);
         std::string numColor = cell.isContext ? "#94A3B8" : ((isSun || hasHol) ? "#B91C1C" : "#0F172A");
-        double numSize = std::min(cellH * 0.42, cellW * 0.34);
-        oss << "    <text x=\"" << (cx + cellW * 0.12) << "\" y=\"" << (cy + numSize * 1.15)
-            << "\" font-family=\"sans-serif\" font-size=\"" << numSize
+        double numSize = std::min(cellH * (style.isMini ? 0.48 : 0.42), cellW * (style.isMini ? 0.36 : 0.34));
+        oss << "    <text x=\"" << (cx + (style.isMini ? cellW * 0.5 : cellW * 0.12))
+            << "\" y=\"" << (cy + (style.isMini ? cellH * 0.56 : numSize * 1.15))
+            << (style.isMini ? "\" text-anchor=\"middle\"" : "\"")
+            << " font-family=\"sans-serif\" font-size=\"" << numSize
             << "\" font-weight=\"" << (cell.isContext ? "400" : "700")
             << "\" fill=\"" << numColor << "\">" << xmlEscape(numStr) << "</text>\n";
 
         if (opts.showThaban && !cell.thaban.empty() && !cell.isContext) {
             const auto& te = cell.thaban[0];
-            std::string tLabel;
-            if (opts.thabanScript == localization::LocaleId::MniMtei && !te.displayMtei.empty()) tLabel = te.displayMtei;
-            else if (opts.thabanScript == localization::LocaleId::MniBeng && !te.displayBeng.empty()) tLabel = te.displayBeng;
-            else tLabel = !te.rawLabel.empty() ? te.rawLabel : (!te.displayMtei.empty() ? te.displayMtei : te.displayBeng);
+            if (!style.isMini || cellW >= 12.0) {
+                std::string tLabel;
+                if (opts.thabanScript == localization::LocaleId::MniMtei && !te.displayMtei.empty()) tLabel = te.displayMtei;
+                else if (opts.thabanScript == localization::LocaleId::MniBeng && !te.displayBeng.empty()) tLabel = te.displayBeng;
+                else tLabel = !te.rawLabel.empty() ? te.rawLabel : (!te.displayMtei.empty() ? te.displayMtei : te.displayBeng);
 
-            double tSize = std::max(1.35, std::min(cellH * 0.125, cellW * 0.11));
-            std::string tFont = (opts.thabanScript == localization::LocaleId::MniMtei)
-                                    ? "Noto Sans Meetei Mayek, sans-serif"
-                                    : (opts.thabanScript == localization::LocaleId::MniBeng
-                                           ? "Noto Sans Bengali, sans-serif"
-                                           : "sans-serif");
-            std::string ty = hasHol ? std::to_string(cy + cellH - 3.6) : std::to_string(cy + cellH - 1.5);
-            oss << "    <text x=\"" << (cx + cellW - 1.0) << "\" y=\"" << ty
-                << "\" text-anchor=\"end\" font-family=\"" << tFont << "\" font-size=\"" << tSize
-                << "\" fill=\"#475569\">" << xmlEscape(tLabel) << "</text>\n";
+                double tSize = std::max(style.isMini ? 0.95 : 1.35, std::min(cellH * 0.14, cellW * 0.12));
+                std::string tFont = (opts.thabanScript == localization::LocaleId::MniMtei)
+                                        ? "Noto Sans Meetei Mayek, sans-serif"
+                                        : (opts.thabanScript == localization::LocaleId::MniBeng
+                                               ? "Noto Sans Bengali, sans-serif"
+                                               : "sans-serif");
+                double ty = (!style.isMini && hasHol) ? (cy + cellH - 3.6) : (cy + cellH - (style.isMini ? 0.7 : 1.5));
+                oss << "    <text x=\"" << (cx + cellW - (style.isMini ? 0.6 : 1.0)) << "\" y=\"" << ty
+                    << "\" text-anchor=\"end\" font-family=\"" << tFont << "\" font-size=\"" << tSize
+                    << "\" fill=\"#475569\">" << xmlEscape(tLabel) << "</text>\n";
+            }
             if (!te.phase.empty()) {
                 bool isFull = te.phase.find("Purnima") != std::string::npos || te.phase.find("Full") != std::string::npos;
                 bool isNew = te.phase.find("Thashi") != std::string::npos || te.phase.find("New") != std::string::npos;
                 bool isEkadashi = te.phase.find("Ekadashi") != std::string::npos;
+                double mr = style.isMini ? std::min(0.95, cellH * 0.11) : 1.35;
                 if (isFull || isNew) {
-                    oss << "    <circle cx=\"" << (cx + cellW - 2.6) << "\" cy=\"" << (cy + 2.7)
-                        << "\" r=\"1.35\" fill=\"" << (isNew ? "#0F172A" : "#FFFFFF")
-                        << "\" stroke=\"#0F172A\" stroke-width=\"0.28\"/>\n";
+                    oss << "    <circle cx=\"" << (cx + cellW - mr - 0.8) << "\" cy=\"" << (cy + mr + 0.8)
+                        << "\" r=\"" << mr << "\" fill=\"" << (isNew ? "#0F172A" : "#FFFFFF")
+                        << "\" stroke=\"#0F172A\" stroke-width=\"" << (style.isMini ? 0.18 : 0.28) << "\"/>\n";
                 } else if (isEkadashi) {
-                    double ex = cx + cellW - 3.2;
-                    double ey = cy + 2.9;
-                    oss << "    <path d=\"M " << (ex - 1.8) << " " << ey
-                        << " Q " << ex << " " << (ey - 2.0) << " " << (ex + 1.8) << " " << ey
-                        << " Q " << ex << " " << (ey - 0.6) << " " << (ex - 1.8) << " " << ey
+                    double ex = cx + cellW - (style.isMini ? 1.8 : 3.2);
+                    double ey = cy + (style.isMini ? 1.8 : 2.9);
+                    double ew = style.isMini ? 1.0 : 1.8;
+                    oss << "    <path d=\"M " << (ex - ew) << " " << ey
+                        << " Q " << ex << " " << (ey - ew * 1.1) << " " << (ex + ew) << " " << ey
+                        << " Q " << ex << " " << (ey - ew * 0.35) << " " << (ex - ew) << " " << ey
                         << " Z\" fill=\"#0F766E\"/>\n";
                 }
             }
         }
-        if (hasHol) {
+        if (hasHol && !style.isMini) {
             std::string holTitle = !cell.holidays[0].nameEn.empty()
                                        ? cell.holidays[0].nameEn
                                        : (!cell.holidays[0].nameMniMtei.empty() ? cell.holidays[0].nameMniMtei : cell.holidays[0].nameHi);
@@ -348,64 +451,52 @@ void drawCalendarGridSvg(
     }
 }
 
-void drawAnnual12MonthGridSvg(
-    std::ostringstream& oss,
-    double gx, double gy, double gw, double gh,
-    const calendar::CalendarModel& calendar,
-    const SvgExportOptions& opts,
-    const document::Color& accentColor
-) {
-    int cols = 3;
-    int rows = 4;
-    double gap = 3.5;
-    double cellW = (gw - gap * (cols - 1)) / cols;
-    double cellH = (gh - gap * (rows - 1)) / rows;
-    int count = static_cast<int>(std::min<size_t>(12, calendar.months.size()));
-    for (int i = 0; i < count; ++i) {
-        int r = i / cols;
-        int c = i % cols;
-        double mx = gx + c * (cellW + gap);
-        double my = gy + r * (cellH + gap);
-        SvgExportOptions miniOpts = opts;
-        miniOpts.showIsoWeeks = false;
-        miniOpts.showThaban = false;
-        drawCalendarGridSvg(oss, mx, my, cellW, cellH, calendar.months[static_cast<size_t>(i)], miniOpts, accentColor);
-    }
-}
-
-void drawStackedMonthsSvg(
+void drawMultiMonthGridSvg(
     std::ostringstream& oss,
     double gx, double gy, double gw, double gh,
     const calendar::CalendarModel& calendar,
     int startMonthIdx,
+    int monthStep,
     int monthCount,
+    int cols,
+    int rows,
     const SvgExportOptions& opts,
-    const document::Color& accentColor
+    const document::Color& accentColor,
+    const GridStyle& style
 ) {
-    if (monthCount <= 0) return;
-    int cols = 1;
-    int rows = monthCount;
-    if (monthCount == 6) {
-        cols = (gw > gh) ? 3 : 2;
-        rows = (gw > gh) ? 2 : 3;
-    } else if (monthCount == 4 && gw > gh * 0.75) {
-        cols = 2;
-        rows = 2;
-    } else if (monthCount == 2 && gw > gh * 1.1) {
-        cols = 2;
-        rows = 1;
+    if (monthCount <= 0 || calendar.months.empty()) return;
+    if (cols <= 0 || rows <= 0) {
+        if (monthCount == 12) {
+            cols = (gw > gh) ? 4 : 3;
+            rows = (gw > gh) ? 3 : 4;
+        } else if (monthCount == 6) {
+            cols = (gw > gh * 1.1) ? 3 : (gw > gh * 0.65 ? 2 : 1);
+            rows = (monthCount + cols - 1) / cols;
+        } else if (monthCount == 4) {
+            cols = (gw > gh * 0.75) ? 2 : 1;
+            rows = (monthCount + cols - 1) / cols;
+        } else if (monthCount == 2) {
+            cols = (gw > gh * 1.1) ? 2 : 1;
+            rows = (monthCount + cols - 1) / cols;
+        } else {
+            cols = 1;
+            rows = monthCount;
+        }
     }
-    double gap = 3.5;
+    int step = std::max(1, monthStep);
+    double gap = (monthCount >= 6) ? 2.5 : 3.5;
     double cellW = (gw - gap * (cols - 1)) / cols;
     double cellH = (gh - gap * (rows - 1)) / rows;
+    GridStyle subStyle = style;
+    subStyle.isMini = (monthCount >= 4 || cellW < 95.0 || cellH < 62.0);
     for (int i = 0; i < monthCount; ++i) {
-        size_t idx = static_cast<size_t>(startMonthIdx + i);
-        if (idx >= calendar.months.size()) break;
+        int idx = startMonthIdx + i * step;
+        if (idx < 0 || static_cast<size_t>(idx) >= calendar.months.size()) break;
         int r = i / cols;
         int c = i % cols;
         double mx = gx + c * (cellW + gap);
         double my = gy + r * (cellH + gap);
-        drawCalendarGridSvg(oss, mx, my, cellW, cellH, calendar.months[idx], opts, accentColor);
+        drawCalendarGridSvg(oss, mx, my, cellW, cellH, calendar.months[static_cast<size_t>(idx)], opts, accentColor, subStyle);
     }
 }
 
@@ -494,10 +585,13 @@ std::string SvgExporter::exportPage(
         }
 
         switch (obj->kind) {
-            case document::ObjectKind::Rect:
+            case document::ObjectKind::Rect: {
+                double rx = parseMetaDouble(*obj, "cornerRadiusMm", 0.0);
+                std::string rxAttr = (rx > 0.05) ? (" rx=\"" + std::to_string(rx) + "\" ry=\"" + std::to_string(rx) + "\"") : "";
                 oss << "    <rect x=\"" << x << "\" y=\"" << y << "\" width=\"" << w << "\" height=\"" << h
-                    << "\" fill=\"" << fillHex << "\" opacity=\"" << obj->opacity << "\"" << strokeAttr << "/>\n";
+                    << "\" fill=\"" << fillHex << "\" opacity=\"" << obj->opacity << "\"" << rxAttr << strokeAttr << "/>\n";
                 break;
+            }
             case document::ObjectKind::Ellipse:
                 oss << "    <ellipse cx=\"" << (x + w / 2.0) << "\" cy=\"" << (y + h / 2.0)
                     << "\" rx=\"" << (w / 2.0) << "\" ry=\"" << (h / 2.0)
@@ -505,14 +599,10 @@ std::string SvgExporter::exportPage(
                 break;
             case document::ObjectKind::Text:
             case document::ObjectKind::VariableText: {
-                auto metaGet = [&](const std::string& k, const std::string& def) {
-                    auto itM = obj->metadata.find(k);
-                    return (itM != obj->metadata.end() && !itM->second.empty()) ? itM->second : def;
-                };
                 bool isBold = (obj->kind == document::ObjectKind::VariableText && obj->variableKey == "company_name") ||
-                              metaGet("fontBold", "0") == "1";
-                bool isItalic = metaGet("fontItalic", "0") == "1";
-                std::string alignStr = metaGet("textAlign", "left");
+                              parseMetaStr(*obj, "fontBold", "0") == "1";
+                bool isItalic = parseMetaStr(*obj, "fontItalic", "0") == "1";
+                std::string alignStr = parseMetaStr(*obj, "textAlign", "left");
                 std::string anchor = "start";
                 double tx = x;
                 if (alignStr == "center") { anchor = "middle"; tx = x + w * 0.5; }
@@ -520,27 +610,64 @@ std::string SvgExporter::exportPage(
                 std::string fams = obj->fontFamily.empty()
                                        ? "Noto Sans, Noto Sans Meetei Mayek, Noto Sans Bengali, sans-serif"
                                        : (obj->fontFamily + ", Noto Sans Meetei Mayek, Noto Sans Bengali, sans-serif");
-                double fontSizePt = 0.0;
-                try { fontSizePt = std::stod(metaGet("fontSizePt", "0")); } catch (...) {}
+                double fontSizePt = parseMetaDouble(*obj, "fontSizePt", 0.0);
+                auto lines = splitLines(obj->text);
                 double fsize = (fontSizePt > 0.0)
                                    ? (fontSizePt * (25.4 / 72.0))
-                                   : std::max(3.0, h * 0.58);
-                oss << "    <text x=\"" << tx << "\" y=\"" << (y + fsize * 0.95)
-                    << "\" text-anchor=\"" << anchor
-                    << "\" font-family=\"" << xmlEscape(fams)
-                    << "\" font-size=\"" << fsize
-                    << "\" font-weight=\"" << (isBold ? "700" : "400")
-                    << "\" font-style=\"" << (isItalic ? "italic" : "normal")
-                    << "\" fill=\"" << fillHex << "\">"
-                    << xmlEscape(obj->text) << "</text>\n";
+                                   : std::max(2.0, (h / static_cast<double>(std::max<size_t>(1, lines.size()))) * 0.58);
+                if (fontSizePt <= 0.0 && w > 2.0) {
+                    size_t maxCols = 0;
+                    for (const auto& ln : lines) {
+                        size_t glyphEst = 0;
+                        for (unsigned char ch : ln) {
+                            if ((ch & 0xC0) != 0x80) ++glyphEst; // count UTF-8 code points
+                        }
+                        maxCols = std::max(maxCols, glyphEst);
+                    }
+                    double charFactor = isBold ? 0.63 : 0.56;
+                    if (maxCols > 0) {
+                        double maxFsW = (w * 0.94) / (static_cast<double>(maxCols) * charFactor);
+                        if (fsize > maxFsW) fsize = std::max(1.8, maxFsW);
+                    }
+                }
+                if (lines.size() <= 1) {
+                    double baseLineY = y + h * 0.5 + fsize * 0.35;
+                    oss << "    <text x=\"" << tx << "\" y=\"" << baseLineY
+                        << "\" text-anchor=\"" << anchor
+                        << "\" font-family=\"" << xmlEscape(fams)
+                        << "\" font-size=\"" << fsize
+                        << "\" font-weight=\"" << (isBold ? "700" : "400")
+                        << "\" font-style=\"" << (isItalic ? "italic" : "normal")
+                        << "\" fill=\"" << fillHex << "\">"
+                        << xmlEscape(obj->text) << "</text>\n";
+                } else {
+                    double lineH = fsize * 1.22;
+                    double blockH = (static_cast<double>(lines.size()) - 1.0) * lineH + fsize;
+                    double startY = y + (h - blockH) * 0.5 + fsize * 0.85;
+                    for (size_t li = 0; li < lines.size(); ++li) {
+                        oss << "    <text x=\"" << tx << "\" y=\"" << (startY + li * lineH)
+                            << "\" text-anchor=\"" << anchor
+                            << "\" font-family=\"" << xmlEscape(fams)
+                            << "\" font-size=\"" << fsize
+                            << "\" font-weight=\"" << (isBold ? "700" : "400")
+                            << "\" font-style=\"" << (isItalic ? "italic" : "normal")
+                            << "\" fill=\"" << fillHex << "\">"
+                            << xmlEscape(lines[li]) << "</text>\n";
+                    }
+                }
                 break;
             }
             case document::ObjectKind::Image: {
-                std::string gMode = "none";
-                if (auto it = obj->metadata.find("gradientMask"); it != obj->metadata.end()) gMode = it->second;
-                double gStr = 1.0;
-                if (auto it = obj->metadata.find("gradientStrength"); it != obj->metadata.end() && !it->second.empty()) {
-                    try { gStr = std::clamp(std::stod(it->second), 0.0, 100.0) / 100.0; } catch (...) {}
+                std::string gMode = parseMetaStr(*obj, "gradientMask", "none");
+                double gStr = std::clamp(parseMetaDouble(*obj, "gradientStrength", 100.0), 0.0, 100.0) / 100.0;
+                bool isCircle = (parseMetaStr(*obj, "clipShape") == "circle");
+                std::string clipAttr;
+                if (isCircle) {
+                    std::string cid = "clip-" + xmlEscape(obj->id);
+                    oss << "    <defs><clipPath id=\"" << cid << "\"><ellipse cx=\"" << (x + w * 0.5)
+                        << "\" cy=\"" << (y + h * 0.5) << "\" rx=\"" << (w * 0.5) << "\" ry=\"" << (h * 0.5)
+                        << "\"/></clipPath></defs>\n";
+                    clipAttr = " clip-path=\"url(#" + cid + ")\"";
                 }
                 bool embedded = false;
                 if (!obj->assetPath.empty()) {
@@ -550,14 +677,22 @@ std::string SvgExporter::exportPage(
                         std::string b64 = base64Encode(ait->second);
                         oss << "    <image x=\"" << x << "\" y=\"" << y << "\" width=\"" << w << "\" height=\"" << h
                             << "\" href=\"data:" << mime << ";base64," << b64
-                            << "\" preserveAspectRatio=\"xMidYMid slice\" opacity=\"" << obj->opacity << "\"/>\n";
+                            << "\" preserveAspectRatio=\"xMidYMid slice\" opacity=\"" << obj->opacity << "\""
+                            << clipAttr << "/>\n";
                         embedded = true;
                     }
                 }
                 if (!embedded) {
-                    oss << "    <rect x=\"" << x << "\" y=\"" << y << "\" width=\"" << w << "\" height=\"" << h
-                        << "\" fill=\"#E2E8F0\" opacity=\"" << obj->opacity
-                        << "\" stroke=\"#94A3B8\" stroke-width=\"0.3\" stroke-dasharray=\"2,2\"/>\n";
+                    if (isCircle) {
+                        oss << "    <ellipse cx=\"" << (x + w * 0.5) << "\" cy=\"" << (y + h * 0.5)
+                            << "\" rx=\"" << (w * 0.5) << "\" ry=\"" << (h * 0.5)
+                            << "\" fill=\"#E2E8F0\" opacity=\"" << obj->opacity
+                            << "\" stroke=\"#94A3B8\" stroke-width=\"0.3\" stroke-dasharray=\"2,2\"/>\n";
+                    } else {
+                        oss << "    <rect x=\"" << x << "\" y=\"" << y << "\" width=\"" << w << "\" height=\"" << h
+                            << "\" fill=\"#E2E8F0\" opacity=\"" << obj->opacity
+                            << "\" stroke=\"#94A3B8\" stroke-width=\"0.3\" stroke-dasharray=\"2,2\"/>\n";
+                    }
                 }
                 if (gMode != "none" && gStr > 0.01) {
                     std::string gid = "grad-" + xmlEscape(obj->id);
@@ -578,39 +713,130 @@ std::string SvgExporter::exportPage(
                             << "</linearGradient></defs>\n";
                     }
                     oss << "    <rect x=\"" << x << "\" y=\"" << y << "\" width=\"" << w << "\" height=\"" << h
-                        << "\" fill=\"url(#" << gid << ")\"/>\n";
+                        << "\" fill=\"url(#" << gid << ")\"" << clipAttr << "/>\n";
                 }
                 if (!embedded) {
-                    oss << "    <text x=\"" << (x + w / 2.0) << "\" y=\"" << (y + h / 2.0)
-                        << "\" text-anchor=\"middle\" font-family=\"sans-serif\" font-size=\"" << std::min(7.0, h * 0.08)
+                    double lblSize = std::clamp(std::min(w * 0.12, h * 0.14), 1.8, 6.0);
+                    oss << "    <text x=\"" << (x + w / 2.0) << "\" y=\"" << (y + h / 2.0 + lblSize * 0.35)
+                        << "\" text-anchor=\"middle\" font-family=\"sans-serif\" font-size=\"" << lblSize
                         << "\" fill=\"#64748B\">" << xmlEscape(obj->name.empty() ? "Image Placeholder" : obj->name) << "</text>\n";
                 }
                 break;
             }
             case document::ObjectKind::CalendarGrid: {
-                int mpp = 1;
-                if (auto mpIt = obj->metadata.find("monthsPerPage"); mpIt != obj->metadata.end() && !mpIt->second.empty()) {
-                    try { mpp = std::stoi(mpIt->second); } catch (...) { mpp = 1; }
-                }
-                if ((doc.productType == document::ProductType::Annual || mpp == 12) && calendar.months.size() >= 12) {
-                    drawAnnual12MonthGridSvg(oss, x, y, w, h, calendar, opts, obj->fill);
-                } else if (mpp > 1 && mpp <= 6 && !calendar.months.empty()) {
-                    int sheetIdx = static_cast<int>(pageIndex);
-                    if (auto siIt = obj->metadata.find("sheetIndex"); siIt != obj->metadata.end() && !siIt->second.empty()) {
-                        try { sheetIdx = std::stoi(siIt->second); } catch (...) { sheetIdx = static_cast<int>(pageIndex); }
-                    }
-                    drawStackedMonthsSvg(oss, x, y, w, h, calendar, sheetIdx * mpp, mpp, opts, obj->fill);
+                int mpp = parseMetaInt(*obj, "monthsPerPage", 1);
+                int gCols = parseMetaInt(*obj, "gridCols", 0);
+                int gRows = parseMetaInt(*obj, "gridRows", 0);
+                int step = std::max(1, parseMetaInt(*obj, "monthStep", 1));
+                bool hasStartOffset = (obj->metadata.find("startMonthOffset") != obj->metadata.end() &&
+                                       !obj->metadata.at("startMonthOffset").empty());
+                int startIdx = hasStartOffset
+                                   ? parseMetaInt(*obj, "startMonthOffset", 0)
+                                   : (parseMetaInt(*obj, "sheetIndex", static_cast<int>(pageIndex)) * mpp);
+                GridStyle gStyle;
+                gStyle.monthBadge = (parseMetaStr(*obj, "monthBadge", "0") == "1");
+                gStyle.weekdayBg = parseMetaStr(*obj, "weekdayBg");
+                gStyle.sunHeaderBg = parseMetaStr(*obj, "sunHeaderBg");
+
+                if ((mpp > 1 || hasStartOffset) && !calendar.months.empty()) {
+                    drawMultiMonthGridSvg(oss, x, y, w, h, calendar, startIdx, step, mpp, gCols, gRows, opts, obj->fill, gStyle);
+                } else if (doc.productType == document::ProductType::Annual && obj->metadata.find("monthsPerPage") == obj->metadata.end() && calendar.months.size() >= 12) {
+                    drawMultiMonthGridSvg(oss, x, y, w, h, calendar, 0, 1, 12, 3, 4, opts, obj->fill, gStyle);
                 } else if (month) {
-                    drawCalendarGridSvg(oss, x, y, w, h, *month, opts, obj->fill);
+                    drawCalendarGridSvg(oss, x, y, w, h, *month, opts, obj->fill, gStyle);
                 }
                 break;
             }
             case document::ObjectKind::Legend: {
-                oss << "    <rect x=\"" << x << "\" y=\"" << y << "\" width=\"" << w << "\" height=\"" << h
-                    << "\" fill=\"#F8FAFC\" stroke=\"#CBD5E1\" stroke-width=\"0.25\" rx=\"1\"/>\n";
-                if (obj->id == "cover-holidays") {
+                std::string lStyle = parseMetaStr(*obj, "legendStyle");
+                if (lStyle.empty() && obj->id == "cover-holidays") lStyle = "table";
+                std::string hdrHex = (fillHex == "#FFFFFF" || fillHex == "#000000") ? "#1E3A8A" : fillHex;
+
+                if (lStyle == "inline") {
+                    oss << "    <rect x=\"" << x << "\" y=\"" << y << "\" width=\"" << w << "\" height=\"" << h
+                        << "\" fill=\"#F8FAFC\" stroke=\"#CBD5E1\" stroke-width=\"0.2\" rx=\"0.6\"/>\n";
+                    if (month) {
+                        std::string strip;
+                        for (const auto& cell : month->cells) {
+                            if (cell.isContext || cell.holidays.empty()) continue;
+                            for (const auto& hEntry : cell.holidays) {
+                                if (!strip.empty()) strip += "  ";
+                                strip += "■ " + std::to_string(cell.date.day) + " " + hEntry.nameEn;
+                            }
+                        }
+                        if (strip.empty()) strip = "No public holidays this month";
+                        double fs = std::clamp(h * 0.34, 1.35, 2.2);
+                        size_t glyphCnt = 0;
+                        for (unsigned char ch : strip) if ((ch & 0xC0) != 0x80) ++glyphCnt;
+                        if (glyphCnt > 0 && glyphCnt * fs * 0.56 > w - 4.0) {
+                            fs = std::max(1.25, (w - 4.0) / (static_cast<double>(glyphCnt) * 0.56));
+                        }
+                        size_t maxChars = static_cast<size_t>(std::max(12.0, (w - 4.0) / (fs * 0.56)));
+                        if (strip.size() > maxChars + 4) strip = strip.substr(0, maxChars) + "…";
+                        oss << "    <text x=\"" << (x + 2.0) << "\" y=\"" << (y + h * 0.5 + fs * 0.35)
+                            << "\" font-family=\"sans-serif\" font-size=\"" << fs
+                            << "\" font-weight=\"600\" fill=\"#991B1B\">" << xmlEscape(strip) << "</text>\n";
+                    }
+                } else if (lStyle == "advisory") {
+                    oss << "    <rect x=\"" << x << "\" y=\"" << y << "\" width=\"" << w << "\" height=\"" << h
+                        << "\" fill=\"#FEFCE8\" stroke=\"" << hdrHex << "\" stroke-width=\"0.4\" rx=\"1.0\"/>\n";
+                    double pillH = std::clamp(h * 0.14, 5.0, 9.0);
+                    oss << "    <rect x=\"" << x << "\" y=\"" << y << "\" width=\"" << w << "\" height=\"" << pillH
+                        << "\" fill=\"" << hdrHex << "\" rx=\"0.8\"/>\n";
+                    oss << "    <text x=\"" << (x + 3.0) << "\" y=\"" << (y + pillH * 0.68)
+                        << "\" font-family=\"sans-serif\" font-size=\"" << (pillH * 0.48)
+                        << "\" font-weight=\"700\" fill=\"#FFFFFF\">" << xmlEscape(obj->name) << "</text>\n";
+                    auto lines = splitLines(obj->text);
+                    double availH = std::max(4.0, h - pillH - 3.0);
+                    double rowStep = std::clamp(availH / std::max<size_t>(1, lines.size() + 1), 2.8, 7.5);
+                    double fs = std::clamp(rowStep * 0.46, 1.8, 4.2);
+                    double ly = y + pillH + rowStep * 0.85;
+                    for (const auto& ln : lines) {
+                        if (ln.empty() || ly > y + h - 1.5) continue;
+                        oss << "    <text x=\"" << (x + 3.0) << "\" y=\"" << ly
+                            << "\" font-family=\"sans-serif\" font-size=\"" << fs
+                            << "\" fill=\"#1E293B\">◆ " << xmlEscape(ln) << "</text>\n";
+                        ly += rowStep;
+                    }
+                } else if (lStyle == "multicolumn") {
+                    oss << "    <rect x=\"" << x << "\" y=\"" << y << "\" width=\"" << w << "\" height=\"" << h
+                        << "\" fill=\"" << hdrHex << "\" rx=\"0.8\"/>\n";
+                    double hdrH = std::clamp(h * 0.14, 4.5, 7.5);
+                    oss << "    <text x=\"" << (x + 3.0) << "\" y=\"" << (y + hdrH * 0.72)
+                        << "\" font-family=\"sans-serif\" font-size=\"" << std::clamp(hdrH * 0.52, 2.2, 4.2)
+                        << "\" font-weight=\"700\" fill=\"#FFFFFF\">" << xmlEscape(obj->name) << "</text>\n";
+                    std::vector<std::string> entries;
+                    for (const auto& m : calendar.months) {
+                        for (const auto& cell : m.cells) {
+                            if (cell.isContext || cell.holidays.empty()) continue;
+                            for (const auto& hEntry : cell.holidays) {
+                                std::string e = std::to_string(cell.date.day) + " " + monthNameFallback(m.month).substr(0, 3) + ": " + hEntry.nameEn;
+                                if (e.size() > 30) e = e.substr(0, 29) + "…";
+                                entries.push_back(e);
+                            }
+                        }
+                    }
+                    int cols = (w > 260.0) ? 4 : ((w > 150.0) ? 3 : 2);
+                    double colW = (w - 6.0) / cols;
+                    double bodyH = std::max(4.0, h - hdrH - 2.0);
+                    int perCol = std::max(1, static_cast<int>((entries.size() + cols - 1) / cols));
+                    double rowStep = std::clamp(bodyH / perCol, 2.1, 4.0);
+                    double fs = std::clamp(rowStep * 0.62, 1.5, 2.7);
+                    for (size_t idx = 0; idx < entries.size(); ++idx) {
+                        int c = static_cast<int>(idx) / perCol;
+                        int r = static_cast<int>(idx) % perCol;
+                        if (c >= cols) break;
+                        double ey = y + hdrH + 2.0 + r * rowStep + fs * 0.6;
+                        if (ey > y + h - 1.0) continue;
+                        oss << "    <text x=\"" << (x + 3.0 + c * colW) << "\" y=\"" << ey
+                            << "\" font-family=\"sans-serif\" font-size=\"" << fs
+                            << "\" fill=\"#F8FAFC\">" << xmlEscape(entries[idx]) << "</text>\n";
+                    }
+                } else if (lStyle == "table") {
+                    oss << "    <rect x=\"" << x << "\" y=\"" << y << "\" width=\"" << w << "\" height=\"" << h
+                        << "\" fill=\"#F8FAFC\" stroke=\"#CBD5E1\" stroke-width=\"0.25\" rx=\"1\"/>\n";
                     oss << "    <rect x=\"" << x << "\" y=\"" << y << "\" width=\"" << w << "\" height=\"6.0"
-                        << "\" fill=\"#1E3A8A\" rx=\"0.8\"/>\n";
+                        << "\" fill=\"" << hdrHex << "\" rx=\"0.8\"/>\n";
                     oss << "    <text x=\"" << (x + 3.0) << "\" y=\"" << (y + 4.1)
                         << "\" font-family=\"sans-serif\" font-size=\"2.9\" font-weight=\"700\" fill=\"#FFFFFF\">"
                         << "PUBLIC HOLIDAYS &amp; FESTIVALS</text>\n";
@@ -650,6 +876,8 @@ std::string SvgExporter::exportPage(
                         }
                     }
                 } else {
+                    oss << "    <rect x=\"" << x << "\" y=\"" << y << "\" width=\"" << w << "\" height=\"" << h
+                        << "\" fill=\"#F8FAFC\" stroke=\"#CBD5E1\" stroke-width=\"0.25\" rx=\"1\"/>\n";
                     oss << "    <text x=\"" << (x + 2.5) << "\" y=\"" << (y + 4.5)
                         << "\" font-family=\"sans-serif\" font-size=\"3.0\" font-weight=\"700\" fill=\"#334155\">HOLIDAYS &amp; EVENTS</text>\n";
                     if (month) {

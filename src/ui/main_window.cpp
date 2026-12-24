@@ -972,7 +972,7 @@ void MainWindow::refreshCanvas() {
     opts.thabanScript = thabanScript_;
     opts.secondaryWeekdayLocale = secondaryWeekdayLocale_;
     opts.primaryDict = dict_;
-    scene_->renderPage(doc_, currentPageIndex_, month, opts);
+    scene_->renderPage(doc_, currentPageIndex_, month, opts, &calendar_);
     refreshLayersList();
     if (pagesList_ && currentPageIndex_ < static_cast<size_t>(pagesList_->count())) {
         pagesList_->item(static_cast<int>(currentPageIndex_))
