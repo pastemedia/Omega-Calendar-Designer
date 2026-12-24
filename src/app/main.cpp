@@ -4,6 +4,9 @@
 #include "ui/main_window.hpp"
 
 #include <QApplication>
+#include <QCoreApplication>
+#include <QDir>
+#include <QFontDatabase>
 #include <QImage>
 #include <QPainter>
 #include <QString>
@@ -14,7 +17,20 @@ int main(int argc, char* argv[]) {
     QApplication app(argc, argv);
     app.setApplicationName("Omega Calendar Studio");
     app.setOrganizationName("Omega Offset Printers");
-    app.setApplicationVersion("0.2.0");
+    app.setApplicationVersion("1.1.0");
+
+    // Load bundled SIL OFL Noto Meitei Mayek & Bengali fonts so Windows/Linux render identically
+    const QStringList fontDirs = {
+        QCoreApplication::applicationDirPath() + "/resources/fonts",
+        QStringLiteral("resources/fonts")
+    };
+    for (const QString& dirPath : fontDirs) {
+        QDir dir(dirPath);
+        if (!dir.exists()) continue;
+        for (const QString& fileName : dir.entryList({"*.ttf", "*.otf"}, QDir::Files)) {
+            QFontDatabase::addApplicationFont(dir.absoluteFilePath(fileName));
+        }
+    }
 
     // Optional headless verification mode: --snapshot <out_ui.png> <out_wall.pdf> <out_desk.png>
     if (argc >= 5 && QString(argv[1]) == "--snapshot") {

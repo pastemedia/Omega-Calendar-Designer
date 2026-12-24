@@ -192,6 +192,89 @@ std::vector<std::string> splitLines(const std::string& text) {
     return lines;
 }
 
+std::string shapePathSvg(double x, double y, double w, double h, const std::string& variant) {
+    std::ostringstream p;
+    p << std::fixed << std::setprecision(3);
+    if (variant == "wave-bottom") {
+        p << "M " << x << ' ' << y
+          << " L " << (x + w) << ' ' << y
+          << " L " << (x + w) << ' ' << (y + h * 0.90)
+          << " C " << (x + w * 0.68) << ' ' << (y + h * 0.72) << ' '
+          << (x + w * 0.32) << ' ' << (y + h * 1.12) << ' '
+          << x << ' ' << (y + h * 0.86) << " Z";
+    } else if (variant == "wave-top") {
+        p << "M " << x << ' ' << (y + h * 0.22)
+          << " C " << (x + w * 0.32) << ' ' << (y - h * 0.14) << ' '
+          << (x + w * 0.68) << ' ' << (y + h * 0.38) << ' '
+          << (x + w) << ' ' << (y + h * 0.08)
+          << " L " << (x + w) << ' ' << (y + h)
+          << " L " << x << ' ' << (y + h) << " Z";
+    } else if (variant == "ribbon-left") {
+        double sl = std::min(w * 0.20, h * 0.48);
+        p << "M " << x << ' ' << y
+          << " L " << (x + w) << ' ' << y
+          << " L " << (x + w - sl) << ' ' << (y + h)
+          << " L " << x << ' ' << (y + h) << " Z";
+    } else if (variant == "ribbon-right") {
+        double sl = std::min(w * 0.20, h * 0.48);
+        p << "M " << (x + sl) << ' ' << y
+          << " L " << (x + w) << ' ' << y
+          << " L " << (x + w) << ' ' << (y + h)
+          << " L " << x << ' ' << (y + h) << " Z";
+    } else if (variant == "diagonal-tl") {
+        p << "M " << x << ' ' << y
+          << " L " << (x + w) << ' ' << y
+          << " L " << (x + w * 0.58) << ' ' << (y + h)
+          << " L " << x << ' ' << (y + h) << " Z";
+    } else if (variant == "diagonal-br") {
+        p << "M " << (x + w * 0.42) << ' ' << y
+          << " L " << (x + w) << ' ' << y
+          << " L " << (x + w) << ' ' << (y + h)
+          << " L " << x << ' ' << (y + h) << " Z";
+    }
+    return p.str();
+}
+
+std::string clipPathSvg(double x, double y, double w, double h, const std::string& clipShape) {
+    std::ostringstream p;
+    p << std::fixed << std::setprecision(3);
+    if (clipShape == "rounded") {
+        double r = std::min(w, h) * 0.08;
+        p << "M " << (x + r) << ' ' << y
+          << " L " << (x + w - r) << ' ' << y
+          << " Q " << (x + w) << ' ' << y << ' ' << (x + w) << ' ' << (y + r)
+          << " L " << (x + w) << ' ' << (y + h - r)
+          << " Q " << (x + w) << ' ' << (y + h) << ' ' << (x + w - r) << ' ' << (y + h)
+          << " L " << (x + r) << ' ' << (y + h)
+          << " Q " << x << ' ' << (y + h) << ' ' << x << ' ' << (y + h - r)
+          << " L " << x << ' ' << (y + r)
+          << " Q " << x << ' ' << y << ' ' << (x + r) << ' ' << y << " Z";
+    } else if (clipShape == "slant-right") {
+        p << "M " << x << ' ' << y
+          << " L " << (x + w) << ' ' << y
+          << " L " << (x + w * 0.87) << ' ' << (y + h)
+          << " L " << x << ' ' << (y + h) << " Z";
+    } else if (clipShape == "slant-left") {
+        p << "M " << (x + w * 0.13) << ' ' << y
+          << " L " << (x + w) << ' ' << y
+          << " L " << (x + w) << ' ' << (y + h)
+          << " L " << x << ' ' << (y + h) << " Z";
+    } else if (clipShape == "chevron") {
+        p << "M " << (x + w * 0.07) << ' ' << y
+          << " L " << (x + w) << ' ' << y
+          << " L " << (x + w * 0.93) << ' ' << (y + h)
+          << " L " << x << ' ' << (y + h) << " Z";
+    } else if (clipShape == "arch") {
+        double r = std::min(w * 0.5, h * 0.42);
+        p << "M " << x << ' ' << (y + h)
+          << " L " << x << ' ' << (y + r)
+          << " Q " << x << ' ' << y << ' ' << (x + w * 0.5) << ' ' << y
+          << " Q " << (x + w) << ' ' << y << ' ' << (x + w) << ' ' << (y + r)
+          << " L " << (x + w) << ' ' << (y + h) << " Z";
+    }
+    return p.str();
+}
+
 void drawCalendarGridSvg(
     std::ostringstream& oss,
     double gx, double gy, double gw, double gh,
@@ -586,10 +669,17 @@ std::string SvgExporter::exportPage(
 
         switch (obj->kind) {
             case document::ObjectKind::Rect: {
-                double rx = parseMetaDouble(*obj, "cornerRadiusMm", 0.0);
-                std::string rxAttr = (rx > 0.05) ? (" rx=\"" + std::to_string(rx) + "\" ry=\"" + std::to_string(rx) + "\"") : "";
-                oss << "    <rect x=\"" << x << "\" y=\"" << y << "\" width=\"" << w << "\" height=\"" << h
-                    << "\" fill=\"" << fillHex << "\" opacity=\"" << obj->opacity << "\"" << rxAttr << strokeAttr << "/>\n";
+                std::string sv = parseMetaStr(*obj, "shapeVariant");
+                std::string sp = sv.empty() ? "" : shapePathSvg(x, y, w, h, sv);
+                if (!sp.empty()) {
+                    oss << "    <path d=\"" << sp << "\" fill=\"" << fillHex
+                        << "\" opacity=\"" << obj->opacity << "\"" << strokeAttr << "/>\n";
+                } else {
+                    double rx = parseMetaDouble(*obj, "cornerRadiusMm", 0.0);
+                    std::string rxAttr = (rx > 0.05) ? (" rx=\"" + std::to_string(rx) + "\" ry=\"" + std::to_string(rx) + "\"") : "";
+                    oss << "    <rect x=\"" << x << "\" y=\"" << y << "\" width=\"" << w << "\" height=\"" << h
+                        << "\" fill=\"" << fillHex << "\" opacity=\"" << obj->opacity << "\"" << rxAttr << strokeAttr << "/>\n";
+                }
                 break;
             }
             case document::ObjectKind::Ellipse:
@@ -630,29 +720,45 @@ std::string SvgExporter::exportPage(
                         if (fsize > maxFsW) fsize = std::max(1.8, maxFsW);
                     }
                 }
-                if (lines.size() <= 1) {
-                    double baseLineY = y + h * 0.5 + fsize * 0.35;
-                    oss << "    <text x=\"" << tx << "\" y=\"" << baseLineY
+                std::string textStrokeColor = parseMetaStr(*obj, "textStrokeColor");
+                double textStrokeW = parseMetaDouble(*obj, "textStrokeWidthMm", 0.0);
+                bool hasTextStroke = (!textStrokeColor.empty() && textStrokeW > 0.05);
+                std::string textShadowColor = parseMetaStr(*obj, "textShadowColor");
+                double textShadowOff = parseMetaDouble(*obj, "textShadowOffsetMm", 0.0);
+                bool hasTextShadow = (!textShadowColor.empty() && textShadowOff > 0.05);
+
+                auto emitTextLayer = [&](double lx, double ly, const std::string& content,
+                                         const std::string& layerFill, const std::string& extraAttrs) {
+                    oss << "    <text x=\"" << lx << "\" y=\"" << ly
                         << "\" text-anchor=\"" << anchor
                         << "\" font-family=\"" << xmlEscape(fams)
                         << "\" font-size=\"" << fsize
                         << "\" font-weight=\"" << (isBold ? "700" : "400")
                         << "\" font-style=\"" << (isItalic ? "italic" : "normal")
-                        << "\" fill=\"" << fillHex << "\">"
-                        << xmlEscape(obj->text) << "</text>\n";
+                        << "\" fill=\"" << layerFill << "\"" << extraAttrs << ">"
+                        << xmlEscape(content) << "</text>\n";
+                };
+                auto emitStyledLine = [&](double lx, double ly, const std::string& content) {
+                    if (hasTextShadow) {
+                        emitTextLayer(lx + textShadowOff, ly + textShadowOff, content, textShadowColor, "");
+                    }
+                    if (hasTextStroke) {
+                        emitTextLayer(lx, ly, content, "none",
+                                      " stroke=\"" + textStrokeColor + "\" stroke-width=\"" +
+                                      std::to_string(textStrokeW) + "\" stroke-linejoin=\"round\" stroke-linecap=\"round\"");
+                    }
+                    emitTextLayer(lx, ly, content, fillHex, "");
+                };
+
+                if (lines.size() <= 1) {
+                    double baseLineY = y + h * 0.5 + fsize * 0.35;
+                    emitStyledLine(tx, baseLineY, obj->text);
                 } else {
                     double lineH = fsize * 1.22;
                     double blockH = (static_cast<double>(lines.size()) - 1.0) * lineH + fsize;
                     double startY = y + (h - blockH) * 0.5 + fsize * 0.85;
                     for (size_t li = 0; li < lines.size(); ++li) {
-                        oss << "    <text x=\"" << tx << "\" y=\"" << (startY + li * lineH)
-                            << "\" text-anchor=\"" << anchor
-                            << "\" font-family=\"" << xmlEscape(fams)
-                            << "\" font-size=\"" << fsize
-                            << "\" font-weight=\"" << (isBold ? "700" : "400")
-                            << "\" font-style=\"" << (isItalic ? "italic" : "normal")
-                            << "\" fill=\"" << fillHex << "\">"
-                            << xmlEscape(lines[li]) << "</text>\n";
+                        emitStyledLine(tx, startY + li * lineH, lines[li]);
                     }
                 }
                 break;
@@ -660,13 +766,22 @@ std::string SvgExporter::exportPage(
             case document::ObjectKind::Image: {
                 std::string gMode = parseMetaStr(*obj, "gradientMask", "none");
                 double gStr = std::clamp(parseMetaDouble(*obj, "gradientStrength", 100.0), 0.0, 100.0) / 100.0;
-                bool isCircle = (parseMetaStr(*obj, "clipShape") == "circle");
+                std::string clipShape = parseMetaStr(*obj, "clipShape");
+                bool isCircle = (clipShape == "circle");
+                std::string clipPathD = (!clipShape.empty() && clipShape != "rect" && !isCircle)
+                                            ? clipPathSvg(x, y, w, h, clipShape)
+                                            : "";
                 std::string clipAttr;
-                if (isCircle) {
+                if (isCircle || !clipPathD.empty()) {
                     std::string cid = "clip-" + xmlEscape(obj->id);
-                    oss << "    <defs><clipPath id=\"" << cid << "\"><ellipse cx=\"" << (x + w * 0.5)
-                        << "\" cy=\"" << (y + h * 0.5) << "\" rx=\"" << (w * 0.5) << "\" ry=\"" << (h * 0.5)
-                        << "\"/></clipPath></defs>\n";
+                    if (isCircle) {
+                        oss << "    <defs><clipPath id=\"" << cid << "\"><ellipse cx=\"" << (x + w * 0.5)
+                            << "\" cy=\"" << (y + h * 0.5) << "\" rx=\"" << (w * 0.5) << "\" ry=\"" << (h * 0.5)
+                            << "\"/></clipPath></defs>\n";
+                    } else {
+                        oss << "    <defs><clipPath id=\"" << cid << "\"><path d=\"" << clipPathD
+                            << "\"/></clipPath></defs>\n";
+                    }
                     clipAttr = " clip-path=\"url(#" + cid + ")\"";
                 }
                 bool embedded = false;
@@ -686,6 +801,10 @@ std::string SvgExporter::exportPage(
                     if (isCircle) {
                         oss << "    <ellipse cx=\"" << (x + w * 0.5) << "\" cy=\"" << (y + h * 0.5)
                             << "\" rx=\"" << (w * 0.5) << "\" ry=\"" << (h * 0.5)
+                            << "\" fill=\"#E2E8F0\" opacity=\"" << obj->opacity
+                            << "\" stroke=\"#94A3B8\" stroke-width=\"0.3\" stroke-dasharray=\"2,2\"/>\n";
+                    } else if (!clipPathD.empty()) {
+                        oss << "    <path d=\"" << clipPathD
                             << "\" fill=\"#E2E8F0\" opacity=\"" << obj->opacity
                             << "\" stroke=\"#94A3B8\" stroke-width=\"0.3\" stroke-dasharray=\"2,2\"/>\n";
                     } else {

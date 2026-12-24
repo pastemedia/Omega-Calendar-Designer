@@ -4,16 +4,19 @@
 #include "core/sha256.hpp"
 #include "export/cmyk_pdf_writer.hpp"
 #include "export/pdf_exporter.hpp"
+#include "export/ttf_embedder.hpp"
 #include "imposition/imposition_service.hpp"
 #include "preflight/preflight_service.hpp"
 #include "ui/icons.hpp"
 
 #include <QCheckBox>
 #include <QComboBox>
+#include <QCoreApplication>
 #include <QDateTime>
 #include <QDialogButtonBox>
 #include <QFile>
 #include <QFileDialog>
+#include <QFileInfo>
 #include <QFormLayout>
 #include <QGroupBox>
 #include <QHBoxLayout>
@@ -25,13 +28,94 @@
 #include <QMessageBox>
 #include <QPainter>
 #include <QPushButton>
+#include <QScrollArea>
 #include <QSpinBox>
 #include <QSvgRenderer>
 #include <QTabWidget>
 #include <QTableWidget>
 #include <QVBoxLayout>
+#include <algorithm>
+#include <cmath>
 
 namespace omega::ui {
+namespace {
+
+std::string resolveDialogFontPath(const char* filename) {
+    QStringList candidates = {
+        QCoreApplication::applicationDirPath() + "/resources/fonts/" + filename,
+        QCoreApplication::applicationDirPath() + "/../resources/fonts/" + filename,
+    };
+    for (const auto& c : candidates) {
+        if (QFileInfo::exists(c)) return c.toStdString();
+    }
+    return export_engine::resolveBundledFontPath(filename);
+}
+
+export_engine::CmykPdfOptions buildCmykExportOptions(
+    const document::Document& doc,
+    const export_engine::SvgExportOptions& baseOpts,
+    bool bleed,
+    bool crop,
+    bool reg,
+    bool colorBar,
+    bool binding
+) {
+    export_engine::CmykPdfOptions cmykOpts;
+    cmykOpts.includeBleed = bleed;
+    cmykOpts.includeCropMarks = crop;
+    cmykOpts.includeRegistrationMarks = reg;
+    cmykOpts.includeColorBar = colorBar;
+    cmykOpts.includeBindingMarks = binding;
+    cmykOpts.showHolidays = baseOpts.showHolidays;
+    cmykOpts.showThaban = baseOpts.showThaban;
+    cmykOpts.primaryDict = baseOpts.primaryDict;
+    cmykOpts.bilingualWeekdays = baseOpts.bilingualWeekdays;
+    cmykOpts.secondaryWeekdayLocale = baseOpts.secondaryWeekdayLocale;
+    cmykOpts.thabanScript = baseOpts.thabanScript;
+    cmykOpts.meiteiFontPath = resolveDialogFontPath("NotoSansMeeteiMayek-Regular.ttf");
+    cmykOpts.bengaliFontPath = resolveDialogFontPath("NotoSansBengali-Regular.ttf");
+
+    // Decode any embedded assets (PNG/WEBP/BMP/SVG/etc.) into 4-channel DeviceCMYK pixels
+    // so non-JPEG artwork embeds directly inside the CMYK PDF without losing fidelity.
+    for (const auto& [assetKey, bytes] : doc.assets) {
+        if (bytes.size() >= 2 && static_cast<unsigned char>(bytes[0]) == 0xFF &&
+            static_cast<unsigned char>(bytes[1]) == 0xD8) {
+            continue; // Native JPEG pass-through via /DCTDecode
+        }
+        QImage img;
+        if (!img.loadFromData(reinterpret_cast<const uchar*>(bytes.data()), static_cast<int>(bytes.size()))) {
+            continue;
+        }
+        if (img.width() > 2400 || img.height() > 2400) {
+            img = img.scaled(2400, 2400, Qt::KeepAspectRatio, Qt::SmoothTransformation);
+        }
+        img = img.convertToFormat(QImage::Format_RGB888);
+        export_engine::EmbeddedRasterImage enc;
+        enc.width = img.width();
+        enc.height = img.height();
+        enc.components = 4;
+        enc.rawPixels.reserve(static_cast<size_t>(enc.width) * static_cast<size_t>(enc.height) * 4);
+        for (int py = 0; py < img.height(); ++py) {
+            const uchar* row = img.constScanLine(py);
+            for (int px = 0; px < img.width(); ++px) {
+                document::Color c;
+                c.space = document::ColorSpace::RGB;
+                c.r = row[px * 3];
+                c.g = row[px * 3 + 1];
+                c.b = row[px * 3 + 2];
+                auto k = export_engine::CmykPdfWriter::toCmyk(c);
+                enc.rawPixels.push_back(static_cast<char>(std::lround(k.c * 255.0)));
+                enc.rawPixels.push_back(static_cast<char>(std::lround(k.m * 255.0)));
+                enc.rawPixels.push_back(static_cast<char>(std::lround(k.y * 255.0)));
+                enc.rawPixels.push_back(static_cast<char>(std::lround(k.k * 255.0)));
+            }
+        }
+        cmykOpts.rasterImages[assetKey] = std::move(enc);
+    }
+    return cmykOpts;
+}
+
+} // namespace
 
 // ---------- NewProjectDialog ----------
 
@@ -529,53 +613,13 @@ void PrintStudioDialog::exportCmykPdf() {
                                                 QString::fromStdString(doc_->documentId) + "-cmyk.pdf",
                                                 "PDF Files (*.pdf)");
     if (path.isEmpty()) return;
-    export_engine::CmykPdfOptions cmykOpts;
-    cmykOpts.includeBleed = bleedChk_->isChecked();
-    cmykOpts.includeCropMarks = cropChk_->isChecked();
-    cmykOpts.includeRegistrationMarks = regChk_->isChecked();
-    cmykOpts.includeColorBar = colorBarChk_->isChecked();
-    cmykOpts.includeBindingMarks = bindingChk_->isChecked();
-    cmykOpts.showHolidays = baseOpts_.showHolidays;
-    cmykOpts.showThaban = baseOpts_.showThaban;
-    cmykOpts.primaryDict = baseOpts_.primaryDict;
-
-    // Decode any embedded assets (PNG/WEBP/BMP/SVG/etc.) into 4-channel DeviceCMYK pixels
-    // so non-JPEG artwork embeds directly inside the CMYK PDF without losing fidelity.
-    for (const auto& [assetKey, bytes] : doc_->assets) {
-        if (bytes.size() >= 2 && static_cast<unsigned char>(bytes[0]) == 0xFF &&
-            static_cast<unsigned char>(bytes[1]) == 0xD8) {
-            continue; // Native JPEG pass-through via /DCTDecode
-        }
-        QImage img;
-        if (!img.loadFromData(reinterpret_cast<const uchar*>(bytes.data()), static_cast<int>(bytes.size()))) {
-            continue;
-        }
-        if (img.width() > 2400 || img.height() > 2400) {
-            img = img.scaled(2400, 2400, Qt::KeepAspectRatio, Qt::SmoothTransformation);
-        }
-        img = img.convertToFormat(QImage::Format_RGB888);
-        export_engine::EmbeddedRasterImage enc;
-        enc.width = img.width();
-        enc.height = img.height();
-        enc.components = 4;
-        enc.rawPixels.reserve(static_cast<size_t>(enc.width) * static_cast<size_t>(enc.height) * 4);
-        for (int py = 0; py < img.height(); ++py) {
-            const uchar* row = img.constScanLine(py);
-            for (int px = 0; px < img.width(); ++px) {
-                document::Color c;
-                c.space = document::ColorSpace::RGB;
-                c.r = row[px * 3];
-                c.g = row[px * 3 + 1];
-                c.b = row[px * 3 + 2];
-                auto k = export_engine::CmykPdfWriter::toCmyk(c);
-                enc.rawPixels.push_back(static_cast<char>(std::lround(k.c * 255.0)));
-                enc.rawPixels.push_back(static_cast<char>(std::lround(k.m * 255.0)));
-                enc.rawPixels.push_back(static_cast<char>(std::lround(k.y * 255.0)));
-                enc.rawPixels.push_back(static_cast<char>(std::lround(k.k * 255.0)));
-            }
-        }
-        cmykOpts.rasterImages[assetKey] = std::move(enc);
-    }
+    auto cmykOpts = buildCmykExportOptions(
+        *doc_, baseOpts_,
+        bleedChk_->isChecked(),
+        cropChk_->isChecked(),
+        regChk_->isChecked(),
+        colorBarChk_->isChecked(),
+        bindingChk_->isChecked());
 
     QString reportPath = path + ".prepress.json";
     auto rep = export_engine::CmykPdfWriter::exportDocumentToFile(
@@ -586,8 +630,9 @@ void PrintStudioDialog::exportCmykPdf() {
     }
     QMessageBox::information(
         this, "CMYK Prepress Export Complete",
-        QString("DeviceCMYK PDF saved (%1 page(s), %2 embedded image(s)) with /MediaBox, /BleedBox, /TrimBox:\n%3\n\nReport: %4")
-            .arg(rep.pageCount).arg(rep.embeddedImageCount).arg(path, reportPath));
+        QString("DeviceCMYK PDF saved (%1 page(s), %2 embedded image(s), %3 Unicode font(s)) with /MediaBox, /BleedBox, /TrimBox:\n%4\n\nReport: %5")
+            .arg(rep.pageCount).arg(rep.embeddedImageCount).arg(rep.embeddedUnicodeFontCount)
+            .arg(path, reportPath));
 }
 
 void PrintStudioDialog::exportImposedPdf() {
@@ -797,6 +842,238 @@ LanguageDialog::LanguageDialog(
         accept();
     });
     lay->addWidget(saveBtn, 0, Qt::AlignRight);
+}
+
+// ---------- PrintProofDialog ----------
+
+PrintProofDialog::PrintProofDialog(
+    const document::Document* doc,
+    const calendar::CalendarModel* calendar,
+    size_t initialPageIndex,
+    const export_engine::SvgExportOptions& baseOpts,
+    QWidget* parent
+) : QDialog(parent), doc_(doc), calendar_(calendar), pageIndex_(initialPageIndex), baseOpts_(baseOpts) {
+    setWindowTitle("Print Proof & Prepress Preview — Omega Calendar Studio");
+    resize(1080, 740);
+    if (doc_ && !doc_->pages.empty() && pageIndex_ >= doc_->pages.size()) {
+        pageIndex_ = 0;
+    }
+
+    auto* lay = new QVBoxLayout(this);
+
+    // Top controls bar
+    auto* top = new QHBoxLayout();
+    auto* prevBtn = new QPushButton("Prev", this);
+    prevBtn->setObjectName("secondaryBtn");
+    pageCombo_ = new QComboBox(this);
+    if (doc_) {
+        for (size_t i = 0; i < doc_->pages.size(); ++i) {
+            pageCombo_->addItem(QString("%1. %2").arg(i + 1).arg(QString::fromStdString(doc_->pages[i].name)));
+        }
+    }
+    pageCombo_->setCurrentIndex(static_cast<int>(pageIndex_));
+    auto* nextBtn = new QPushButton("Next", this);
+    nextBtn->setObjectName("secondaryBtn");
+
+    zoomCombo_ = new QComboBox(this);
+    zoomCombo_->addItems({"Fit", "50%", "100%", "150%"});
+
+    bleedCropChk_ = new QCheckBox("Bleed & Crop", this);
+    bleedCropChk_->setChecked(true);
+    regColorChk_ = new QCheckBox("Reg & Color Bar", this);
+    regColorChk_->setChecked(true);
+    bindingFoldChk_ = new QCheckBox("Binding Marks", this);
+    bindingFoldChk_->setChecked(true);
+    spreadChk_ = new QCheckBox("2-Up Spread", this);
+    spreadChk_->setChecked(false);
+    spreadChk_->setEnabled(doc_ && doc_->pages.size() >= 2);
+
+    top->addWidget(prevBtn);
+    top->addWidget(pageCombo_);
+    top->addWidget(nextBtn);
+    top->addSpacing(8);
+    top->addWidget(new QLabel("Zoom:", this));
+    top->addWidget(zoomCombo_);
+    top->addSpacing(8);
+    top->addWidget(bleedCropChk_);
+    top->addWidget(regColorChk_);
+    top->addWidget(bindingFoldChk_);
+    top->addWidget(spreadChk_);
+    top->addStretch(1);
+    lay->addLayout(top);
+
+    // Scrollable proof preview
+    auto* scroll = new QScrollArea(this);
+    scroll->setWidgetResizable(false);
+    scroll->setAlignment(Qt::AlignCenter);
+    scroll->setStyleSheet("QScrollArea { background-color: #1e293b; border: 1px solid #334155; }");
+    previewLabel_ = new QLabel(scroll);
+    previewLabel_->setAlignment(Qt::AlignCenter);
+    previewLabel_->setStyleSheet("background: transparent;");
+    scroll->setWidget(previewLabel_);
+    lay->addWidget(scroll, 1);
+
+    // Bottom summary & export buttons
+    auto* bot = new QHBoxLayout();
+    summaryLabel_ = new QLabel(this);
+    bot->addWidget(summaryLabel_, 1);
+
+    auto* pdfBtn = new QPushButton("Export Print PDF…", this);
+    pdfBtn->setObjectName("secondaryBtn");
+    auto* cmykBtn = new QPushButton("Export CMYK Prepress PDF…", this);
+    auto* closeBtn = new QPushButton("Close", this);
+    closeBtn->setObjectName("secondaryBtn");
+    bot->addWidget(pdfBtn);
+    bot->addWidget(cmykBtn);
+    bot->addWidget(closeBtn);
+    lay->addLayout(bot);
+
+    connect(prevBtn, &QPushButton::clicked, this, [this]() {
+        if (pageIndex_ > 0) {
+            --pageIndex_;
+            pageCombo_->setCurrentIndex(static_cast<int>(pageIndex_));
+        }
+    });
+    connect(nextBtn, &QPushButton::clicked, this, [this]() {
+        if (doc_ && pageIndex_ + 1 < doc_->pages.size()) {
+            ++pageIndex_;
+            pageCombo_->setCurrentIndex(static_cast<int>(pageIndex_));
+        }
+    });
+    connect(pageCombo_, QOverload<int>::of(&QComboBox::currentIndexChanged), this, [this](int idx) {
+        if (idx >= 0 && doc_ && static_cast<size_t>(idx) < doc_->pages.size()) {
+            pageIndex_ = static_cast<size_t>(idx);
+            renderProof();
+        }
+    });
+    connect(zoomCombo_, QOverload<int>::of(&QComboBox::currentIndexChanged), this, [this](int) { renderProof(); });
+    connect(bleedCropChk_, &QCheckBox::toggled, this, [this](bool) { renderProof(); });
+    connect(regColorChk_, &QCheckBox::toggled, this, [this](bool) { renderProof(); });
+    connect(bindingFoldChk_, &QCheckBox::toggled, this, [this](bool) { renderProof(); });
+    connect(spreadChk_, &QCheckBox::toggled, this, [this](bool) { renderProof(); });
+    connect(pdfBtn, &QPushButton::clicked, this, &PrintProofDialog::exportPdf);
+    connect(cmykBtn, &QPushButton::clicked, this, &PrintProofDialog::exportCmykPdf);
+    connect(closeBtn, &QPushButton::clicked, this, &QDialog::accept);
+
+    renderProof();
+}
+
+export_engine::SvgExportOptions PrintProofDialog::currentOptions() const {
+    auto opts = baseOpts_;
+    opts.includeBleed = bleedCropChk_->isChecked();
+    opts.includeCropMarks = bleedCropChk_->isChecked();
+    opts.includeRegistrationMarks = regColorChk_->isChecked();
+    opts.includeColorBar = regColorChk_->isChecked();
+    opts.includeBindingMarks = bindingFoldChk_->isChecked();
+    return opts;
+}
+
+void PrintProofDialog::renderProof() {
+    if (!doc_ || !calendar_ || doc_->pages.empty()) {
+        previewLabel_->setText("No pages to preview.");
+        return;
+    }
+    auto opts = currentOptions();
+    bool showSpread = spreadChk_->isChecked() && (pageIndex_ + 1 < doc_->pages.size());
+
+    auto renderOne = [&](size_t idx) -> QImage {
+        std::string svg = export_engine::SvgExporter::exportPage(*doc_, idx, *calendar_, opts);
+        QSvgRenderer renderer(QByteArray(svg.data(), static_cast<int>(svg.size())));
+        QSize sz = renderer.defaultSize();
+        if (sz.isEmpty()) sz = QSize(800, 1100);
+        int zIdx = zoomCombo_->currentIndex();
+        double scale = 1.0;
+        if (zIdx == 0) {
+            double maxW = showSpread ? 480.0 : 920.0;
+            double maxH = 580.0;
+            scale = std::min(maxW / sz.width(), maxH / sz.height());
+        } else if (zIdx == 1) {
+            scale = 0.5;
+        } else if (zIdx == 2) {
+            scale = 1.0;
+        } else {
+            scale = 1.5;
+        }
+        int outW = std::clamp(static_cast<int>(std::lround(sz.width() * scale)), 120, 2200);
+        int outH = std::clamp(static_cast<int>(std::lround(sz.height() * scale)), 120, 2200);
+        QImage img(outW, outH, QImage::Format_ARGB32_Premultiplied);
+        img.fill(Qt::white);
+        QPainter p(&img);
+        p.setRenderHint(QPainter::Antialiasing, true);
+        p.setRenderHint(QPainter::SmoothPixmapTransform, true);
+        renderer.render(&p);
+        p.end();
+        return img;
+    };
+
+    QImage leftImg = renderOne(pageIndex_);
+    QImage out;
+    if (showSpread) {
+        QImage rightImg = renderOne(pageIndex_ + 1);
+        int gap = 16;
+        out = QImage(leftImg.width() + gap + rightImg.width(),
+                     std::max(leftImg.height(), rightImg.height()),
+                     QImage::Format_ARGB32_Premultiplied);
+        out.fill(QColor("#0f172a"));
+        QPainter p(&out);
+        p.drawImage(0, 0, leftImg);
+        p.drawImage(leftImg.width() + gap, 0, rightImg);
+        p.end();
+    } else {
+        out = std::move(leftImg);
+    }
+
+    previewLabel_->setPixmap(QPixmap::fromImage(out));
+    previewLabel_->resize(out.size());
+
+    const auto& pg = doc_->pages[pageIndex_];
+    double trimW = document::umToMm(pg.boxes.trimBox.w);
+    double trimH = document::umToMm(pg.boxes.trimBox.h);
+    double bleedMm = document::umToMm(pg.boxes.bleedUm);
+    auto rep = preflight::PreflightService::check(*doc_, *calendar_);
+    summaryLabel_->setText(
+        QString("Trim: %1×%2 mm | Bleed: %3 mm | Pages: %4 | Preflight: %5 error(s), %6 warning(s)")
+            .arg(trimW, 0, 'f', 1).arg(trimH, 0, 'f', 1).arg(bleedMm, 0, 'f', 1)
+            .arg(doc_->pages.size()).arg(rep.errorCount()).arg(rep.warningCount()));
+}
+
+void PrintProofDialog::exportPdf() {
+    if (!doc_ || !calendar_) return;
+    QString path = QFileDialog::getSaveFileName(
+        this, "Export Print PDF", QString::fromStdString(doc_->documentId) + ".pdf", "PDF Files (*.pdf)");
+    if (path.isEmpty()) return;
+    QString err;
+    if (!export_engine::PdfExporter::exportDocumentPdf(path, *doc_, *calendar_, currentOptions(), err)) {
+        QMessageBox::warning(this, "Export Failed", err);
+        return;
+    }
+    QMessageBox::information(this, "Export Complete", "Multi-page vector PDF saved:\n" + path);
+}
+
+void PrintProofDialog::exportCmykPdf() {
+    if (!doc_ || !calendar_) return;
+    QString path = QFileDialog::getSaveFileName(
+        this, "Export CMYK Prepress PDF", QString::fromStdString(doc_->documentId) + "-cmyk.pdf", "PDF Files (*.pdf)");
+    if (path.isEmpty()) return;
+    auto cmykOpts = buildCmykExportOptions(
+        *doc_, baseOpts_,
+        bleedCropChk_->isChecked(),
+        bleedCropChk_->isChecked(),
+        regColorChk_->isChecked(),
+        regColorChk_->isChecked(),
+        bindingFoldChk_->isChecked());
+    QString reportPath = path + ".prepress.json";
+    auto rep = export_engine::CmykPdfWriter::exportDocumentToFile(
+        path.toStdString(), *doc_, *calendar_, cmykOpts, reportPath.toStdString());
+    if (!rep.ok) {
+        QMessageBox::warning(this, "CMYK Export Failed", QString::fromStdString(rep.error));
+        return;
+    }
+    QMessageBox::information(
+        this, "CMYK Prepress Export Complete",
+        QString("DeviceCMYK PDF saved (%1 page(s), %2 embedded image(s), %3 Unicode font(s)):\n%4\n\nReport: %5")
+            .arg(rep.pageCount).arg(rep.embeddedImageCount).arg(rep.embeddedUnicodeFontCount)
+            .arg(path, reportPath));
 }
 
 } // namespace omega::ui

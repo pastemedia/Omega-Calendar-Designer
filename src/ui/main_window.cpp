@@ -100,6 +100,10 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
     connect(cview, &canvas::CanvasView::imageFileDropped, this, [this](const QString& path, int64_t x, int64_t y) {
         insertImagePath(path, x, y, document::mmToUm(100), document::mmToUm(75));
     });
+    connect(cview, &canvas::CanvasView::imageFileDroppedOnObject, this,
+            [this](const QString& objectId, const QString& path) {
+                replaceImageSlotFromPath(objectId, path);
+            });
     connect(cview, &canvas::CanvasView::nudgeRequested, this, [this](int dxMm, int dyMm) {
         if (currentPageIndex_ >= doc_.pages.size() || !scene_) return;
         QStringList ids = scene_->selectedObjectIds();
@@ -361,6 +365,7 @@ void MainWindow::setupMenus() {
     fileMenu->addAction("Save .ocal", QKeySequence::Save, this, [this]() { saveOcal(currentFilePath_); });
     fileMenu->addAction("Save .ocal As...", QKeySequence::SaveAs, this, [this]() { saveOcal(""); });
     fileMenu->addSeparator();
+    fileMenu->addAction("Print Proof & Preview...", QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_P), this, &MainWindow::openPrintProofDialog);
     fileMenu->addAction("Print Studio / Export PDF...", QKeySequence(Qt::CTRL | Qt::Key_P), this, &MainWindow::openPrintStudio);
     fileMenu->addSeparator();
     fileMenu->addAction("Exit", QKeySequence::Quit, this, &QWidget::close);
@@ -413,6 +418,7 @@ void MainWindow::setupMenus() {
     viewMenu->addAction("Toggle Dark / Light Theme", this, &MainWindow::toggleDarkTheme);
 
     auto* prodMenu = menuBar()->addMenu("&Production");
+    prodMenu->addAction("Print Proof & Preview...", this, &MainWindow::openPrintProofDialog);
     prodMenu->addAction("Print Studio & Prepress...", this, &MainWindow::openPrintStudio);
     prodMenu->addAction("Quick Preflight Audit", this, [this]() {
         auto rep = preflight::PreflightService::check(doc_, calendar_);
@@ -478,6 +484,7 @@ void MainWindow::setupToolbar() {
     addTop("thaban",   "Thaban",   "Import Manipuri Thaban Lunar CSV", [this]() { openDatasetManager(datasets::DatasetKind::Thaban); });
     addTop("batch",    "Batch",    "Bulk Client Branding PDF export", &MainWindow::openBatchDialog);
     topBar->addSeparator();
+    addTop("proof",    "Proof",    "Live Print Proof & 2-Up Spread Preview (Ctrl+Shift+P)", &MainWindow::openPrintProofDialog);
     addTop("print",    "Print Studio", "Preflight, CMYK Prepress PDF & Imposition (Ctrl+P)", &MainWindow::openPrintStudio);
     topBar->addSeparator();
     addTopIcon("zoom_out", "Zoom Out", [this]() { view_->scale(1.0 / 1.2, 1.0 / 1.2); if (hRuler_) hRuler_->update(); if (vRuler_) vRuler_->update(); updateStatusBar(); });
@@ -574,16 +581,38 @@ void MainWindow::setupDocks() {
     atRow->addWidget(propAlign_, 1); atRow->addWidget(propTracking_);
     auto* srRow = new QHBoxLayout();
     srRow->addWidget(propFontSize_, 1); srRow->addWidget(propRotation_, 1);
+    propTextOutline_ = new QCheckBox("White Outline", propsWidget);
+    propTextShadow_ = new QCheckBox("Drop Shadow", propsWidget);
+    auto* fxRow = new QHBoxLayout();
+    fxRow->addWidget(propTextOutline_); fxRow->addWidget(propTextShadow_);
+    propShapeVariant_ = new QComboBox(propsWidget);
+    propShapeVariant_->addItem("Rectangle (Default)", "");
+    propShapeVariant_->addItem("Wave Bottom", "wave-bottom");
+    propShapeVariant_->addItem("Wave Top", "wave-top");
+    propShapeVariant_->addItem("Ribbon Left", "ribbon-left");
+    propShapeVariant_->addItem("Ribbon Right", "ribbon-right");
+    propShapeVariant_->addItem("Diagonal Top-Left", "diagonal-tl");
+    propShapeVariant_->addItem("Diagonal Bottom-Right", "diagonal-br");
     pForm->addRow("Font:", propFont_);
     pForm->addRow("Size / Rotate:", srRow);
     pForm->addRow("Style:", biRow);
     pForm->addRow("Align / Track:", atRow);
+    pForm->addRow("Text Effects:", fxRow);
+    pForm->addRow("Shape Style:", propShapeVariant_);
     pForm->addRow("Opacity:", propOpacity_);
     pForm->addRow("", propLock_);
     pForm->addRow("", fillBtn);
     pForm->addRow("", delBtn);
 
     // Image Editing section (non-destructive metadata)
+    propClipShape_ = new QComboBox(propsWidget);
+    propClipShape_->addItem("Rectangle", "rect");
+    propClipShape_->addItem("Circle / Oval", "circle");
+    propClipShape_->addItem("Rounded", "rounded");
+    propClipShape_->addItem("Slant Right", "slant-right");
+    propClipShape_->addItem("Slant Left", "slant-left");
+    propClipShape_->addItem("Chevron", "chevron");
+    propClipShape_->addItem("Arch", "arch");
     imgGradMode_ = new QComboBox(propsWidget);
     imgGradMode_->addItem("None", "none");
     imgGradMode_->addItem("Fade Top → Bottom", "top-to-bottom");
@@ -606,6 +635,7 @@ void MainWindow::setupDocks() {
     auto* bcRow = new QHBoxLayout();
     bcRow->addWidget(imgBright_); bcRow->addWidget(imgContrast_);
 
+    pForm->addRow("Clip Mask:", propClipShape_);
     pForm->addRow("Gradient Fade:", imgGradMode_);
     pForm->addRow("Fade Strength:", imgGradStrength_);
     pForm->addRow("Crop L/T/R/B:", cropRow);
@@ -629,6 +659,34 @@ void MainWindow::setupDocks() {
         obj->metadata["fontItalic"] = propItalic_->isChecked() ? "1" : "0";
         obj->metadata["textAlign"] = propAlign_->currentData().toString().toStdString();
         obj->metadata["letterSpacing"] = std::to_string(propTracking_->value());
+        if (propShapeVariant_) {
+            obj->metadata["shapeVariant"] = propShapeVariant_->currentData().toString().toStdString();
+        }
+        if (propClipShape_) {
+            obj->metadata["clipShape"] = propClipShape_->currentData().toString().toStdString();
+        }
+        if (propTextOutline_) {
+            if (propTextOutline_->isChecked()) {
+                if (obj->metadata["textStrokeColor"].empty()) obj->metadata["textStrokeColor"] = "#FFFFFF";
+                double sw = 0.0;
+                try { if (!obj->metadata["textStrokeWidthMm"].empty()) sw = std::stod(obj->metadata["textStrokeWidthMm"]); } catch (...) {}
+                if (sw <= 0.05) obj->metadata["textStrokeWidthMm"] = "0.7";
+            } else {
+                obj->metadata.erase("textStrokeColor");
+                obj->metadata.erase("textStrokeWidthMm");
+            }
+        }
+        if (propTextShadow_) {
+            if (propTextShadow_->isChecked()) {
+                if (obj->metadata["textShadowColor"].empty()) obj->metadata["textShadowColor"] = "#0F172A";
+                double so = 0.0;
+                try { if (!obj->metadata["textShadowOffsetMm"].empty()) so = std::stod(obj->metadata["textShadowOffsetMm"]); } catch (...) {}
+                if (so <= 0.05) obj->metadata["textShadowOffsetMm"] = "0.8";
+            } else {
+                obj->metadata.erase("textShadowColor");
+                obj->metadata.erase("textShadowOffsetMm");
+            }
+        }
         obj->opacity = propOpacity_->value();
         obj->locked = propLock_->isChecked();
         obj->metadata["gradientMask"] = imgGradMode_->currentData().toString().toStdString();
@@ -655,6 +713,10 @@ void MainWindow::setupDocks() {
     connect(propItalic_, &QCheckBox::toggled, this, applyProp);
     connect(propAlign_, QOverload<int>::of(&QComboBox::currentIndexChanged), this, applyProp);
     connect(propTracking_, &QSpinBox::editingFinished, this, applyProp);
+    connect(propShapeVariant_, QOverload<int>::of(&QComboBox::currentIndexChanged), this, applyProp);
+    connect(propClipShape_, QOverload<int>::of(&QComboBox::currentIndexChanged), this, applyProp);
+    connect(propTextOutline_, &QCheckBox::toggled, this, applyProp);
+    connect(propTextShadow_, &QCheckBox::toggled, this, applyProp);
     connect(propOpacity_, &QDoubleSpinBox::editingFinished, this, applyProp);
     connect(propLock_, &QCheckBox::toggled, this, applyProp);
     connect(imgGradMode_, QOverload<int>::of(&QComboBox::currentIndexChanged), this, applyProp);
@@ -1099,6 +1161,24 @@ void MainWindow::syncPropertiesPanel(const QString& /*objectId*/) {
         int ai = propAlign_->findData(QString::fromStdString(al));
         propAlign_->setCurrentIndex(ai >= 0 ? ai : 0);
         propTracking_->setValue(metaInt("letterSpacing", 0));
+        if (propShapeVariant_) {
+            std::string sv;
+            if (auto it = obj->metadata.find("shapeVariant"); it != obj->metadata.end()) sv = it->second;
+            int si = propShapeVariant_->findData(QString::fromStdString(sv));
+            propShapeVariant_->setCurrentIndex(si >= 0 ? si : 0);
+        }
+        if (propClipShape_) {
+            std::string cs = "rect";
+            if (auto it = obj->metadata.find("clipShape"); it != obj->metadata.end() && !it->second.empty()) cs = it->second;
+            int ci = propClipShape_->findData(QString::fromStdString(cs));
+            propClipShape_->setCurrentIndex(ci >= 0 ? ci : 0);
+        }
+        if (propTextOutline_) {
+            propTextOutline_->setChecked(metaDouble("textStrokeWidthMm", 0.0) > 0.05);
+        }
+        if (propTextShadow_) {
+            propTextShadow_->setChecked(metaDouble("textShadowOffsetMm", 0.0) > 0.05);
+        }
     }
     if (layersList_) {
         layersList_->blockSignals(true);
@@ -1266,24 +1346,55 @@ void MainWindow::selectTool(canvas::CanvasTool tool) {
 
 void MainWindow::replaceImageById(const QString& id) {
     if (currentPageIndex_ >= doc_.pages.size()) return;
+    QString path = QFileDialog::getOpenFileName(
+        this, "Select Image", "",
+        "Images (*.png *.jpg *.jpeg *.webp *.bmp *.svg);;All Files (*)");
+    if (path.isEmpty()) return;
+    replaceImageSlotFromPath(id, path);
+}
+
+void MainWindow::replaceImageSlotFromPath(const QString& objectId, const QString& path) {
+    if (currentPageIndex_ >= doc_.pages.size()) return;
+    document::DocObject* target = nullptr;
     for (auto& o : doc_.pages[currentPageIndex_].objects) {
-        if (QString::fromStdString(o.id) == id && o.kind == document::ObjectKind::Image) {
-            QString path = QFileDialog::getOpenFileName(
-                this, "Select Image", "",
-                "Images (*.png *.jpg *.jpeg *.webp *.bmp *.svg);;All Files (*)");
-            if (path.isEmpty()) return;
-            QFile f(path);
-            if (!f.open(QIODevice::ReadOnly)) return;
-            QByteArray data = f.readAll();
-            std::string key = "assets/" + QFileInfo(path).fileName().toStdString();
-            auto before = DocumentLayoutSnapshot::capture(doc_);
-            doc_.assets[key] = std::string(data.constData(), static_cast<size_t>(data.size()));
-            o.assetPath = key;
-            doc_.invalidateApproval();
-            pushDocMutation("Replace Image", before);
-            refreshCanvas();
-            return;
+        if (QString::fromStdString(o.id) == objectId && o.kind == document::ObjectKind::Image) {
+            target = &o;
+            break;
         }
+    }
+    if (!target) return;
+    QFile f(path);
+    if (!f.open(QIODevice::ReadOnly)) return;
+    QByteArray raw = f.readAll();
+    QImage img;
+    img.loadFromData(raw);
+    if (img.isNull()) {
+        QMessageBox::warning(this, "Image Error", "Unsupported or corrupt image file.");
+        return;
+    }
+    std::string bytes(raw.constData(), static_cast<size_t>(raw.size()));
+    std::string hash = core::sha256Hex(bytes);
+    std::string ext = QFileInfo(path).suffix().toLower().toStdString();
+    if (ext.empty()) ext = "png";
+    std::string assetKey = "assets/" + hash.substr(0, 16) + "." + ext;
+
+    auto before = DocumentLayoutSnapshot::capture(doc_);
+    doc_.assets[assetKey] = std::move(bytes);
+    target->assetPath = assetKey;
+    target->imagePixelW = img.width();
+    target->imagePixelH = img.height();
+    doc_.invalidateApproval();
+    pushDocMutation("Replace Slot Image", before);
+    refreshCanvas();
+    syncPropertiesPanel(objectId);
+    if (statusBar()) {
+        statusBar()->showMessage(
+            QString("Replaced photo in slot '%1' with %2 (%3×%4 px)")
+                .arg(QString::fromStdString(target->name.empty() ? target->id : target->name))
+                .arg(QFileInfo(path).fileName())
+                .arg(img.width())
+                .arg(img.height()),
+            4500);
     }
 }
 
@@ -1456,6 +1567,20 @@ void MainWindow::openDatasetManager(datasets::DatasetKind kind) {
                                               thaban_, "", doc_.thabanDatasetHash);
     refreshCanvas();
     updateStatusBar();
+}
+
+void MainWindow::openPrintProofDialog() {
+    export_engine::SvgExportOptions opts;
+    opts.numeralScript = numeralScript_;
+    opts.thabanScript = thabanScript_;
+    opts.primaryDict = dict_;
+    opts.showHolidays = showHolidays_;
+    opts.showThaban = showThaban_;
+    opts.showIsoWeeks = showIsoWeeks_;
+    opts.bilingualWeekdays = bilingualWeekdays_;
+    opts.secondaryWeekdayLocale = secondaryWeekdayLocale_;
+    PrintProofDialog dlg(&doc_, &calendar_, currentPageIndex_, opts, this);
+    dlg.exec();
 }
 
 void MainWindow::openPrintStudio() {

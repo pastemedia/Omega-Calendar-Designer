@@ -3,6 +3,7 @@
 #include "document/template_factory.hpp"
 #include "export/cmyk_pdf_writer.hpp"
 #include "export/svg_exporter.hpp"
+#include "export/ttf_embedder.hpp"
 #include "localization/locale.hpp"
 #include "preflight/preflight_service.hpp"
 #include "test_harness.hpp"
@@ -448,6 +449,83 @@ OMEGA_TEST(TPL_pdf_matched_layouts_structure_and_export) {
     CHECK(beiG != nullptr && beiA != nullptr && beiA->bounds.x < beiG->bounds.x);
     CHECK(beiG->metadata.at("gridCols") == "1" && beiG->metadata.at("gridRows") == "4");
 }
+
+OMEGA_TEST(EXP_cmyk_pdf_embeds_unicode_meitei_and_bengali_ttf) {
+    auto doc = document::TemplateFactory::createDocument("wall-monthly-demy-placeholder", "NPCCHH 2027", 2027, 1, 12);
+    auto cal = calendar::CalendarService::generate({2027, 1, 12}, {});
+    std::string holCsv = readFixture("resources/datasets/manipur_holiday_list_2027.csv");
+    std::string thCsv = readFixture("resources/datasets/manipur_thaban_list_2027.csv");
+    CHECK(!holCsv.empty() && !thCsv.empty());
+    auto holRep = datasets::DatasetService::previewImport(holCsv, {}, datasets::DatasetKind::Holiday, 2027, "hol.csv");
+    auto thRep = datasets::DatasetService::previewImport(thCsv, {}, datasets::DatasetKind::Thaban, 2027, "th.csv");
+    calendar::CalendarService::attachDatasets(cal, holRep.holidays, "hol", holRep.sha256, thRep.thaban, "th", thRep.sha256);
+
+    export_engine::CmykPdfOptions opts;
+    opts.bilingualWeekdays = true;
+    opts.showThaban = true;
+    opts.thabanScript = localization::LocaleId::MniMtei;
+    opts.secondaryWeekdayLocale = localization::LocaleId::MniBeng;
+    opts.meiteiFontPath = std::string(OMEGA_SOURCE_DIR) + "/resources/fonts/NotoSansMeeteiMayek-Regular.ttf";
+    opts.bengaliFontPath = std::string(OMEGA_SOURCE_DIR) + "/resources/fonts/NotoSansBengali-Regular.ttf";
+
+    export_engine::CmykPrepressReport rep;
+    std::string pdf = export_engine::CmykPdfWriter::exportDocumentBytes(doc, cal, opts, rep);
+    CHECK(rep.ok);
+    CHECK(rep.embeddedUnicodeFontCount == 2);
+    CHECK(pdf.find("/Subtype /Type0") != std::string::npos);
+    CHECK(pdf.find("/Subtype /CIDFontType2") != std::string::npos);
+    CHECK(pdf.find("/Encoding /Identity-H") != std::string::npos);
+    CHECK(pdf.find("/FontFile2") != std::string::npos);
+    CHECK(pdf.find("/ToUnicode") != std::string::npos);
+    CHECK(pdf.find("/F5 ") != std::string::npos);
+    CHECK(pdf.find("/F6 ") != std::string::npos);
+    CHECK(pdf.find("> Tj") != std::string::npos);
+}
+
+OMEGA_TEST(EXP_decorative_swooshes_clip_masks_and_text_effects) {
+    auto cal = calendar::CalendarService::generate({2027, 1, 12}, {});
+
+    // Desk template: diagonal-tl & wave-top swooshes
+    document::PageConfig deskCfg{12, true, false, false};
+    auto desk = document::TemplateFactory::createDocumentWithConfig("desk-8x6-tent", "DMU 2027", 2027, 1, deskCfg);
+    std::string deskSvg = export_engine::SvgExporter::exportPage(desk, 1, cal, {});
+    CHECK(deskSvg.find("<path d=\"M ") != std::string::npos);
+    export_engine::CmykPrepressReport deskRep;
+    std::string deskPdf = export_engine::CmykPdfWriter::exportDocumentBytes(desk, cal, {}, deskRep);
+    CHECK(deskRep.ok);
+    CHECK(deskPdf.find(" c\n") != std::string::npos);
+
+    // Shaibo collage: slant-right, slant-left & chevron clip masks (both SVG & PDF W n clipping)
+    auto shaibo = document::TemplateFactory::createDocument("dc-hospital-collage-4x3", "Shaibo 2027", 2027, 1, 1);
+    std::string shaiboSvg = export_engine::SvgExporter::exportPage(shaibo, 0, cal, {});
+    CHECK(shaiboSvg.find("<clipPath id=") != std::string::npos);
+    export_engine::CmykPdfOptions shaiboOpts;
+    for (auto& o : shaibo.pages[0].objects) {
+        if (o.kind == document::ObjectKind::Image && o.id.find("photo-hero-l") != std::string::npos) {
+            o.assetPath = "assets/test_hero.raw";
+            export_engine::EmbeddedRasterImage img;
+            img.width = 2; img.height = 2; img.components = 4;
+            img.rawPixels.assign(16, static_cast<char>(128));
+            shaiboOpts.rasterImages[o.assetPath] = img;
+            break;
+        }
+    }
+    export_engine::CmykPrepressReport shaiboRep;
+    std::string shaiboPdf = export_engine::CmykPdfWriter::exportDocumentBytes(shaibo, cal, shaiboOpts, shaiboRep);
+    CHECK(shaiboRep.ok);
+    CHECK(shaiboPdf.find("W n\n") != std::string::npos);
+
+    // Divine Panthou: white text outline + drop shadow
+    auto dp = document::TemplateFactory::createDocument("dc-spiritual-schedule-2x6", "Divine Panthou", 2027, 1, 1);
+    std::string dpSvg = export_engine::SvgExporter::exportPage(dp, 0, cal, {});
+    CHECK(dpSvg.find("stroke=\"#FFFFFF\"") != std::string::npos);
+    CHECK(dpSvg.find("paint-order=") == std::string::npos); // Qt6::Svg safe separate layers
+    export_engine::CmykPrepressReport dpRep;
+    std::string dpPdf = export_engine::CmykPdfWriter::exportDocumentBytes(dp, cal, {}, dpRep);
+    CHECK(dpRep.ok);
+    CHECK(dpPdf.find("1 Tr") != std::string::npos);
+}
+
 
 
 

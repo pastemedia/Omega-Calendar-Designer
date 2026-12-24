@@ -15,6 +15,7 @@ public:
 signals:
     void viewportTransformed();
     void imageFileDropped(const QString& filePath, int64_t xUm, int64_t yUm);
+    void imageFileDroppedOnObject(const QString& objectId, const QString& filePath);
     void nudgeRequested(int dxMm, int dyMm);
     void deleteRequested();
     void duplicateRequested();
@@ -32,6 +33,7 @@ protected:
     void keyReleaseEvent(QKeyEvent* event) override;
     void dragEnterEvent(QDragEnterEvent* event) override;
     void dragMoveEvent(QDragMoveEvent* event) override;
+    void dragLeaveEvent(QDragLeaveEvent* event) override;
     void dropEvent(QDropEvent* event) override;
     void scrollContentsBy(int dx, int dy) override;
     void resizeEvent(QResizeEvent* event) override;

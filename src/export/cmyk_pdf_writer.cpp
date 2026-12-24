@@ -2,6 +2,7 @@
 
 #include "core/json.hpp"
 #include "core/sha256.hpp"
+#include "export/ttf_embedder.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -109,10 +110,122 @@ void setStrokeCmyk(std::ostringstream& s, double c, double m, double y, double k
       << std::clamp(y, 0.0, 1.0) << ' ' << std::clamp(k, 0.0, 1.0) << " K\n";
 }
 
+struct PdfFontPack {
+    TtfFont* meitei = nullptr;  // /F5
+    TtfFont* bengali = nullptr; // /F6
+};
+
+uint32_t peekUtf8Cp(std::string_view s, size_t i, size_t& nextOut) {
+    if (i >= s.size()) { nextOut = i; return 0; }
+    uint8_t c0 = static_cast<uint8_t>(s[i]);
+    if (c0 < 0x80) { nextOut = i + 1; return c0; }
+    if ((c0 & 0xE0) == 0xC0 && i + 1 < s.size()) {
+        uint8_t c1 = static_cast<uint8_t>(s[i + 1]);
+        if ((c1 & 0xC0) == 0x80) { nextOut = i + 2; return ((c0 & 0x1Fu) << 6) | (c1 & 0x3Fu); }
+    }
+    if ((c0 & 0xF0) == 0xE0 && i + 2 < s.size()) {
+        uint8_t c1 = static_cast<uint8_t>(s[i + 1]);
+        uint8_t c2 = static_cast<uint8_t>(s[i + 2]);
+        if ((c1 & 0xC0) == 0x80 && (c2 & 0xC0) == 0x80) {
+            nextOut = i + 3;
+            return ((c0 & 0x0Fu) << 12) | ((c1 & 0x3Fu) << 6) | (c2 & 0x3Fu);
+        }
+    }
+    if ((c0 & 0xF8) == 0xF0 && i + 3 < s.size()) {
+        uint8_t c1 = static_cast<uint8_t>(s[i + 1]);
+        uint8_t c2 = static_cast<uint8_t>(s[i + 2]);
+        uint8_t c3 = static_cast<uint8_t>(s[i + 3]);
+        if ((c1 & 0xC0) == 0x80 && (c2 & 0xC0) == 0x80 && (c3 & 0xC0) == 0x80) {
+            nextOut = i + 4;
+            return ((c0 & 0x07u) << 18) | ((c1 & 0x3Fu) << 12) | ((c2 & 0x3Fu) << 6) | (c3 & 0x3Fu);
+        }
+    }
+    nextOut = i + 1;
+    return '?';
+}
+
+enum class ScriptRunKind { Latin, Meitei, Bengali };
+
+ScriptRunKind classifyCpForPdf(uint32_t cp, const PdfFontPack* fonts) {
+    if (fonts && fonts->meitei && fonts->meitei->isLoaded() &&
+        ((cp >= 0xAAE0u && cp <= 0xABFFu) || (cp >= 0xABC0u && cp <= 0xABFFu))) {
+        return ScriptRunKind::Meitei;
+    }
+    if (fonts && fonts->bengali && fonts->bengali->isLoaded() &&
+        (cp >= 0x0980u && cp <= 0x09FFu)) {
+        return ScriptRunKind::Bengali;
+    }
+    return ScriptRunKind::Latin;
+}
+
+void drawTextRunsAt(std::ostringstream& s, const char* baseFontName, double sizePt, double xPt, double yPt,
+                    std::string_view text, PdfFontPack* fonts, int renderMode = 0) {
+    double curX = xPt;
+    size_t i = 0;
+    while (i < text.size()) {
+        size_t nextI = i;
+        uint32_t cp = peekUtf8Cp(text, i, nextI);
+        ScriptRunKind kind = classifyCpForPdf(cp, fonts);
+        size_t runStart = i;
+        size_t runEnd = nextI;
+        while (runEnd < text.size()) {
+            size_t lookNext = runEnd;
+            uint32_t nextCp = peekUtf8Cp(text, runEnd, lookNext);
+            // Keep spaces/digits attached to active non-Latin run only if the font maps them, else split cleanly
+            ScriptRunKind nextKind = classifyCpForPdf(nextCp, fonts);
+            if (nextKind != kind) break;
+            runEnd = lookNext;
+        }
+        std::string_view run = text.substr(runStart, runEnd - runStart);
+        i = runEnd;
+
+        if (kind == ScriptRunKind::Meitei && fonts && fonts->meitei) {
+            double widthUnits = 0.0;
+            std::string hex = fonts->meitei->encodeUtf8RunToHex(run, widthUnits);
+            s << "BT " << renderMode << " Tr /F5 " << sizePt << " Tf 1 0 0 1 " << curX << ' ' << yPt
+              << " Tm " << hex << " Tj ET\n";
+            curX += (widthUnits * sizePt) / 1000.0;
+        } else if (kind == ScriptRunKind::Bengali && fonts && fonts->bengali) {
+            double widthUnits = 0.0;
+            std::string hex = fonts->bengali->encodeUtf8RunToHex(run, widthUnits);
+            s << "BT " << renderMode << " Tr /F6 " << sizePt << " Tf 1 0 0 1 " << curX << ' ' << yPt
+              << " Tm " << hex << " Tj ET\n";
+            curX += (widthUnits * sizePt) / 1000.0;
+        } else {
+            std::string esc = pdfEscape(run);
+            if (!esc.empty()) {
+                s << "BT " << renderMode << " Tr /" << baseFontName << ' ' << sizePt << " Tf 1 0 0 1 "
+                  << curX << ' ' << yPt << " Tm (" << esc << ") Tj ET\n";
+                curX += static_cast<double>(run.size()) * sizePt * 0.52;
+            }
+        }
+    }
+}
+
 void drawText(std::ostringstream& s, const char* fontName, double sizePt, double xPt, double yPt,
-              std::string_view text) {
-    s << "BT /" << fontName << ' ' << sizePt << " Tf 1 0 0 1 " << xPt << ' ' << yPt << " Tm ("
-      << pdfEscape(text) << ") Tj ET\n";
+              std::string_view text, PdfFontPack* fonts = nullptr) {
+    drawTextRunsAt(s, fontName, sizePt, xPt, yPt, text, fonts, 0);
+}
+
+void drawStyledText(std::ostringstream& s, const char* fontName, double sizePt, double xPt, double yPt,
+                    std::string_view text, PdfFontPack* fonts,
+                    const CmykTuple& fillCmyk,
+                    const CmykTuple* strokeCmyk, double strokeWidthPt,
+                    const CmykTuple* shadowCmyk, double shadowOffsetPt) {
+    if (shadowCmyk && shadowOffsetPt > 0.1) {
+        s << "q\n";
+        setFillCmyk(s, shadowCmyk->c, shadowCmyk->m, shadowCmyk->y, shadowCmyk->k);
+        drawTextRunsAt(s, fontName, sizePt, xPt + shadowOffsetPt, yPt - shadowOffsetPt, text, fonts, 0);
+        s << "Q\n";
+    }
+    if (strokeCmyk && strokeWidthPt > 0.1) {
+        s << "q\n" << strokeWidthPt << " w 1 J 1 j\n";
+        setStrokeCmyk(s, strokeCmyk->c, strokeCmyk->m, strokeCmyk->y, strokeCmyk->k);
+        drawTextRunsAt(s, fontName, sizePt, xPt, yPt, text, fonts, 1);
+        s << "Q\n";
+    }
+    setFillCmyk(s, fillCmyk.c, fillCmyk.m, fillCmyk.y, fillCmyk.k);
+    drawTextRunsAt(s, fontName, sizePt, xPt, yPt, text, fonts, 0);
 }
 
 void drawCircle(std::ostringstream& s, double cx, double cy, double r, bool fill, bool stroke) {
@@ -163,6 +276,121 @@ struct Coord {
     double yRect(double topMm, double hMm) const { return trimY1 - mmToPt(topMm + hMm); }
 };
 
+bool emitShapePathPdf(std::ostringstream& s, const Coord& co, double x, double y, double w, double h,
+                      const std::string& variant) {
+    if (variant == "wave-bottom") {
+        s << co.x(x) << ' ' << co.yTop(y) << " m\n"
+          << co.x(x + w) << ' ' << co.yTop(y) << " l\n"
+          << co.x(x + w) << ' ' << co.yTop(y + h * 0.90) << " l\n"
+          << co.x(x + w * 0.68) << ' ' << co.yTop(y + h * 0.72) << ' '
+          << co.x(x + w * 0.32) << ' ' << co.yTop(y + h * 1.12) << ' '
+          << co.x(x) << ' ' << co.yTop(y + h * 0.86) << " c\nh\n";
+        return true;
+    }
+    if (variant == "wave-top") {
+        s << co.x(x) << ' ' << co.yTop(y + h * 0.22) << " m\n"
+          << co.x(x + w * 0.32) << ' ' << co.yTop(y - h * 0.14) << ' '
+          << co.x(x + w * 0.68) << ' ' << co.yTop(y + h * 0.38) << ' '
+          << co.x(x + w) << ' ' << co.yTop(y + h * 0.08) << " c\n"
+          << co.x(x + w) << ' ' << co.yTop(y + h) << " l\n"
+          << co.x(x) << ' ' << co.yTop(y + h) << " l\nh\n";
+        return true;
+    }
+    if (variant == "ribbon-left") {
+        double sl = std::min(w * 0.20, h * 0.48);
+        s << co.x(x) << ' ' << co.yTop(y) << " m\n"
+          << co.x(x + w) << ' ' << co.yTop(y) << " l\n"
+          << co.x(x + w - sl) << ' ' << co.yTop(y + h) << " l\n"
+          << co.x(x) << ' ' << co.yTop(y + h) << " l\nh\n";
+        return true;
+    }
+    if (variant == "ribbon-right") {
+        double sl = std::min(w * 0.20, h * 0.48);
+        s << co.x(x + sl) << ' ' << co.yTop(y) << " m\n"
+          << co.x(x + w) << ' ' << co.yTop(y) << " l\n"
+          << co.x(x + w) << ' ' << co.yTop(y + h) << " l\n"
+          << co.x(x) << ' ' << co.yTop(y + h) << " l\nh\n";
+        return true;
+    }
+    if (variant == "diagonal-tl") {
+        s << co.x(x) << ' ' << co.yTop(y) << " m\n"
+          << co.x(x + w) << ' ' << co.yTop(y) << " l\n"
+          << co.x(x + w * 0.58) << ' ' << co.yTop(y + h) << " l\n"
+          << co.x(x) << ' ' << co.yTop(y + h) << " l\nh\n";
+        return true;
+    }
+    if (variant == "diagonal-br") {
+        s << co.x(x + w * 0.42) << ' ' << co.yTop(y) << " m\n"
+          << co.x(x + w) << ' ' << co.yTop(y) << " l\n"
+          << co.x(x + w) << ' ' << co.yTop(y + h) << " l\n"
+          << co.x(x) << ' ' << co.yTop(y + h) << " l\nh\n";
+        return true;
+    }
+    return false;
+}
+
+bool emitClipPathPdf(std::ostringstream& s, const Coord& co, double x, double y, double w, double h,
+                     const std::string& clipShape) {
+    constexpr double kKappa = 0.5522847498;
+    if (clipShape == "circle") {
+        double cx = co.x(x + w * 0.5), cy = co.yTop(y + h * 0.5);
+        double rx = mmToPt(w * 0.5), ry = mmToPt(h * 0.5);
+        double dx = rx * kKappa, dy = ry * kKappa;
+        s << (cx + rx) << ' ' << cy << " m\n"
+          << (cx + rx) << ' ' << (cy + dy) << ' ' << (cx + dx) << ' ' << (cy + ry) << ' ' << cx << ' ' << (cy + ry) << " c\n"
+          << (cx - dx) << ' ' << (cy + ry) << ' ' << (cx - rx) << ' ' << (cy + dy) << ' ' << (cx - rx) << ' ' << cy << " c\n"
+          << (cx - rx) << ' ' << (cy - dy) << ' ' << (cx - dx) << ' ' << (cy - ry) << ' ' << cx << ' ' << (cy - ry) << " c\n"
+          << (cx + dx) << ' ' << (cy - ry) << ' ' << (cx + rx) << ' ' << (cy - dy) << ' ' << (cx + rx) << ' ' << cy << " c\nh\n";
+        return true;
+    }
+    if (clipShape == "rounded") {
+        double r = std::min(w, h) * 0.08;
+        double d = r * kKappa;
+        s << co.x(x + r) << ' ' << co.yTop(y) << " m\n"
+          << co.x(x + w - r) << ' ' << co.yTop(y) << " l\n"
+          << co.x(x + w - r + d) << ' ' << co.yTop(y) << ' ' << co.x(x + w) << ' ' << co.yTop(y + r - d) << ' ' << co.x(x + w) << ' ' << co.yTop(y + r) << " c\n"
+          << co.x(x + w) << ' ' << co.yTop(y + h - r) << " l\n"
+          << co.x(x + w) << ' ' << co.yTop(y + h - r + d) << ' ' << co.x(x + w - r + d) << ' ' << co.yTop(y + h) << ' ' << co.x(x + w - r) << ' ' << co.yTop(y + h) << " c\n"
+          << co.x(x + r) << ' ' << co.yTop(y + h) << " l\n"
+          << co.x(x + r - d) << ' ' << co.yTop(y + h) << ' ' << co.x(x) << ' ' << co.yTop(y + h - r + d) << ' ' << co.x(x) << ' ' << co.yTop(y + h - r) << " c\n"
+          << co.x(x) << ' ' << co.yTop(y + r) << " l\n"
+          << co.x(x) << ' ' << co.yTop(y + r - d) << ' ' << co.x(x + r - d) << ' ' << co.yTop(y) << ' ' << co.x(x + r) << ' ' << co.yTop(y) << " c\nh\n";
+        return true;
+    }
+    if (clipShape == "slant-right") {
+        s << co.x(x) << ' ' << co.yTop(y) << " m\n"
+          << co.x(x + w) << ' ' << co.yTop(y) << " l\n"
+          << co.x(x + w * 0.87) << ' ' << co.yTop(y + h) << " l\n"
+          << co.x(x) << ' ' << co.yTop(y + h) << " l\nh\n";
+        return true;
+    }
+    if (clipShape == "slant-left") {
+        s << co.x(x + w * 0.13) << ' ' << co.yTop(y) << " m\n"
+          << co.x(x + w) << ' ' << co.yTop(y) << " l\n"
+          << co.x(x + w) << ' ' << co.yTop(y + h) << " l\n"
+          << co.x(x) << ' ' << co.yTop(y + h) << " l\nh\n";
+        return true;
+    }
+    if (clipShape == "chevron") {
+        s << co.x(x + w * 0.07) << ' ' << co.yTop(y) << " m\n"
+          << co.x(x + w) << ' ' << co.yTop(y) << " l\n"
+          << co.x(x + w * 0.93) << ' ' << co.yTop(y + h) << " l\n"
+          << co.x(x) << ' ' << co.yTop(y + h) << " l\nh\n";
+        return true;
+    }
+    if (clipShape == "arch") {
+        double r = std::min(w * 0.5, h * 0.42);
+        double d = r * kKappa;
+        s << co.x(x) << ' ' << co.yTop(y + h) << " m\n"
+          << co.x(x) << ' ' << co.yTop(y + r) << " l\n"
+          << co.x(x) << ' ' << co.yTop(y + r - d) << ' ' << co.x(x + w * 0.5 - d) << ' ' << co.yTop(y) << ' ' << co.x(x + w * 0.5) << ' ' << co.yTop(y) << " c\n"
+          << co.x(x + w * 0.5 + d) << ' ' << co.yTop(y) << ' ' << co.x(x + w) << ' ' << co.yTop(y + r - d) << ' ' << co.x(x + w) << ' ' << co.yTop(y + r) << " c\n"
+          << co.x(x + w) << ' ' << co.yTop(y + h) << " l\nh\n";
+        return true;
+    }
+    return false;
+}
+
 int parseMetaIntPdf(const document::DocObject& obj, const std::string& key, int fallback) {
     auto it = obj.metadata.find(key);
     if (it == obj.metadata.end() || it->second.empty()) return fallback;
@@ -172,6 +400,12 @@ int parseMetaIntPdf(const document::DocObject& obj, const std::string& key, int 
 std::string parseMetaStrPdf(const document::DocObject& obj, const std::string& key, const std::string& fallback = "") {
     auto it = obj.metadata.find(key);
     return (it != obj.metadata.end() && !it->second.empty()) ? it->second : fallback;
+}
+
+double parseMetaDoublePdf(const document::DocObject& obj, const std::string& key, double fallback) {
+    auto it = obj.metadata.find(key);
+    if (it == obj.metadata.end() || it->second.empty()) return fallback;
+    try { return std::stod(it->second); } catch (...) { return fallback; }
 }
 
 std::vector<std::string> splitLinesPdf(const std::string& text) {
@@ -215,9 +449,12 @@ void drawCalendarGridPdf(std::ostringstream& s, const Coord& co,
                          const calendar::MonthGrid& month,
                          const CmykPdfOptions& opts,
                          const CmykTuple& accent,
-                         const PdfGridStyle& style = {}) {
+                         const PdfGridStyle& style = {},
+                         PdfFontPack* fonts = nullptr) {
     double headerH = style.isMini ? std::max(3.5, gh * 0.145) : std::max(7.0, gh * 0.14);
-    double dowH = style.isMini ? std::max(3.0, gh * 0.11) : std::max(5.5, gh * 0.10);
+    double dowH = style.isMini
+                      ? std::max(3.0, gh * 0.11)
+                      : std::max(opts.bilingualWeekdays ? 7.5 : 5.5, gh * (opts.bilingualWeekdays ? 0.12 : 0.10));
     double bodyY = gy + headerH + dowH;
     double bodyH = std::max(1.0, gh - headerH - dowH);
 
@@ -232,13 +469,33 @@ void drawCalendarGridPdf(std::ostringstream& s, const Coord& co,
         setFillCmyk(s, 0.0, 0.0, 0.0, 0.0);
         std::string bTxt = (month.month < 10 ? "0" : "") + std::to_string(month.month);
         drawText(s, "F2", std::max(4.0, mmToPt(headerH * 0.50)),
-                 co.x(gx + badgeW * 0.22), co.yTop(gy + headerH * 0.69), bTxt);
+                 co.x(gx + badgeW * 0.22), co.yTop(gy + headerH * 0.69), bTxt, fonts);
     }
     setFillCmyk(s, 0.0, 0.0, 0.0, 0.0);
     std::string mLabel = opts.primaryDict.lookup("month." + std::to_string(month.month), monthNameEn(month.month));
     double hdrPt = std::max(style.isMini ? 4.2 : 6.0, mmToPt(headerH * 0.52));
     std::string hdrTxt = style.isMini ? mLabel : (mLabel + " " + std::to_string(month.year));
-    drawText(s, "F2", hdrPt, co.x(gx + badgeW + (style.isMini ? 1.8 : 3.5)), co.yTop(gy + headerH * 0.68), hdrTxt);
+    drawText(s, "F2", hdrPt, co.x(gx + badgeW + (style.isMini ? 1.8 : 3.5)), co.yTop(gy + headerH * 0.68), hdrTxt, fonts);
+
+    // Optional bilingual lunar month subtitle on header right
+    bool useMteiHeader = (opts.secondaryWeekdayLocale == localization::LocaleId::MniMtei);
+    if (opts.bilingualWeekdays && !style.isMini && fonts &&
+        ((useMteiHeader && fonts->meitei && fonts->meitei->isLoaded()) ||
+         (!useMteiHeader && fonts->bengali && fonts->bengali->isLoaded()))) {
+        static constexpr const char* kMNamesBeng[12] = {
+            "জানুয়ারী","ফেব্রুয়ারী","মার্চ","এপ্রিল","মে","জুন",
+            "জুলাই","আগস্ট","সেপ্টেম্বর","অক্টোবর","নভেম্বর","ডিসেম্বর"
+        };
+        static constexpr const char* kMNamesMtei[12] = {
+            "ꯖꯥꯅꯨꯋꯥꯔꯤ","ꯐꯦꯕ꯭ꯔꯨꯋꯥꯔꯤ","ꯃꯥꯔ꯭ꯆ","ꯑꯦꯄ꯭ꯔꯤꯜ","ꯃꯦ","ꯖꯨꯟ",
+            "ꯖꯨꯂꯥꯏ","ꯑꯣꯒꯁ꯭ꯠ","ꯁꯦꯞꯇꯦꯝꯕꯔ","ꯑꯣꯛꯇꯣꯕꯔ","ꯅꯚꯦꯝꯕꯔ","ꯗꯤꯁꯦꯝꯕꯔ"
+        };
+        if (month.month >= 1 && month.month <= 12) {
+            std::string secLbl = useMteiHeader ? kMNamesMtei[month.month - 1] : kMNamesBeng[month.month - 1];
+            double secPt = std::max(4.5, mmToPt(headerH * 0.34));
+            drawText(s, "F1", secPt, co.x(gx + gw * 0.62), co.yTop(gy + headerH * 0.68), secLbl, fonts);
+        }
+    }
 
     // Weekday strip
     double cellW = gw / 7.0;
@@ -249,7 +506,16 @@ void drawCalendarGridPdf(std::ostringstream& s, const Coord& co,
     int startDow = static_cast<int>(month.firstWeekday);
     bool hasSunBg = !style.sunHeaderBg.empty();
     CmykTuple sunBg = hasSunBg ? hexToCmykPdf(style.sunHeaderBg, {0.0, 0.90, 0.85, 0.12}) : CmykTuple{};
-    double dowPt = std::max(style.isMini ? 2.8 : 4.0, mmToPt(dowH * 0.44));
+    static constexpr const char* kBengDow[7] = {
+        "নোংমাইজিং", "নিংথৌকাবা", "লৈপাকপোকপা", "য়ুমশকৈশা", "শগোলশেল", "ইরাই", "থাংজ"
+    };
+    static constexpr const char* kMteiDow[7] = {
+        "ꯅꯣꯡꯃꯥꯏꯖꯤꯡ", "ꯅꯤꯡꯊꯧꯀꯥꯕ", "ꯂꯩꯄꯥꯛꯄꯣꯛꯄ", "ꯌꯨꯝꯁꯀꯩꯁ", "ꯁꯒꯣꯜꯁꯦꯜ", "ꯏꯔꯥꯏ", "ꯊꯥꯡꯖ"
+    };
+    bool showBilingDow = opts.bilingualWeekdays && !style.isMini && fonts &&
+                         ((useMteiHeader && fonts->meitei && fonts->meitei->isLoaded()) ||
+                          (!useMteiHeader && fonts->bengali && fonts->bengali->isLoaded()));
+    double dowPt = std::max(style.isMini ? 2.8 : 4.0, mmToPt(dowH * (showBilingDow ? 0.34 : 0.44)));
     for (int c = 0; c < 7; ++c) {
         int wd = (startDow + c) % 7;
         if (wd == 0 && hasSunBg) {
@@ -260,7 +526,14 @@ void drawCalendarGridPdf(std::ostringstream& s, const Coord& co,
         if (wd == 0 && hasSunBg) setFillCmyk(s, 0.0, 0.0, 0.0, 0.0);
         else if (wd == 0) setFillCmyk(s, 0.0, 0.92, 0.85, 0.15);
         else setFillCmyk(s, 0.25, 0.15, 0.0, 0.78);
-        drawText(s, "F2", dowPt, co.x(gx + c * cellW + cellW * (style.isMini ? 0.14 : 0.22)), co.yTop(gy + headerH + dowH * 0.68), wLabel);
+        if (showBilingDow) {
+            drawText(s, "F2", dowPt, co.x(gx + c * cellW + cellW * 0.26), co.yTop(gy + headerH + dowH * 0.44), wLabel, fonts);
+            double subPt = std::max(3.2, std::min(mmToPt(dowH * 0.28), mmToPt(cellW * 0.14)));
+            drawText(s, "F1", subPt, co.x(gx + c * cellW + cellW * 0.14), co.yTop(gy + headerH + dowH * 0.84),
+                     useMteiHeader ? kMteiDow[wd] : kBengDow[wd], fonts);
+        } else {
+            drawText(s, "F2", dowPt, co.x(gx + c * cellW + cellW * (style.isMini ? 0.14 : 0.22)), co.yTop(gy + headerH + dowH * 0.68), wLabel, fonts);
+        }
     }
 
     // Cells
@@ -288,24 +561,39 @@ void drawCalendarGridPdf(std::ostringstream& s, const Coord& co,
         drawText(s, cell.isContext ? "F1" : "F2", numPt,
                  co.x(cx + cellW * (style.isMini ? 0.22 : 0.12)),
                  co.yTop(cy + cellH * (style.isMini ? 0.62 : 0.44)),
-                 std::to_string(cell.date.day));
+                 std::to_string(cell.date.day), fonts);
 
-        if (opts.showThaban && !cell.isContext && !cell.thaban.empty() && !cell.thaban[0].phase.empty()) {
-            const auto& phase = cell.thaban[0].phase;
-            bool isFull = phase.find("Purnima") != std::string::npos || phase.find("Full") != std::string::npos;
-            bool isNew = phase.find("Thashi") != std::string::npos || phase.find("New") != std::string::npos;
-            bool isEkadashi = phase.find("Ekadashi") != std::string::npos;
-            double mr = style.isMini ? std::min(0.85, cellH * 0.11) : 1.2;
-            if (isFull || isNew) {
-                setStrokeCmyk(s, 0.0, 0.0, 0.0, 0.95);
-                if (isNew) setFillCmyk(s, 0.0, 0.0, 0.0, 0.95);
-                else setFillCmyk(s, 0.0, 0.0, 0.0, 0.0);
-                s << (style.isMini ? "0.3 w\n" : "0.5 w\n");
-                drawCircle(s, co.x(cx + cellW - mr - 0.8), co.yTop(cy + mr + 0.8), mmToPt(mr), true, true);
-            } else if (isEkadashi) {
-                drawEkadashiCrescent(s, co.x(cx + cellW - (style.isMini ? 1.8 : 3.0)),
-                                     co.yTop(cy + (style.isMini ? 1.8 : 3.0)),
-                                     mmToPt(style.isMini ? 1.0 : 1.6));
+        if (opts.showThaban && !cell.isContext && !cell.thaban.empty()) {
+            const auto& te = cell.thaban[0];
+            if (!style.isMini) {
+                std::string tLabel;
+                if (opts.thabanScript == localization::LocaleId::MniMtei && !te.displayMtei.empty()) tLabel = te.displayMtei;
+                else if (opts.thabanScript == localization::LocaleId::MniBeng && !te.displayBeng.empty()) tLabel = te.displayBeng;
+                else tLabel = !te.rawLabel.empty() ? te.rawLabel : (!te.displayMtei.empty() ? te.displayMtei : te.displayBeng);
+                if (!tLabel.empty()) {
+                    setFillCmyk(s, 0.15, 0.08, 0.0, 0.68);
+                    double tPt = std::max(3.2, std::min(mmToPt(cellH * 0.13), mmToPt(cellW * 0.11)));
+                    double ty = hasHol ? (cy + cellH - std::max(4.6, cellH * 0.20)) : (cy + cellH - 1.8);
+                    drawText(s, "F1", tPt, co.x(cx + cellW * 0.08), co.yTop(ty), tLabel, fonts);
+                }
+            }
+            if (!te.phase.empty()) {
+                const auto& phase = te.phase;
+                bool isFull = phase.find("Purnima") != std::string::npos || phase.find("Full") != std::string::npos;
+                bool isNew = phase.find("Thashi") != std::string::npos || phase.find("New") != std::string::npos;
+                bool isEkadashi = phase.find("Ekadashi") != std::string::npos;
+                double mr = style.isMini ? std::min(0.85, cellH * 0.11) : 1.2;
+                if (isFull || isNew) {
+                    setStrokeCmyk(s, 0.0, 0.0, 0.0, 0.95);
+                    if (isNew) setFillCmyk(s, 0.0, 0.0, 0.0, 0.95);
+                    else setFillCmyk(s, 0.0, 0.0, 0.0, 0.0);
+                    s << (style.isMini ? "0.3 w\n" : "0.5 w\n");
+                    drawCircle(s, co.x(cx + cellW - mr - 0.8), co.yTop(cy + mr + 0.8), mmToPt(mr), true, true);
+                } else if (isEkadashi) {
+                    drawEkadashiCrescent(s, co.x(cx + cellW - (style.isMini ? 1.8 : 3.0)),
+                                         co.yTop(cy + (style.isMini ? 1.8 : 3.0)),
+                                         mmToPt(style.isMini ? 1.0 : 1.6));
+                }
             }
         }
         if (hasHol && !style.isMini) {
@@ -313,7 +601,7 @@ void drawCalendarGridPdf(std::ostringstream& s, const Coord& co,
             std::string hName = cell.holidays[0].nameEn;
             if (hName.size() > 15) hName = hName.substr(0, 14) + ".";
             double hPt = std::max(3.2, std::min(mmToPt(cellH * 0.13), mmToPt(cellW * 0.11)));
-            drawText(s, "F1", hPt, co.x(cx + cellW * 0.08), co.yTop(cy + cellH - 1.5), hName);
+            drawText(s, "F1", hPt, co.x(cx + cellW * 0.08), co.yTop(cy + cellH - 1.5), hName, fonts);
         }
     }
 }
@@ -342,9 +630,11 @@ void drawLegendPdf(std::ostringstream& s, const Coord& co,
             }
         }
         if (strip.empty()) strip = "No public holidays this month";
-        if (strip.size() > 110) strip = strip.substr(0, 108) + "..";
+        double fPt = std::clamp(mmToPt(h * 0.34), 3.8, 7.0);
+        size_t maxChars = static_cast<size_t>(std::max(12.0, ((w - 4.0) * kPtPerMm) / (fPt * 0.56)));
+        if (strip.size() > maxChars) strip = strip.substr(0, maxChars - 2) + "..";
         setFillCmyk(s, 0.0, 0.90, 0.85, 0.18);
-        drawText(s, "F2", std::clamp(mmToPt(h * 0.34), 4.0, 7.0), co.x(x + 2.0), co.yTop(y + h * 0.62), strip);
+        drawText(s, "F2", fPt, co.x(x + 2.0), co.yTop(y + h * 0.62), strip);
         return;
     }
 
@@ -551,6 +841,7 @@ std::string CmykPrepressReport::toJson() const {
     root["ok"] = ok;
     root["pageCount"] = pageCount;
     root["embeddedImageCount"] = embeddedImageCount;
+    root["embeddedUnicodeFontCount"] = embeddedUnicodeFontCount;
     root["colorSpace"] = std::string("DeviceCMYK");
     root["usesDeviceCmyk"] = usesDeviceCmyk;
     root["hasMediaBox"] = hasMediaBox;
@@ -592,6 +883,15 @@ std::string CmykPdfWriter::exportDocumentBytes(
     // 1: Catalog, 2: Pages, 3: F1 Helvetica, 4: F2 Helvetica-Bold, 5: F3 Helvetica-Oblique, 6: F4 Helvetica-BoldOblique
     std::vector<std::string> objects;
     objects.resize(6);
+
+    TtfFont meiteiFont;
+    TtfFont bengaliFont;
+    std::string mPath = resolveBundledFontPath("NotoSansMeeteiMayek-Regular.ttf", opts.meiteiFontPath);
+    std::string bPath = resolveBundledFontPath("NotoSansBengali-Regular.ttf", opts.bengaliFontPath);
+    if (!mPath.empty()) meiteiFont.loadFromFile(mPath, "OmegaNotoMeeteiMayek");
+    if (!bPath.empty()) bengaliFont.loadFromFile(bPath, "OmegaNotoBengali");
+    PdfFontPack fontPack{meiteiFont.isLoaded() ? &meiteiFont : nullptr,
+                         bengaliFont.isLoaded() ? &bengaliFont : nullptr};
 
     // Cache embedded image XObject IDs by assetPath so repeated logos are stored only once.
     std::map<std::string, int> embeddedXObjIds;
@@ -705,17 +1005,23 @@ std::string CmykPdfWriter::exportDocumentBytes(
             CmykTuple fc = toCmyk(obj->fill);
 
             switch (obj->kind) {
-                case document::ObjectKind::Rect:
+                case document::ObjectKind::Rect: {
+                    std::string sv = parseMetaStrPdf(*obj, "shapeVariant");
                     setFillCmyk(cs, fc.c, fc.m, fc.y, fc.k);
-                    if (obj->stroke) {
+                    bool hasStroke = obj->stroke.has_value();
+                    if (hasStroke) {
                         CmykTuple sc = toCmyk(*obj->stroke);
                         setStrokeCmyk(cs, sc.c, sc.m, sc.y, sc.k);
                         cs << std::max(0.4, mmToPt(document::umToMm(obj->strokeWidthUm))) << " w\n";
-                        cs << co.x(x) << ' ' << co.yRect(y, h) << ' ' << mmToPt(w) << ' ' << mmToPt(h) << " re B\n";
+                    }
+                    if (!sv.empty() && emitShapePathPdf(cs, co, x, y, w, h, sv)) {
+                        cs << (hasStroke ? "B\n" : "f\n");
                     } else {
-                        cs << co.x(x) << ' ' << co.yRect(y, h) << ' ' << mmToPt(w) << ' ' << mmToPt(h) << " re f\n";
+                        cs << co.x(x) << ' ' << co.yRect(y, h) << ' ' << mmToPt(w) << ' ' << mmToPt(h)
+                           << (hasStroke ? " re B\n" : " re f\n");
                     }
                     break;
+                }
                 case document::ObjectKind::Ellipse:
                     setFillCmyk(cs, fc.c, fc.m, fc.y, fc.k);
                     drawEllipse(cs, co.x(x + w * 0.5), co.yTop(y + h * 0.5),
@@ -726,41 +1032,61 @@ std::string CmykPdfWriter::exportDocumentBytes(
                     bool isBold = (obj->variableKey == "company_name") || parseMetaStrPdf(*obj, "fontBold", "0") == "1";
                     bool isItalic = parseMetaStrPdf(*obj, "fontItalic", "0") == "1";
                     const char* fn = (isBold && isItalic) ? "F4" : (isBold ? "F2" : (isItalic ? "F3" : "F1"));
-                    setFillCmyk(cs, fc.c, fc.m, fc.y, fc.k);
+                    std::string strokeHex = parseMetaStrPdf(*obj, "textStrokeColor");
+                    double strokeMm = parseMetaDoublePdf(*obj, "textStrokeWidthMm", 0.0);
+                    std::string shadowHex = parseMetaStrPdf(*obj, "textShadowColor");
+                    double shadowMm = parseMetaDoublePdf(*obj, "textShadowOffsetMm", 0.0);
+                    bool useStroke = (!strokeHex.empty() && strokeMm > 0.05);
+                    bool useShadow = (!shadowHex.empty() && shadowMm > 0.05);
+                    CmykTuple sc = useStroke ? hexToCmykPdf(strokeHex, {0, 0, 0, 0}) : CmykTuple{};
+                    CmykTuple shc = useShadow ? hexToCmykPdf(shadowHex, {0, 0, 0, 0.8}) : CmykTuple{};
+
                     auto lines = splitLinesPdf(obj->text);
                     double lineH = h / static_cast<double>(std::max<size_t>(1, lines.size()));
                     double fpt = std::max(4.0, mmToPt(lineH * 0.54));
                     size_t maxLen = 0;
-                    for (const auto& ln : lines) maxLen = std::max(maxLen, ln.size());
+                    for (const auto& ln : lines) {
+                        size_t gCnt = 0;
+                        for (unsigned char ch : ln) if ((ch & 0xC0) != 0x80) ++gCnt;
+                        maxLen = std::max(maxLen, gCnt);
+                    }
                     if (maxLen > 0 && w > 2.0) {
                         double maxPt = mmToPt((w * 0.94) / (static_cast<double>(maxLen) * (isBold ? 0.58 : 0.52)));
                         if (fpt > maxPt) fpt = std::max(4.0, maxPt);
                     }
                     std::string alignStr = parseMetaStrPdf(*obj, "textAlign", "left");
                     for (size_t li = 0; li < lines.size(); ++li) {
-                        double estW = lines[li].size() * ((fpt / kPtPerMm) * (isBold ? 0.56 : 0.50));
+                        size_t gCnt = 0;
+                        for (unsigned char ch : lines[li]) if ((ch & 0xC0) != 0x80) ++gCnt;
+                        double estW = static_cast<double>(gCnt) * ((fpt / kPtPerMm) * (isBold ? 0.56 : 0.50));
                         double txMm = x;
                         if (alignStr == "center") txMm = x + (w - estW) * 0.5;
                         else if (alignStr == "right") txMm = x + w - estW;
-                        drawText(cs, fn, fpt, co.x(std::max(x, txMm)), co.yTop(y + (li + 0.72) * lineH), lines[li]);
+                        drawStyledText(cs, fn, fpt, co.x(std::max(x, txMm)), co.yTop(y + (li + 0.72) * lineH),
+                                       lines[li], &fontPack, fc,
+                                       useStroke ? &sc : nullptr, mmToPt(strokeMm),
+                                       useShadow ? &shc : nullptr, mmToPt(shadowMm));
                     }
                     break;
                 }
                 case document::ObjectKind::Image: {
                     int xObjId = ensureImageXObject(obj->assetPath);
-                    bool isCircle = (parseMetaStrPdf(*obj, "clipShape") == "circle");
+                    std::string clipShape = parseMetaStrPdf(*obj, "clipShape");
                     if (xObjId > 0) {
                         std::string imName = "Im" + std::to_string(pageXObjects.size() + 1);
                         pageXObjects[imName] = xObjId;
-                        cs << "q " << mmToPt(w) << " 0 0 " << mmToPt(h) << ' '
+                        cs << "q\n";
+                        if (!clipShape.empty() && emitClipPathPdf(cs, co, x, y, w, h, clipShape)) {
+                            cs << "W n\n";
+                        }
+                        cs << mmToPt(w) << " 0 0 " << mmToPt(h) << ' '
                            << co.x(x) << ' ' << co.yRect(y, h) << " cm /" << imName << " Do Q\n";
                     } else {
                         setFillCmyk(cs, 0.06, 0.03, 0.0, 0.08);
                         setStrokeCmyk(cs, 0.15, 0.08, 0.0, 0.25);
                         cs << "[3 2] 0 d 0.6 w\n";
-                        if (isCircle) {
-                            drawEllipse(cs, co.x(x + w * 0.5), co.yTop(y + h * 0.5),
-                                        mmToPt(w * 0.5), mmToPt(h * 0.5), true, true);
+                        if (!clipShape.empty() && emitClipPathPdf(cs, co, x, y, w, h, clipShape)) {
+                            cs << "B\n";
                         } else {
                             cs << co.x(x) << ' ' << co.yRect(y, h) << ' ' << mmToPt(w) << ' ' << mmToPt(h) << " re B\n";
                         }
@@ -800,10 +1126,10 @@ std::string CmykPdfWriter::exportDocumentBytes(
                             int r = i / gCols;
                             int c = i % gCols;
                             drawCalendarGridPdf(cs, co, x + c * (cellW + gap), y + r * (cellH + gap),
-                                                cellW, cellH, calendar.months[static_cast<size_t>(idx)], opts, fc, pStyle);
+                                                cellW, cellH, calendar.months[static_cast<size_t>(idx)], opts, fc, pStyle, &fontPack);
                         }
                     } else if (month) {
-                        drawCalendarGridPdf(cs, co, x, y, w, h, *month, opts, fc, pStyle);
+                        drawCalendarGridPdf(cs, co, x, y, w, h, *month, opts, fc, pStyle, &fontPack);
                     }
                     break;
                 }
@@ -866,9 +1192,30 @@ std::string CmykPdfWriter::exportDocumentBytes(
                 << boxes.bleedX1 << ' ' << boxes.bleedY1 << "]\n"
                 << "   /TrimBox [" << boxes.trimX0 << ' ' << boxes.trimY0 << ' '
                 << boxes.trimX1 << ' ' << boxes.trimY1 << "]\n"
-                << "   /Resources << /Font << /F1 3 0 R /F2 4 0 R /F3 5 0 R /F4 6 0 R >>" << xobjRes.str() << " >>\n"
+                << "   /Resources << /Font << /F1 3 0 R /F2 4 0 R /F3 5 0 R /F4 6 0 R{{EXTRA_FONTS}} >>" << xobjRes.str() << " >>\n"
                 << "   /Contents " << contentObjId << " 0 R\n>>";
         objects.push_back(pageObj.str());
+    }
+
+    // Emit used Unicode TrueType /Type0 fonts (/F5 Meitei Mayek, /F6 Bengali) and patch page resources
+    std::string extraFontRefs;
+    if (meiteiFont.isLoaded() && meiteiFont.hasUsedGlyphs()) {
+        int f5Id = meiteiFont.emitPdfObjects(objects);
+        extraFontRefs += " /F5 " + std::to_string(f5Id) + " 0 R";
+        ++reportOut.embeddedUnicodeFontCount;
+    }
+    if (bengaliFont.isLoaded() && bengaliFont.hasUsedGlyphs()) {
+        int f6Id = bengaliFont.emitPdfObjects(objects);
+        extraFontRefs += " /F6 " + std::to_string(f6Id) + " 0 R";
+        ++reportOut.embeddedUnicodeFontCount;
+    }
+    const std::string token = "{{EXTRA_FONTS}}";
+    for (int pid : pageObjIds) {
+        auto& pStr = objects[static_cast<size_t>(pid - 1)];
+        size_t pos = pStr.find(token);
+        if (pos != std::string::npos) {
+            pStr.replace(pos, token.size(), extraFontRefs);
+        }
     }
 
     objects[0] = "<< /Type /Catalog /Pages 2 0 R >>";

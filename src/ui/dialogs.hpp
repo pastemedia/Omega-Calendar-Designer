@@ -161,4 +161,36 @@ private:
     QLabel* previewLabel_ = nullptr;
 };
 
+class PrintProofDialog : public QDialog {
+    Q_OBJECT
+public:
+    PrintProofDialog(
+        const document::Document* doc,
+        const calendar::CalendarModel* calendar,
+        size_t initialPageIndex,
+        const export_engine::SvgExportOptions& baseOpts,
+        QWidget* parent = nullptr
+    );
+
+private:
+    void renderProof();
+    void exportPdf();
+    void exportCmykPdf();
+    export_engine::SvgExportOptions currentOptions() const;
+
+    const document::Document* doc_ = nullptr;
+    const calendar::CalendarModel* calendar_ = nullptr;
+    size_t pageIndex_ = 0;
+    export_engine::SvgExportOptions baseOpts_;
+
+    QComboBox* pageCombo_ = nullptr;
+    QComboBox* zoomCombo_ = nullptr;
+    QCheckBox* bleedCropChk_ = nullptr;
+    QCheckBox* regColorChk_ = nullptr;
+    QCheckBox* bindingFoldChk_ = nullptr;
+    QCheckBox* spreadChk_ = nullptr;
+    QLabel* previewLabel_ = nullptr;
+    QLabel* summaryLabel_ = nullptr;
+};
+
 } // namespace omega::ui

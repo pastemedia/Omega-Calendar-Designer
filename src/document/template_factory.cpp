@@ -359,7 +359,7 @@ Page makeFrontCoverPage(
         // Exact DMU Table Top Cover Layout (dmu_p-01.png)
         ctx.fullBg("#FFFFFF", 0);
         // Subtle top-left crimson wedge/bar accent & bottom-right swoosh
-        ctx.rect("cover-top-accent", "Top Corner Accent", 0, 0, 18, 4.0, hexRgb("#991B1B"), 1, true);
+        ctx.rect("cover-top-accent", "Top Corner Accent", 0, 0, 18, 4.0, hexRgb("#991B1B"), 1, true).metadata["shapeVariant"] = "diagonal-tl";
         // Left column (2.5% - 49%)
         ctx.image("cover-logo", "Organization Logo", 3.0, 6.0, 11.5, 16.0, 6, true);
         ctx.text("cover-cal-lbl", "Calendar Year Badge", "Calendar\n" + std::to_string(startYear),
@@ -664,9 +664,9 @@ void buildAnnualPdfMatchedLayout(
     if (id == "dc-single-mount-institute") {
         // ILDS Nursing Institute (19x29 in)
         ctx.fullBg("#FFFFFF", 0);
-        ctx.image("photo-tl", "Top-Left Group Photo", 1.5, 1.0, 47.5, 9.2, 5);
-        ctx.image("photo-bl", "Bottom-Left Event Photo", 1.5, 11.0, 47.5, 9.2, 5);
-        ctx.image("photo-r", "Right Feature Photo", 50.5, 1.0, 48.0, 19.2, 5);
+        ctx.image("photo-tl", "Top-Left Group Photo", 1.5, 1.0, 47.5, 9.2, 5).metadata["clipShape"] = "slant-right";
+        ctx.image("photo-bl", "Bottom-Left Event Photo", 1.5, 11.0, 47.5, 9.2, 5).metadata["clipShape"] = "slant-right";
+        ctx.image("photo-r", "Right Feature Photo", 50.5, 1.0, 48.0, 19.2, 5).metadata["clipShape"] = "slant-left";
         ctx.rect("brand-band", "Dark Green Brand Band", 0, 21.0, 100, 5.5, hexRgb("#1B3B2B"), 2, true);
         ctx.text("year-title", "Year Heading", yrStr + " CALENDAR", 2.5, 22.0, 42.0, 3.8, hexRgb("#FDE68A"), "left", true, false, 0.0, 12);
         ctx.image("logo-center", "Institute Logo Badge", 46.0, 20.4, 9.8, 6.7, 10, true);
@@ -684,8 +684,8 @@ void buildAnnualPdfMatchedLayout(
         ctx.text("company-mtei", "Local Script Heading", "SRM Hospital • Imphal East", 23.0, 2.8, 25.0, 2.0, hexRgb("#0369A1"), "left", false, false, 0.0, 12);
         ctx.text("company", "Hospital Name", companyName, 23.0, 5.2, 25.5, 8.2, hexRgb("#1E3A8A"), "left", true, false, 0.0, 12, "company_name");
         ctx.text("tagline", "Hospital Tagline", "Compassionate Care.\nTrusted Healthcare.", 23.0, 14.0, 25.5, 4.8, hexRgb("#0F766E"), "left", false, true, 0.0, 12);
-        ctx.image("hero-building", "Hero Building Photo", 49.5, 0.0, 50.5, 20.0, 5);
-        ctx.rect("div-navy", "Header Divider Navy", 0, 20.2, 65.0, 1.8, hexRgb("#0F766E"), 3, true);
+        ctx.image("hero-building", "Hero Building Photo", 49.5, 0.0, 50.5, 20.0, 5).metadata["clipShape"] = "slant-left";
+        ctx.rect("div-navy", "Header Divider Navy", 0, 20.2, 65.0, 1.8, hexRgb("#0F766E"), 3, true).metadata["shapeVariant"] = "wave-bottom";
         ctx.rect("div-teal", "Header Divider Teal", 65.0, 20.2, 35.0, 1.8, hexRgb("#1E3A8A"), 3, true);
 
         static constexpr const char* kDepts[7] = {
@@ -723,7 +723,9 @@ void buildAnnualPdfMatchedLayout(
             ctx.image("thumb-" + std::to_string(k), "Event Thumb " + std::to_string(k + 1),
                       2.0 + k * (tw + gap), 13.8, tw, 9.6, 9);
         }
-        ctx.text("year-overlay", "Year Overlay", yrStr + " Calendar", 20.0, 42.6, 60.0, 4.8, rgbColor(255, 255, 255), "center", true, false, 0.0, 13);
+        auto& yrOv = ctx.text("year-overlay", "Year Overlay", yrStr + " Calendar", 20.0, 42.6, 60.0, 4.8, rgbColor(255, 255, 255), "center", true, false, 0.0, 13);
+        yrOv.metadata["textShadowColor"] = "#0F172A";
+        yrOv.metadata["textShadowOffsetMm"] = "1.0";
         ctx.text("theme-motto", "Theme Motto", "Theme: Purpose, Integrity & Service",
                  4.0, 48.7, 92.0, 3.1, hexRgb("#364B1C"), "center", true, true, 0.0, 12);
         ctx.grid("annual-grid", "Annual 12-Month Grid (4×3)", 2.0, 52.6, 96.0, 36.8, hexRgb("#4D6B2A"), 12, 4, 3, 0, 0, 1, false);
@@ -790,8 +792,10 @@ void buildAnnualPdfMatchedLayout(
         ctx.fullBg("#F8FAFC", 0);
         ctx.image("hero-full", "Full-Bleed Hero Photo", 0.0, 0.0, 100.0, 54.5, 3);
         ctx.image("logo-float", "Floating Circular Brand Logo", 3.0, 2.0, 16.0, 11.0, 10, true);
-        ctx.rect("ribbon-yr", "Year Ribbon Banner", 60.0, 49.5, 40.0, 5.0, hexRgb("#EA580C"), 8, true);
-        ctx.text("year-txt", "Calendar Year", "Calendar " + yrStr, 61.5, 50.4, 36.5, 3.4, rgbColor(255, 255, 255), "center", true, true, 0.0, 12);
+        ctx.rect("ribbon-yr", "Year Ribbon Banner", 60.0, 49.5, 40.0, 5.0, hexRgb("#EA580C"), 8, true).metadata["shapeVariant"] = "ribbon-right";
+        auto& yrTxt = ctx.text("year-txt", "Calendar Year", "Calendar " + yrStr, 61.5, 50.4, 36.5, 3.4, rgbColor(255, 255, 255), "center", true, true, 0.0, 12);
+        yrTxt.metadata["textShadowColor"] = "#7C2D12";
+        yrTxt.metadata["textShadowOffsetMm"] = "0.7";
         ctx.text("tagline", "Brand Tagline", "Taste Matters", 10.0, 55.2, 80.0, 3.2, hexRgb("#0F172A"), "center", true, false, 0.0, 12);
         ctx.text("branch-l", "Branch 1 Address", "Main Branch • " + contactLine, 3.0, 59.0, 45.0, 2.3, hexRgb("#334155"), "center", false, false, 0.0, 12);
         ctx.text("branch-r", "Branch 2 Address", "City Branch • Open Daily", 52.0, 59.0, 45.0, 2.3, hexRgb("#334155"), "center", false, false, 0.0, 12);
@@ -810,12 +814,12 @@ void buildAnnualPdfMatchedLayout(
         ctx.rect("year-pill", "Red Year Pill", 63.0, 6.2, 32.0, 4.6, hexRgb("#DC2626"), 5, false, 3.0);
         ctx.text("year-txt", "Year", yrStr, 63.5, 6.8, 31.0, 3.5, rgbColor(255, 255, 255), "center", true, false, 0.0, 12);
 
-        ctx.image("photo-hero-l", "Left Building Hero", 0.5, 13.0, 47.5, 36.0, 5);
+        ctx.image("photo-hero-l", "Left Building Hero", 0.5, 13.0, 47.5, 36.0, 5).metadata["clipShape"] = "slant-right";
         ctx.image("photo-bl", "Bottom-Left Facility", 0.5, 50.2, 47.5, 14.8, 5);
-        ctx.image("photo-r1", "Right Facility 1 (ICU)", 50.0, 14.2, 49.5, 16.8, 5);
-        ctx.image("photo-r2", "Right Facility 2 (Diagnostics)", 50.0, 32.2, 49.5, 16.8, 5);
-        ctx.image("photo-r3", "Right Facility 3 (OPD)", 50.0, 50.2, 49.5, 14.8, 5);
-        ctx.image("photo-overlap", "Center Feature (OT)", 18.0, 36.5, 38.0, 15.5, 9);
+        ctx.image("photo-r1", "Right Facility 1 (ICU)", 50.0, 14.2, 49.5, 16.8, 5).metadata["clipShape"] = "slant-left";
+        ctx.image("photo-r2", "Right Facility 2 (Diagnostics)", 50.0, 32.2, 49.5, 16.8, 5).metadata["clipShape"] = "slant-left";
+        ctx.image("photo-r3", "Right Facility 3 (OPD)", 50.0, 50.2, 49.5, 14.8, 5).metadata["clipShape"] = "slant-left";
+        ctx.image("photo-overlap", "Center Feature (OT)", 18.0, 36.5, 38.0, 15.5, 9).metadata["clipShape"] = "chevron";
 
         ctx.grid("annual-grid", "Annual 12-Month Grid (4×3)", 1.6, 66.0, 96.8, 28.4, hexRgb("#0284C7"), 12, 4, 3, 0, 0, 1, false);
         ctx.rect("footer-bar", "Navy Footer Bar", 0, 95.0, 100, 5.0, hexRgb("#0F172A"), 2, true);
@@ -964,7 +968,11 @@ void buildAnnualPdfMatchedLayout(
         // Divine Panthou (19.3x28.75 in)
         ctx.fullBg("#FFFFFF", 0);
         ctx.image("hero-top", "Top Hero Artwork", 0.0, 0.0, 100.0, 23.5, 3);
-        ctx.text("company", "Title / Organization", companyName, 40.0, 5.2, 56.0, 9.2, hexRgb("#92400E"), "right", true, false, 0.0, 12, "company_name");
+        auto& dpTitle = ctx.text("company", "Title / Organization", companyName, 40.0, 5.2, 56.0, 9.2, hexRgb("#92400E"), "right", true, false, 0.0, 12, "company_name");
+        dpTitle.metadata["textStrokeColor"] = "#FFFFFF";
+        dpTitle.metadata["textStrokeWidthMm"] = "0.8";
+        dpTitle.metadata["textShadowColor"] = "#0F172A";
+        dpTitle.metadata["textShadowOffsetMm"] = "0.7";
         ctx.text("sub", "Teachings Subtitle", "TEACHINGS & REFLECTIONS • PEACE & HARMONY", 40.0, 14.8, 56.0, 3.4, hexRgb("#475569"), "right", true, false, 0.0, 12);
         ctx.rect("addr-strip", "Olive Address Strip", 54.0, 19.5, 46.0, 4.0, hexRgb("#4D423A"), 6, true);
         ctx.text("contact", "Address Footer", contactLine, 55.5, 20.5, 42.5, 2.2, rgbColor(255, 255, 255), "right", false, false, 0.0, 12, "contact_line");
@@ -983,7 +991,7 @@ void buildAnnualPdfMatchedLayout(
     if (id == "dc-academy-4photo-3x4") {
         // RUDA Academy (19.1x28.7 in)
         ctx.fullBg("#FFFFFF", 0);
-        ctx.rect("top-accent-l", "Green Corner Accent", 0, 0, 22.0, 14.8, hexRgb("#16A34A"), 1, true);
+        ctx.rect("top-accent-l", "Green Corner Accent", 0, 0, 22.0, 14.8, hexRgb("#16A34A"), 1, true).metadata["shapeVariant"] = "diagonal-tl";
         ctx.image("logo", "Academy Circular Crest", 2.5, 2.0, 15.0, 10.6, 6, true);
         ctx.text("company", "Academy Name", companyName, 20.0, 3.0, 58.0, 6.2, hexRgb("#991B1B"), "center", true, false, 0.0, 12, "company_name");
         ctx.text("affil", "Affiliation / Location", contactLine, 20.0, 9.8, 58.0, 3.2, hexRgb("#1E293B"), "center", true, false, 0.0, 12, "contact_line");
@@ -994,7 +1002,9 @@ void buildAnnualPdfMatchedLayout(
             ctx.image("strip-" + std::to_string(k), "Activity Photo " + std::to_string(k + 1),
                       1.5 + k * (pw + 1.0), 15.4, pw, 12.6, 5);
         }
-        ctx.text("year-txt", "Year Display", yrStr + " CALENDAR", 72.0, 24.4, 26.0, 4.2, hexRgb("#DC2626"), "right", true, false, 0.0, 12);
+        auto& rudaYr = ctx.text("year-txt", "Year Display", yrStr + " CALENDAR", 72.0, 24.4, 26.0, 4.2, hexRgb("#DC2626"), "right", true, false, 0.0, 12);
+        rudaYr.metadata["textStrokeColor"] = "#FFFFFF";
+        rudaYr.metadata["textStrokeWidthMm"] = "0.7";
 
         ctx.grid("annual-grid", "Annual 12-Month Grid (3×4)", 1.8, 29.4, 96.4, 60.4, hexRgb("#16A34A"), 12, 3, 4, 0, 0, 1, true);
         ctx.legend("cover-holidays", "HOLIDAY LIST " + yrStr, 1.8, 90.8, 96.4, 8.4, hexRgb("#0284C7"), "multicolumn");
@@ -1153,7 +1163,7 @@ Document TemplateFactory::createDocumentWithConfig(
         } else if (tpl.id == "desk-8x6-tent" || tpl.id == "desk-a5-landscape") {
             // Exact DMU Table Top Month Page (dmu_p-02.png)
             ctx.fullBg("#FFFFFF", 0);
-            ctx.rect("corner-accent", "Top-Left Corner Accent", 0, 0, 16.0, 5.0, hexRgb("#991B1B"), 1, true);
+            ctx.rect("corner-accent", "Top-Left Corner Accent", 0, 0, 16.0, 5.0, hexRgb("#991B1B"), 1, true).metadata["shapeVariant"] = "diagonal-tl";
             ctx.image("logo-center", "Centered Logo", 44.0, 3.0, 12.0, 11.0, 6, true);
             ctx.text("company", "University / Company Name", companyName,
                      8.0, 15.0, 84.0, 9.5, hexRgb("#14532D"), "center", true, false, 0.0, 12, "company_name");
@@ -1161,10 +1171,10 @@ Document TemplateFactory::createDocumentWithConfig(
             ctx.grid("grid", "Calendar Grid (Right Half)", 51.0, 29.0, 46.5, 50.5, accent,
                      monthsPerSheet, 0, 0, -1, i, 1, false, "#A3E635", "#DC2626");
             ctx.legend("legend-" + key, "Month Holidays", 51.0, 80.2, 46.5, 4.6, accent, "inline");
-            ctx.rect("footer-lime", "Lime Footer Band", 0, 85.8, 100.0, 9.2, hexRgb("#84CC16"), 2, true);
+            ctx.rect("footer-lime", "Lime Footer Band", 0, 85.8, 100.0, 9.2, hexRgb("#84CC16"), 2, true).metadata["shapeVariant"] = "wave-top";
             ctx.text("footer-year", "Footer Year", "Calendar " + std::to_string(y),
                      62.0, 87.2, 35.0, 6.2, hexRgb("#0F172A"), "right", true, true, 0.0, 12);
-            ctx.rect("footer-crimson", "Crimson Printer Strip", 0, 95.5, 100.0, 4.5, hexRgb("#991B1B"), 2, true);
+            ctx.rect("footer-crimson", "Crimson Printer Strip", 0, 95.5, 100.0, 4.5, hexRgb("#991B1B"), 2, true).metadata["shapeVariant"] = "wave-top";
             ctx.text("contact", "Printer / Contact Line", contactLine,
                      2.5, 96.4, 95.0, 2.8, rgbColor(255, 255, 255), "left", false, false, 0.0, 12, "contact_line");
             addWireOHoles(page, wMm, 5.0, 16);

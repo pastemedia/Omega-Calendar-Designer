@@ -4,6 +4,8 @@
 #include "document/geometry.hpp"
 
 #include <QDragEnterEvent>
+#include <QDragLeaveEvent>
+#include <QDragMoveEvent>
 #include <QDropEvent>
 #include <QFileInfo>
 #include <QKeyEvent>
@@ -180,13 +182,37 @@ void CanvasView::dragEnterEvent(QDragEnterEvent* event) {
 
 void CanvasView::dragMoveEvent(QDragMoveEvent* event) {
     if (event->mimeData()->hasUrls()) {
-        event->acceptProposedAction();
-        return;
+        bool hasImg = false;
+        for (const auto& url : event->mimeData()->urls()) {
+            if (url.isLocalFile() && isSupportedImageFile(url.toLocalFile())) {
+                hasImg = true;
+                break;
+            }
+        }
+        if (hasImg) {
+            if (auto* cs = qobject_cast<CalendarScene*>(scene())) {
+                QPointF sp = mapToScene(event->position().toPoint());
+                QString slotId = cs->findImageSlotAt(sp);
+                if (!slotId.isEmpty()) cs->highlightDropTarget(slotId);
+                else cs->clearDropTargetHighlight();
+            }
+            event->acceptProposedAction();
+            return;
+        }
     }
     QGraphicsView::dragMoveEvent(event);
 }
 
+void CanvasView::dragLeaveEvent(QDragLeaveEvent* event) {
+    if (auto* cs = qobject_cast<CalendarScene*>(scene())) {
+        cs->clearDropTargetHighlight();
+    }
+    QGraphicsView::dragLeaveEvent(event);
+}
+
 void CanvasView::dropEvent(QDropEvent* event) {
+    auto* cs = qobject_cast<CalendarScene*>(scene());
+    if (cs) cs->clearDropTargetHighlight();
     if (event->mimeData()->hasUrls()) {
         QPointF sp = mapToScene(event->position().toPoint());
         int64_t xUm = document::mmToUm(sp.x() / CalendarScene::kPxPerMm);
@@ -194,7 +220,12 @@ void CanvasView::dropEvent(QDropEvent* event) {
         for (const auto& url : event->mimeData()->urls()) {
             QString local = url.toLocalFile();
             if (url.isLocalFile() && isSupportedImageFile(local)) {
-                emit imageFileDropped(local, xUm, yUm);
+                QString slotId = cs ? cs->findImageSlotAt(sp) : QString();
+                if (!slotId.isEmpty()) {
+                    emit imageFileDroppedOnObject(slotId, local);
+                } else {
+                    emit imageFileDropped(local, xUm, yUm);
+                }
                 event->acceptProposedAction();
                 return;
             }

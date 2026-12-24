@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.24)
 
 project(OmegaCalendarStudio
-    VERSION 0.1.0
+    VERSION 1.1.0
     DESCRIPTION "Offline-first desktop calendar designer and print production studio"
     LANGUAGES CXX
 )
@@ -36,6 +36,7 @@ add_library(omega_core STATIC
     src/document/template_factory.cpp
     src/document/ocal_archive.cpp
     src/export/svg_exporter.cpp
+    src/export/ttf_embedder.cpp
     src/export/cmyk_pdf_writer.cpp
     src/preflight/preflight_service.cpp
     src/imposition/imposition_service.cpp

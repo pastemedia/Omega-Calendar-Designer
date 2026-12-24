@@ -28,6 +28,11 @@ struct CmykPdfOptions {
     bool includeBindingMarks = true;
     bool showHolidays = true;
     bool showThaban = true;
+    bool bilingualWeekdays = true;
+    localization::LocaleId secondaryWeekdayLocale = localization::LocaleId::MniBeng;
+    localization::LocaleId thabanScript = localization::LocaleId::MniMtei;
+    std::string meiteiFontPath;
+    std::string bengaliFontPath;
     localization::Dictionary primaryDict;
     std::map<std::string, EmbeddedRasterImage> rasterImages;
 };
@@ -50,6 +55,7 @@ struct CmykPrepressReport {
     bool ok = false;
     int pageCount = 0;
     int embeddedImageCount = 0;
+    int embeddedUnicodeFontCount = 0;
     bool usesDeviceCmyk = false;
     bool hasMediaBox = false;
     bool hasBleedBox = false;

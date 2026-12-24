@@ -24,6 +24,7 @@
 #include <QPen>
 #include <QPixmap>
 #include <QSvgRenderer>
+#include <QTextCharFormat>
 #include <QTextCursor>
 #include <QTextOption>
 #include <algorithm>
@@ -33,10 +34,87 @@ namespace omega::canvas {
 namespace {
 
 constexpr int kObjIdRole = 0x1001;
+constexpr int kIsImageSlotRole = 0x1002;
 constexpr double kHandleSize = 9.0;
 
 QColor toQColor(const document::Color& c) {
     return QColor(QString::fromStdString(export_engine::SvgExporter::colorToCssHex(c)));
+}
+
+bool buildShapePath(QPainterPath& sp, double w, double h, const std::string& variant) {
+    if (variant == "wave-bottom") {
+        sp.moveTo(0, 0); sp.lineTo(w, 0); sp.lineTo(w, h * 0.90);
+        sp.cubicTo(w * 0.68, h * 0.72, w * 0.32, h * 1.12, 0, h * 0.86);
+        sp.closeSubpath();
+        return true;
+    }
+    if (variant == "wave-top") {
+        sp.moveTo(0, h * 0.22);
+        sp.cubicTo(w * 0.32, -h * 0.14, w * 0.68, h * 0.38, w, h * 0.08);
+        sp.lineTo(w, h); sp.lineTo(0, h);
+        sp.closeSubpath();
+        return true;
+    }
+    if (variant == "ribbon-left") {
+        double sl = std::min(w * 0.20, h * 0.48);
+        sp.moveTo(0, 0); sp.lineTo(w, 0); sp.lineTo(w - sl, h); sp.lineTo(0, h);
+        sp.closeSubpath();
+        return true;
+    }
+    if (variant == "ribbon-right") {
+        double sl = std::min(w * 0.20, h * 0.48);
+        sp.moveTo(sl, 0); sp.lineTo(w, 0); sp.lineTo(w, h); sp.lineTo(0, h);
+        sp.closeSubpath();
+        return true;
+    }
+    if (variant == "diagonal-tl") {
+        sp.moveTo(0, 0); sp.lineTo(w, 0); sp.lineTo(w * 0.58, h); sp.lineTo(0, h);
+        sp.closeSubpath();
+        return true;
+    }
+    if (variant == "diagonal-br") {
+        sp.moveTo(w * 0.42, 0); sp.lineTo(w, 0); sp.lineTo(w, h); sp.lineTo(0, h);
+        sp.closeSubpath();
+        return true;
+    }
+    return false;
+}
+
+bool buildClipPath(QPainterPath& cp, double w, double h, const std::string& clipShape) {
+    if (clipShape == "circle") {
+        cp.addEllipse(0, 0, w, h);
+        return true;
+    }
+    if (clipShape == "rounded") {
+        double r = std::min(w, h) * 0.08;
+        cp.addRoundedRect(0, 0, w, h, r, r);
+        return true;
+    }
+    if (clipShape == "slant-right") {
+        cp.moveTo(0, 0); cp.lineTo(w, 0); cp.lineTo(w * 0.87, h); cp.lineTo(0, h);
+        cp.closeSubpath();
+        return true;
+    }
+    if (clipShape == "slant-left") {
+        cp.moveTo(w * 0.13, 0); cp.lineTo(w, 0); cp.lineTo(w, h); cp.lineTo(0, h);
+        cp.closeSubpath();
+        return true;
+    }
+    if (clipShape == "chevron") {
+        cp.moveTo(w * 0.07, 0); cp.lineTo(w, 0); cp.lineTo(w * 0.93, h); cp.lineTo(0, h);
+        cp.closeSubpath();
+        return true;
+    }
+    if (clipShape == "arch") {
+        double r = std::min(w * 0.5, h * 0.42);
+        cp.moveTo(0, h); cp.lineTo(0, r);
+        cp.quadTo(0, 0, w * 0.5, 0);
+        cp.quadTo(w, 0, w, r);
+        cp.lineTo(w, h);
+        cp.closeSubpath();
+        return true;
+    }
+    return false;
 }
 
 class InlineEditableTextItem : public QGraphicsTextItem {
@@ -458,6 +536,9 @@ void CalendarScene::renderPage(
     selBox_ = nullptr;
     hoverBox_ = nullptr;
     hoveredObjectId_.clear();
+    dropTargetBox_ = nullptr;
+    dropTargetLbl_ = nullptr;
+    dropTargetId_.clear();
     rotStem_ = nullptr;
     rotHandle_ = nullptr;
     cropBox_ = nullptr;
@@ -586,6 +667,7 @@ void CalendarScene::renderPage(
             };
         }
         auto* wrap = new MovableDocItem(idStr, obj->locked, snapPx_, onSnapMove, onDbl, onHover);
+        wrap->setData(kIsImageSlotRole, obj->kind == document::ObjectKind::Image);
         wrap->setRect(0, 0, ow, oh);
         wrap->setPos(ox, oy);
         wrap->setZValue(obj->zOrder);
@@ -612,20 +694,28 @@ void CalendarScene::renderPage(
 
         switch (obj->kind) {
             case document::ObjectKind::Rect: {
-                double radPx = sceneMetaDouble(*obj, "cornerRadiusMm", 0.0) * kPxPerMm;
+                std::string sv = sceneMetaStr(*obj, "shapeVariant");
                 QPen rPen = obj->stroke ? QPen(toQColor(*obj->stroke),
                                                std::max(0.8, document::umToMm(obj->strokeWidthUm) * kPxPerMm))
                                         : Qt::NoPen;
-                if (radPx > 0.5) {
-                    QPainterPath rp;
-                    rp.addRoundedRect(0, 0, ow, oh, radPx, radPx);
-                    auto* pItem = new QGraphicsPathItem(rp, wrap);
+                QPainterPath sp;
+                if (!sv.empty() && buildShapePath(sp, ow, oh, sv)) {
+                    auto* pItem = new QGraphicsPathItem(sp, wrap);
                     pItem->setBrush(toQColor(obj->fill));
                     pItem->setPen(rPen);
                 } else {
-                    auto* r = new QGraphicsRectItem(0, 0, ow, oh, wrap);
-                    r->setBrush(toQColor(obj->fill));
-                    r->setPen(rPen);
+                    double radPx = sceneMetaDouble(*obj, "cornerRadiusMm", 0.0) * kPxPerMm;
+                    if (radPx > 0.5) {
+                        QPainterPath rp;
+                        rp.addRoundedRect(0, 0, ow, oh, radPx, radPx);
+                        auto* pItem = new QGraphicsPathItem(rp, wrap);
+                        pItem->setBrush(toQColor(obj->fill));
+                        pItem->setPen(rPen);
+                    } else {
+                        auto* r = new QGraphicsRectItem(0, 0, ow, oh, wrap);
+                        r->setBrush(toQColor(obj->fill));
+                        r->setPen(rPen);
+                    }
                 }
                 break;
             }
@@ -639,12 +729,6 @@ void CalendarScene::renderPage(
             }
             case document::ObjectKind::Text:
             case document::ObjectKind::VariableText: {
-                auto* t = new InlineEditableTextItem(
-                    idStr, QString::fromStdString(obj->text), wrap,
-                    [this](const QString& oid, const QString& updated) {
-                        emit objectTextEdited(oid, updated);
-                    });
-                t->setDefaultTextColor(toQColor(obj->fill));
                 auto metaGet = [&](const std::string& k, const std::string& def) {
                     auto itM = obj->metadata.find(k);
                     return (itM != obj->metadata.end() && !itM->second.empty()) ? itM->second : def;
@@ -666,14 +750,51 @@ void CalendarScene::renderPage(
                     isItalic,
                     tracking
                 );
+                std::string alignStr = metaGet("textAlign", "left");
+                std::string shadowHex = metaGet("textShadowColor", "");
+                double shadowOffMm = sceneMetaDouble(*obj, "textShadowOffsetMm", 0.0);
+                if (!shadowHex.empty() && shadowOffMm > 0.05) {
+                    double offPx = shadowOffMm * kPxPerMm;
+                    auto* sh = new QGraphicsTextItem(QString::fromStdString(obj->text), wrap);
+                    sh->setFont(f);
+                    sh->setDefaultTextColor(QColor(QString::fromStdString(shadowHex)));
+                    sh->setTextWidth(ow);
+                    QTextOption sopt = sh->document()->defaultTextOption();
+                    if (alignStr == "center") sopt.setAlignment(Qt::AlignHCenter);
+                    else if (alignStr == "right") sopt.setAlignment(Qt::AlignRight);
+                    else sopt.setAlignment(Qt::AlignLeft);
+                    sh->document()->setDefaultTextOption(sopt);
+                    sh->setPos(offPx, offPx);
+                    sh->setAcceptedMouseButtons(Qt::NoButton);
+                    sh->setZValue(-1.0);
+                }
+
+                auto* t = new InlineEditableTextItem(
+                    idStr, QString::fromStdString(obj->text), wrap,
+                    [this](const QString& oid, const QString& updated) {
+                        emit objectTextEdited(oid, updated);
+                    });
+                t->setDefaultTextColor(toQColor(obj->fill));
                 t->setFont(f);
                 t->setTextWidth(ow);
-                std::string alignStr = metaGet("textAlign", "left");
                 QTextOption topt = t->document()->defaultTextOption();
                 if (alignStr == "center") topt.setAlignment(Qt::AlignHCenter);
                 else if (alignStr == "right") topt.setAlignment(Qt::AlignRight);
                 else topt.setAlignment(Qt::AlignLeft);
                 t->document()->setDefaultTextOption(topt);
+
+                std::string strokeHex = metaGet("textStrokeColor", "");
+                double strokeWMm = sceneMetaDouble(*obj, "textStrokeWidthMm", 0.0);
+                if (!strokeHex.empty() && strokeWMm > 0.05) {
+                    QTextCursor cur(t->document());
+                    cur.select(QTextCursor::Document);
+                    QTextCharFormat fmt;
+                    QPen outlinePen(QColor(QString::fromStdString(strokeHex)),
+                                    std::max(0.6, strokeWMm * kPxPerMm));
+                    outlinePen.setJoinStyle(Qt::RoundJoin);
+                    fmt.setTextOutline(outlinePen);
+                    cur.mergeCharFormat(fmt);
+                }
                 break;
             }
             case document::ObjectKind::Image: {
@@ -802,16 +923,15 @@ void CalendarScene::renderPage(
                                 mp.end();
                             }
 
-                            // 5. Optional circular clip mask
-                            bool isCircleClip = (metaStr("clipShape", "") == "circle");
-                            if (isCircleClip) {
+                            // 5. Optional polygon/ellipse clip mask
+                            std::string cs = metaStr("clipShape", "");
+                            QPainterPath clipP;
+                            if (!cs.empty() && cs != "rect" && buildClipPath(clipP, img.width(), img.height(), cs)) {
                                 QImage masked(img.size(), QImage::Format_ARGB32);
                                 masked.fill(Qt::transparent);
                                 QPainter cp(&masked);
                                 cp.setRenderHint(QPainter::Antialiasing, true);
-                                QPainterPath path;
-                                path.addEllipse(masked.rect());
-                                cp.setClipPath(path);
+                                cp.setClipPath(clipP);
                                 cp.drawImage(0, 0, img);
                                 cp.end();
                                 img = masked;
@@ -828,9 +948,10 @@ void CalendarScene::renderPage(
                 }
                 imageHasAsset_.insert(idStr, drewImg);
                 if (!drewImg) {
-                    bool isCirclePh = (metaStr("clipShape", "") == "circle");
-                    if (isCirclePh) {
-                        auto* ph = new QGraphicsEllipseItem(0, 0, ow, oh, wrap);
+                    std::string cs = metaStr("clipShape", "");
+                    QPainterPath phPath;
+                    if (!cs.empty() && cs != "rect" && buildClipPath(phPath, ow, oh, cs)) {
+                        auto* ph = new QGraphicsPathItem(phPath, wrap);
                         ph->setBrush(QColor("#e2e8f0"));
                         ph->setPen(QPen(QColor("#94a3b8"), 1.0, Qt::DashLine));
                     } else {
@@ -1874,6 +1995,71 @@ void CalendarScene::contextMenuEvent(QGraphicsSceneContextMenuEvent* event) {
         return;
     }
     QGraphicsScene::contextMenuEvent(event);
+}
+
+QString CalendarScene::findImageSlotAt(const QPointF& scenePos) const {
+    QGraphicsItem* bestItem = nullptr;
+    double bestZ = -1e9;
+    for (auto* it : items(scenePos)) {
+        QGraphicsItem* cur = it;
+        while (cur) {
+            if (cur->data(kIsImageSlotRole).toBool() && !cur->data(kObjIdRole).toString().isEmpty()) {
+                if (cur->zValue() >= bestZ) {
+                    bestZ = cur->zValue();
+                    bestItem = cur;
+                }
+                break;
+            }
+            cur = cur->parentItem();
+        }
+    }
+    return bestItem ? bestItem->data(kObjIdRole).toString() : QString();
+}
+
+void CalendarScene::highlightDropTarget(const QString& objectId) {
+    if (objectId.isEmpty()) {
+        clearDropTargetHighlight();
+        return;
+    }
+    if (dropTargetId_ == objectId && dropTargetBox_) return;
+    QGraphicsItem* target = findItemById(objectId);
+    if (!target) {
+        clearDropTargetHighlight();
+        return;
+    }
+    dropTargetId_ = objectId;
+    QRectF r = target->sceneBoundingRect();
+    if (!dropTargetBox_) {
+        dropTargetBox_ = new QGraphicsRectItem();
+        QPen p(QColor("#10b981"), 2.5, Qt::DashLine);
+        p.setCosmetic(true);
+        dropTargetBox_->setPen(p);
+        dropTargetBox_->setBrush(QColor(16, 185, 129, 34));
+        dropTargetBox_->setZValue(980);
+        dropTargetBox_->setAcceptedMouseButtons(Qt::NoButton);
+        addItem(dropTargetBox_);
+    }
+    dropTargetBox_->setRect(r);
+    dropTargetBox_->show();
+
+    if (!dropTargetLbl_) {
+        dropTargetLbl_ = new QGraphicsSimpleTextItem("Drop to Replace Photo");
+        dropTargetLbl_->setBrush(QColor("#064e3b"));
+        QFont f; f.setPixelSize(11); f.setBold(true);
+        dropTargetLbl_->setFont(f);
+        dropTargetLbl_->setZValue(981);
+        dropTargetLbl_->setAcceptedMouseButtons(Qt::NoButton);
+        addItem(dropTargetLbl_);
+    }
+    QRectF br = dropTargetLbl_->boundingRect();
+    dropTargetLbl_->setPos(r.center().x() - br.width() * 0.5, r.center().y() - br.height() * 0.5);
+    dropTargetLbl_->show();
+}
+
+void CalendarScene::clearDropTargetHighlight() {
+    dropTargetId_.clear();
+    if (dropTargetBox_) dropTargetBox_->hide();
+    if (dropTargetLbl_) dropTargetLbl_->hide();
 }
 
 } // namespace omega::canvas

@@ -76,6 +76,9 @@ public:
     bool isCropEditing() const { return !cropEditingId_.isEmpty(); }
     void refreshOverlayForViewport();
     void clearCaches();
+    QString findImageSlotAt(const QPointF& scenePos) const;
+    void highlightDropTarget(const QString& objectId);
+    void clearDropTargetHighlight();
 
 signals:
     void objectSelected(const QString& objectId);
@@ -126,6 +129,11 @@ private:
     // Hover outline
     class QGraphicsRectItem* hoverBox_ = nullptr;
     QString hoveredObjectId_;
+
+    // Drop target highlight for smart drag-and-drop onto image slots
+    class QGraphicsRectItem* dropTargetBox_ = nullptr;
+    class QGraphicsSimpleTextItem* dropTargetLbl_ = nullptr;
+    QString dropTargetId_;
 
     // Zoom-invariant 8-handle resize + rotation overlay
     class QGraphicsRectItem* selBox_ = nullptr;

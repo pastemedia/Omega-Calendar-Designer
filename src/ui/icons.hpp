@@ -205,6 +205,14 @@ inline QIcon makeIcon(const QString& name, const QColor& stroke = QColor("#e2e8f
     } else if (name == "layer_mark") {
         p.drawEllipse(r(6, 6, 12, 12));
         ln(12, 3, 12, 21); ln(3, 12, 21, 12);
+    } else if (name == "proof") {
+        QPainterPath pg;
+        pg.moveTo(5 * u, 3 * u); pg.lineTo(14.5 * u, 3 * u);
+        pg.lineTo(18 * u, 6.5 * u); pg.lineTo(18 * u, 21 * u);
+        pg.lineTo(5 * u, 21 * u); pg.closeSubpath();
+        p.drawPath(pg);
+        p.drawEllipse(r(8.5, 10.5, 6.5, 6.5));
+        ln(14.0, 16.0, 19.5, 20.5);
     }
 
     p.end();
@@ -274,12 +282,40 @@ inline QPixmap renderPageThumbnail(const document::Document& doc, size_t pageInd
             case document::ObjectKind::Rect: {
                 p.setPen(Qt::NoPen);
                 p.setBrush(fill);
-                double rad = 0.0;
-                if (auto itR = o->metadata.find("cornerRadiusMm"); itR != o->metadata.end() && !itR->second.empty()) {
-                    try { rad = std::stod(itR->second) * scale; } catch (...) {}
+                std::string sv;
+                if (auto itS = o->metadata.find("shapeVariant"); itS != o->metadata.end()) sv = itS->second;
+                if (sv == "wave-bottom" || sv == "wave-top" || sv == "ribbon-left" ||
+                    sv == "ribbon-right" || sv == "diagonal-tl" || sv == "diagonal-br") {
+                    QPainterPath sp;
+                    double rx = rr.left(), ry = rr.top(), rw = rr.width(), rh = rr.height();
+                    if (sv == "wave-bottom") {
+                        sp.moveTo(rx, ry); sp.lineTo(rx + rw, ry); sp.lineTo(rx + rw, ry + rh * 0.90);
+                        sp.cubicTo(rx + rw * 0.68, ry + rh * 0.72, rx + rw * 0.32, ry + rh * 1.12, rx, ry + rh * 0.86);
+                        sp.closeSubpath();
+                    } else if (sv == "wave-top") {
+                        sp.moveTo(rx, ry + rh * 0.22);
+                        sp.cubicTo(rx + rw * 0.32, ry - rh * 0.14, rx + rw * 0.68, ry + rh * 0.38, rx + rw, ry + rh * 0.08);
+                        sp.lineTo(rx + rw, ry + rh); sp.lineTo(rx, ry + rh); sp.closeSubpath();
+                    } else if (sv == "ribbon-left") {
+                        double sl = std::min(rw * 0.20, rh * 0.48);
+                        sp.moveTo(rx, ry); sp.lineTo(rx + rw, ry); sp.lineTo(rx + rw - sl, ry + rh); sp.lineTo(rx, ry + rh); sp.closeSubpath();
+                    } else if (sv == "ribbon-right") {
+                        double sl = std::min(rw * 0.20, rh * 0.48);
+                        sp.moveTo(rx + sl, ry); sp.lineTo(rx + rw, ry); sp.lineTo(rx + rw, ry + rh); sp.lineTo(rx, ry + rh); sp.closeSubpath();
+                    } else if (sv == "diagonal-tl") {
+                        sp.moveTo(rx, ry); sp.lineTo(rx + rw, ry); sp.lineTo(rx + rw * 0.58, ry + rh); sp.lineTo(rx, ry + rh); sp.closeSubpath();
+                    } else {
+                        sp.moveTo(rx + rw * 0.42, ry); sp.lineTo(rx + rw, ry); sp.lineTo(rx + rw, ry + rh); sp.lineTo(rx, ry + rh); sp.closeSubpath();
+                    }
+                    p.drawPath(sp);
+                } else {
+                    double rad = 0.0;
+                    if (auto itR = o->metadata.find("cornerRadiusMm"); itR != o->metadata.end() && !itR->second.empty()) {
+                        try { rad = std::stod(itR->second) * scale; } catch (...) {}
+                    }
+                    if (rad > 0.3) p.drawRoundedRect(rr, rad, rad);
+                    else p.drawRect(rr);
                 }
-                if (rad > 0.3) p.drawRoundedRect(rr, rad, rad);
-                else p.drawRect(rr);
                 break;
             }
             case document::ObjectKind::Ellipse:
@@ -288,10 +324,28 @@ inline QPixmap renderPageThumbnail(const document::Document& doc, size_t pageInd
                 p.drawEllipse(rr);
                 break;
             case document::ObjectKind::Image: {
-                bool isCircle = false;
-                if (auto itC = o->metadata.find("clipShape"); itC != o->metadata.end() && itC->second == "circle") {
-                    isCircle = true;
-                }
+                std::string clipShape;
+                if (auto itC = o->metadata.find("clipShape"); itC != o->metadata.end()) clipShape = itC->second;
+                auto makeClip = [&]() {
+                    QPainterPath cp;
+                    double rx = rr.left(), ry = rr.top(), rw = rr.width(), rh = rr.height();
+                    if (clipShape == "circle") cp.addEllipse(rr);
+                    else if (clipShape == "rounded") cp.addRoundedRect(rr, std::min(rw, rh) * 0.08, std::min(rw, rh) * 0.08);
+                    else if (clipShape == "slant-right") {
+                        cp.moveTo(rx, ry); cp.lineTo(rx + rw, ry); cp.lineTo(rx + rw * 0.87, ry + rh); cp.lineTo(rx, ry + rh); cp.closeSubpath();
+                    } else if (clipShape == "slant-left") {
+                        cp.moveTo(rx + rw * 0.13, ry); cp.lineTo(rx + rw, ry); cp.lineTo(rx + rw, ry + rh); cp.lineTo(rx, ry + rh); cp.closeSubpath();
+                    } else if (clipShape == "chevron") {
+                        cp.moveTo(rx + rw * 0.07, ry); cp.lineTo(rx + rw, ry); cp.lineTo(rx + rw * 0.93, ry + rh); cp.lineTo(rx, ry + rh); cp.closeSubpath();
+                    } else if (clipShape == "arch") {
+                        double r = std::min(rw * 0.5, rh * 0.42);
+                        cp.moveTo(rx, ry + rh); cp.lineTo(rx, ry + r);
+                        cp.quadTo(rx, ry, rx + rw * 0.5, ry); cp.quadTo(rx + rw, ry, rx + rw, ry + r);
+                        cp.lineTo(rx + rw, ry + rh); cp.closeSubpath();
+                    }
+                    return cp;
+                };
+                bool hasClip = (!clipShape.empty() && clipShape != "rect");
                 bool drew = false;
                 auto it = doc.assets.find(o->assetPath);
                 if (!o->assetPath.empty() && it != doc.assets.end() && !it->second.empty()) {
@@ -313,10 +367,9 @@ inline QPixmap renderPageThumbnail(const document::Document& doc, size_t pageInd
                         }
                     }
                     if (!src.isNull()) {
-                        if (isCircle) {
+                        if (hasClip) {
                             p.save();
-                            QPainterPath cp; cp.addEllipse(rr);
-                            p.setClipPath(cp);
+                            p.setClipPath(makeClip());
                             p.drawImage(rr, src);
                             p.restore();
                         } else {
@@ -328,7 +381,7 @@ inline QPixmap renderPageThumbnail(const document::Document& doc, size_t pageInd
                 if (!drew) {
                     p.setPen(QPen(QColor("#94a3b8"), 0.5));
                     p.setBrush(QColor("#cbd5e1"));
-                    if (isCircle) p.drawEllipse(rr);
+                    if (hasClip) p.drawPath(makeClip());
                     else p.drawRect(rr);
                 }
                 break;

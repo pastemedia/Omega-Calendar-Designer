@@ -31,6 +31,7 @@ public:
     explicit MainWindow(QWidget* parent = nullptr);
 
     void openNewProjectDialog();
+    void openPrintProofDialog();
     void openPrintStudio();
     void openDatasetManager(datasets::DatasetKind kind);
     void openBatchDialog();
@@ -64,6 +65,7 @@ private:
     void insertImageFromDisk(int64_t xUm, int64_t yUm, int64_t wUm, int64_t hUm);
     void insertImagePath(const QString& path, int64_t xUm, int64_t yUm, int64_t wUm, int64_t hUm);
     void replaceImageById(const QString& id);
+    void replaceImageSlotFromPath(const QString& objectId, const QString& path);
     void selectTool(canvas::CanvasTool tool);
     void duplicateSelectedObject();
     void deleteSelectedObject();
@@ -130,6 +132,10 @@ private:
     QSpinBox* propTracking_ = nullptr;
     QDoubleSpinBox* propOpacity_ = nullptr;
     QCheckBox* propLock_ = nullptr;
+    QComboBox* propClipShape_ = nullptr;
+    QComboBox* propShapeVariant_ = nullptr;
+    QCheckBox* propTextOutline_ = nullptr;
+    QCheckBox* propTextShadow_ = nullptr;
     QMap<int, QAction*> toolActions_;
 
     // Image editing controls
