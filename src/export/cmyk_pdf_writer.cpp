@@ -21,20 +21,121 @@ constexpr double kPtPerMm = 72.0 / 25.4;
 
 inline double mmToPt(double mm) { return mm * kPtPerMm; }
 
-std::string pdfEscape(std::string_view s) {
+uint32_t decodeUtf8At(std::string_view s, size_t i, size_t& nextOut) {
+    if (i >= s.size()) { nextOut = i; return 0; }
+    uint8_t c0 = static_cast<uint8_t>(s[i]);
+    if (c0 < 0x80) { nextOut = i + 1; return c0; }
+    if ((c0 & 0xE0) == 0xC0 && i + 1 < s.size()) {
+        uint8_t c1 = static_cast<uint8_t>(s[i + 1]);
+        if ((c1 & 0xC0) == 0x80) { nextOut = i + 2; return ((c0 & 0x1Fu) << 6) | (c1 & 0x3Fu); }
+    }
+    if ((c0 & 0xF0) == 0xE0 && i + 2 < s.size()) {
+        uint8_t c1 = static_cast<uint8_t>(s[i + 1]);
+        uint8_t c2 = static_cast<uint8_t>(s[i + 2]);
+        if ((c1 & 0xC0) == 0x80 && (c2 & 0xC0) == 0x80) {
+            nextOut = i + 3;
+            return ((c0 & 0x0Fu) << 12) | ((c1 & 0x3Fu) << 6) | (c2 & 0x3Fu);
+        }
+    }
+    if ((c0 & 0xF8) == 0xF0 && i + 3 < s.size()) {
+        uint8_t c1 = static_cast<uint8_t>(s[i + 1]);
+        uint8_t c2 = static_cast<uint8_t>(s[i + 2]);
+        uint8_t c3 = static_cast<uint8_t>(s[i + 3]);
+        if ((c1 & 0xC0) == 0x80 && (c2 & 0xC0) == 0x80 && (c3 & 0xC0) == 0x80) {
+            nextOut = i + 4;
+            return ((c0 & 0x07u) << 18) | ((c1 & 0x3Fu) << 12) | ((c2 & 0x3Fu) << 6) | (c3 & 0x3Fu);
+        }
+    }
+    nextOut = i + 1;
+    return '?';
+}
+
+uint8_t cpToWinAnsi(uint32_t cp) {
+    if (cp >= 0x20 && cp <= 0x7E) return static_cast<uint8_t>(cp);
+    if (cp >= 0xA0 && cp <= 0xFF) return static_cast<uint8_t>(cp);
+    switch (cp) {
+        case '\n': case '\r': case '\t': return ' ';
+        case 0x20AC: return 0x80; // €
+        case 0x2026: return 0x85; // …
+        case 0x2018: return 0x91; // ‘
+        case 0x2019: return 0x92; // ’
+        case 0x201C: return 0x93; // “
+        case 0x201D: return 0x94; // ”
+        case 0x2022: return 0x95; // •
+        case 0x2013: return 0x96; // –
+        case 0x2014: return 0x97; // —
+        case 0x2122: return 0x99; // ™
+        case 0x00B0: return 0xB0; // °
+        case 0x2219: return 0x95; // bullet operator
+        default: return 0;
+    }
+}
+
+std::string pdfEscapeWinAnsi(std::string_view utf8) {
     std::string out;
-    out.reserve(s.size() + 8);
-    for (unsigned char c : s) {
-        if (c == '(' || c == ')' || c == '\\') {
+    out.reserve(utf8.size() + 8);
+    size_t i = 0;
+    while (i < utf8.size()) {
+        size_t nextI = i;
+        uint32_t cp = decodeUtf8At(utf8, i, nextI);
+        i = nextI;
+        uint8_t b = cpToWinAnsi(cp);
+        if (b == 0) continue;
+        if (b == '(' || b == ')' || b == '\\') {
             out.push_back('\\');
-            out.push_back(static_cast<char>(c));
-        } else if (c >= 32 && c <= 126) {
-            out.push_back(static_cast<char>(c));
-        } else if (c == '\n' || c == '\r' || c == '\t') {
-            out.push_back(' ');
+            out.push_back(static_cast<char>(b));
+        } else if (b >= 32 && b <= 126) {
+            out.push_back(static_cast<char>(b));
+        } else {
+            char oct[5];
+            oct[0] = '\\';
+            oct[1] = static_cast<char>('0' + ((b >> 6) & 7));
+            oct[2] = static_cast<char>('0' + ((b >> 3) & 7));
+            oct[3] = static_cast<char>('0' + (b & 7));
+            oct[4] = '\0';
+            out.append(oct, 4);
         }
     }
     return out;
+}
+
+// Standard-14 AFM advance widths (1/1000 em) for WinAnsi 0x20..0x7E
+int helveticaCharWidth1000(uint8_t b, bool isBold) {
+    static constexpr int16_t kReg[95] = {
+        278,278,355,556,556,889,667,191,333,333,389,584,278,333,278,278, // 0x20..0x2F
+        556,556,556,556,556,556,556,556,556,556,278,278,584,584,584,556, // 0x30..0x3F
+        1015,667,667,722,722,667,611,778,722,278,500,667,556,833,722,778,// 0x40..0x4F
+        667,778,722,667,611,722,667,944,667,667,611,278,278,278,469,556, // 0x50..0x5F
+        333,556,556,500,556,556,278,556,556,222,222,500,222,833,556,556, // 0x60..0x6F
+        556,556,333,500,278,556,500,722,500,500,500,334,260,334,584      // 0x70..0x7E
+    };
+    static constexpr int16_t kBold[95] = {
+        278,333,474,556,556,889,722,238,333,333,389,584,278,333,278,278, // 0x20..0x2F
+        556,556,556,556,556,556,556,556,556,556,333,333,584,584,584,611, // 0x30..0x3F
+        975,722,722,722,722,667,611,778,722,278,556,722,611,833,722,778, // 0x40..0x4F
+        667,778,722,667,611,722,667,944,667,667,611,333,278,333,584,556, // 0x50..0x5F
+        333,556,611,556,611,556,333,611,611,278,278,556,278,889,611,611, // 0x60..0x6F
+        611,611,389,556,333,611,556,778,556,556,500,389,280,389,584      // 0x70..0x7E
+    };
+    if (b >= 0x20 && b <= 0x7E) return isBold ? kBold[b - 0x20] : kReg[b - 0x20];
+    switch (b) {
+        case 0x95: return 350;  // •
+        case 0x96: return 556;  // –
+        case 0x97: return 1000; // —
+        case 0x85: return 1000; // …
+        case 0x91: case 0x92: return 222; // ‘ ’
+        case 0x93: case 0x94: return isBold ? 500 : 333; // “ ”
+        case 0x99: return 1000; // ™
+        case 0xB0: return 400;  // °
+        case 0xA9: return 737;  // ©
+        case 0xD7: return 584;  // ×
+        case 0xA0: return 278;  // NBSP
+        default: return 556;
+    }
+}
+
+bool isBoldPdfFont(const char* fontName) {
+    return fontName && (fontName[1] == '2' || fontName[1] == '4');
 }
 
 std::string monthNameEn(int m) {
@@ -77,6 +178,123 @@ bool tryParseJpeg(const std::string& bytes, int& widthOut, int& heightOut, int& 
         i += segLen;
     }
     return false;
+}
+
+uint32_t readBe32Png(const uint8_t* p) {
+    return (static_cast<uint32_t>(p[0]) << 24) | (static_cast<uint32_t>(p[1]) << 16) |
+           (static_cast<uint32_t>(p[2]) << 8) | static_cast<uint32_t>(p[3]);
+}
+
+uint8_t paethPredictor(uint8_t a, uint8_t b, uint8_t c) {
+    int p = static_cast<int>(a) + static_cast<int>(b) - static_cast<int>(c);
+    int pa = std::abs(p - static_cast<int>(a));
+    int pb = std::abs(p - static_cast<int>(b));
+    int pc = std::abs(p - static_cast<int>(c));
+    if (pa <= pb && pa <= pc) return a;
+    if (pb <= pc) return b;
+    return c;
+}
+
+// Zero-dependency 8-bit non-interlaced PNG decoder -> 8-bit RGB (composites alpha over white).
+bool tryDecodePngToRgb(const std::string& bytes, EmbeddedRasterImage& out) {
+    if (bytes.size() < 33) return false;
+    const auto* d = reinterpret_cast<const uint8_t*>(bytes.data());
+    static constexpr uint8_t kSig[8] = {137, 80, 78, 71, 13, 10, 26, 10};
+    for (int k = 0; k < 8; ++k) if (d[k] != kSig[k]) return false;
+
+    uint32_t w = 0, h = 0;
+    uint8_t bitDepth = 0, colorType = 0, interlace = 0;
+    std::string idat;
+    size_t pos = 8;
+    while (pos + 12 <= bytes.size()) {
+        uint32_t len = readBe32Png(d + pos);
+        if (pos + 12 + static_cast<size_t>(len) > bytes.size()) break;
+        const uint8_t* type = d + pos + 4;
+        const uint8_t* payload = d + pos + 8;
+        if (type[0] == 'I' && type[1] == 'H' && type[2] == 'D' && type[3] == 'R' && len >= 13) {
+            w = readBe32Png(payload);
+            h = readBe32Png(payload + 4);
+            bitDepth = payload[8];
+            colorType = payload[9];
+            interlace = payload[12];
+        } else if (type[0] == 'I' && type[1] == 'D' && type[2] == 'A' && type[3] == 'T') {
+            idat.append(reinterpret_cast<const char*>(payload), len);
+        } else if (type[0] == 'I' && type[1] == 'E' && type[2] == 'N' && type[3] == 'D') {
+            break;
+        }
+        pos += 12 + static_cast<size_t>(len);
+    }
+
+    if (w == 0 || h == 0 || w > 8192 || h > 8192 || bitDepth != 8 || interlace != 0 || idat.empty()) {
+        return false;
+    }
+    int bpp = 0;
+    if (colorType == 2) bpp = 3;      // RGB
+    else if (colorType == 6) bpp = 4; // RGBA
+    else if (colorType == 0) bpp = 1; // Gray
+    else if (colorType == 4) bpp = 2; // Gray+Alpha
+    else return false;
+
+    size_t stride = static_cast<size_t>(w) * static_cast<size_t>(bpp);
+    size_t expectedRaw = static_cast<size_t>(h) * (stride + 1);
+    std::string raw(expectedRaw, '\0');
+    uLongf destLen = static_cast<uLongf>(expectedRaw);
+    if (uncompress(reinterpret_cast<Bytef*>(raw.data()), &destLen,
+                   reinterpret_cast<const Bytef*>(idat.data()),
+                   static_cast<uLong>(idat.size())) != Z_OK || destLen != expectedRaw) {
+        return false;
+    }
+
+    std::vector<uint8_t> prev(stride, 0);
+    std::vector<uint8_t> cur(stride, 0);
+    out.width = static_cast<int>(w);
+    out.height = static_cast<int>(h);
+    out.components = 3;
+    out.rawPixels.resize(static_cast<size_t>(w) * static_cast<size_t>(h) * 3);
+    auto* dst = reinterpret_cast<uint8_t*>(out.rawPixels.data());
+
+    for (uint32_t y = 0; y < h; ++y) {
+        const uint8_t* row = reinterpret_cast<const uint8_t*>(raw.data()) + static_cast<size_t>(y) * (stride + 1);
+        uint8_t filter = row[0];
+        const uint8_t* src = row + 1;
+        for (size_t x = 0; x < stride; ++x) {
+            uint8_t a = (x >= static_cast<size_t>(bpp)) ? cur[x - static_cast<size_t>(bpp)] : 0;
+            uint8_t b = prev[x];
+            uint8_t c = (x >= static_cast<size_t>(bpp)) ? prev[x - static_cast<size_t>(bpp)] : 0;
+            uint8_t v = src[x];
+            switch (filter) {
+                case 0: cur[x] = v; break;
+                case 1: cur[x] = static_cast<uint8_t>(v + a); break;
+                case 2: cur[x] = static_cast<uint8_t>(v + b); break;
+                case 3: cur[x] = static_cast<uint8_t>(v + ((static_cast<int>(a) + static_cast<int>(b)) >> 1)); break;
+                case 4: cur[x] = static_cast<uint8_t>(v + paethPredictor(a, b, c)); break;
+                default: return false;
+            }
+        }
+        size_t rowDst = static_cast<size_t>(y) * static_cast<size_t>(w) * 3;
+        for (uint32_t x = 0; x < w; ++x) {
+            uint8_t r = 255, g = 255, bl = 255;
+            if (colorType == 2) {
+                r = cur[x * 3]; g = cur[x * 3 + 1]; bl = cur[x * 3 + 2];
+            } else if (colorType == 6) {
+                uint8_t al = cur[x * 4 + 3];
+                r = static_cast<uint8_t>((cur[x * 4] * al + 255 * (255 - al)) / 255);
+                g = static_cast<uint8_t>((cur[x * 4 + 1] * al + 255 * (255 - al)) / 255);
+                bl = static_cast<uint8_t>((cur[x * 4 + 2] * al + 255 * (255 - al)) / 255);
+            } else if (colorType == 0) {
+                r = g = bl = cur[x];
+            } else if (colorType == 4) {
+                uint8_t gr = cur[x * 2];
+                uint8_t al = cur[x * 2 + 1];
+                r = g = bl = static_cast<uint8_t>((gr * al + 255 * (255 - al)) / 255);
+            }
+            dst[rowDst + x * 3] = r;
+            dst[rowDst + x * 3 + 1] = g;
+            dst[rowDst + x * 3 + 2] = bl;
+        }
+        std::swap(prev, cur);
+    }
+    return true;
 }
 
 std::string zlibDeflate(const std::string& input) {
@@ -160,9 +378,10 @@ ScriptRunKind classifyCpForPdf(uint32_t cp, const PdfFontPack* fonts) {
     return ScriptRunKind::Latin;
 }
 
-void drawTextRunsAt(std::ostringstream& s, const char* baseFontName, double sizePt, double xPt, double yPt,
-                    std::string_view text, PdfFontPack* fonts, int renderMode = 0) {
-    double curX = xPt;
+double measurePdfRunWidthPt(const char* baseFontName, double sizePt, std::string_view text,
+                             const PdfFontPack* fonts, double trackingPt = 0.0, double hScale = 1.0) {
+    bool bold = isBoldPdfFont(baseFontName);
+    double totalPt = 0.0;
     size_t i = 0;
     while (i < text.size()) {
         size_t nextI = i;
@@ -173,9 +392,54 @@ void drawTextRunsAt(std::ostringstream& s, const char* baseFontName, double size
         while (runEnd < text.size()) {
             size_t lookNext = runEnd;
             uint32_t nextCp = peekUtf8Cp(text, runEnd, lookNext);
-            // Keep spaces/digits attached to active non-Latin run only if the font maps them, else split cleanly
-            ScriptRunKind nextKind = classifyCpForPdf(nextCp, fonts);
-            if (nextKind != kind) break;
+            if (classifyCpForPdf(nextCp, fonts) != kind) break;
+            runEnd = lookNext;
+        }
+        std::string_view run = text.substr(runStart, runEnd - runStart);
+        i = runEnd;
+
+        if (kind == ScriptRunKind::Meitei && fonts && fonts->meitei) {
+            totalPt += (fonts->meitei->measureUtf8RunUnits(run) * sizePt) / 1000.0;
+        } else if (kind == ScriptRunKind::Bengali && fonts && fonts->bengali) {
+            totalPt += (fonts->bengali->measureUtf8RunUnits(run) * sizePt) / 1000.0;
+        } else {
+            size_t j = 0;
+            while (j < run.size()) {
+                size_t nj = j;
+                uint32_t lcp = decodeUtf8At(run, j, nj);
+                j = nj;
+                uint8_t b = cpToWinAnsi(lcp);
+                if (b == 0) continue;
+                totalPt += (static_cast<double>(helveticaCharWidth1000(b, bold)) * sizePt) / 1000.0;
+                if (std::abs(trackingPt) > 0.01) totalPt += trackingPt;
+            }
+        }
+    }
+    return totalPt * hScale;
+}
+
+double drawTextRunsAt(std::ostringstream& s, const char* baseFontName, double sizePt, double xPt, double yPt,
+                      std::string_view text, PdfFontPack* fonts, int renderMode = 0,
+                      double trackingPt = 0.0, double hScale = 1.0, double vScale = 1.0,
+                      double baselineShiftPt = 0.0, double wordSpacePt = 0.0) {
+    double curX = xPt;
+    double yEff = yPt + baselineShiftPt;
+    bool bold = isBoldPdfFont(baseFontName);
+    double tz = std::clamp(hScale * 100.0, 25.0, 400.0);
+    double vs = std::clamp(vScale, 0.25, 4.0);
+    bool hasTextState = (std::abs(trackingPt) > 0.01 || std::abs(wordSpacePt) > 0.01 || std::abs(tz - 100.0) > 0.5);
+    if (hasTextState) s << "q\n";
+    size_t i = 0;
+    while (i < text.size()) {
+        size_t nextI = i;
+        uint32_t cp = peekUtf8Cp(text, i, nextI);
+        ScriptRunKind kind = classifyCpForPdf(cp, fonts);
+        size_t runStart = i;
+        size_t runEnd = nextI;
+        while (runEnd < text.size()) {
+            size_t lookNext = runEnd;
+            uint32_t nextCp = peekUtf8Cp(text, runEnd, lookNext);
+            if (classifyCpForPdf(nextCp, fonts) != kind) break;
             runEnd = lookNext;
         }
         std::string_view run = text.substr(runStart, runEnd - runStart);
@@ -184,24 +448,46 @@ void drawTextRunsAt(std::ostringstream& s, const char* baseFontName, double size
         if (kind == ScriptRunKind::Meitei && fonts && fonts->meitei) {
             double widthUnits = 0.0;
             std::string hex = fonts->meitei->encodeUtf8RunToHex(run, widthUnits);
-            s << "BT " << renderMode << " Tr /F5 " << sizePt << " Tf 1 0 0 1 " << curX << ' ' << yPt
+            s << "BT " << renderMode << " Tr ";
+            if (std::abs(tz - 100.0) > 0.5) s << tz << " Tz ";
+            s << "/F5 " << sizePt << " Tf 1 0 0 " << vs << ' ' << curX << ' ' << yEff
               << " Tm " << hex << " Tj ET\n";
-            curX += (widthUnits * sizePt) / 1000.0;
+            curX += ((widthUnits * sizePt) / 1000.0) * hScale;
         } else if (kind == ScriptRunKind::Bengali && fonts && fonts->bengali) {
             double widthUnits = 0.0;
             std::string hex = fonts->bengali->encodeUtf8RunToHex(run, widthUnits);
-            s << "BT " << renderMode << " Tr /F6 " << sizePt << " Tf 1 0 0 1 " << curX << ' ' << yPt
+            s << "BT " << renderMode << " Tr ";
+            if (std::abs(tz - 100.0) > 0.5) s << tz << " Tz ";
+            s << "/F6 " << sizePt << " Tf 1 0 0 " << vs << ' ' << curX << ' ' << yEff
               << " Tm " << hex << " Tj ET\n";
-            curX += (widthUnits * sizePt) / 1000.0;
+            curX += ((widthUnits * sizePt) / 1000.0) * hScale;
         } else {
-            std::string esc = pdfEscape(run);
+            std::string esc = pdfEscapeWinAnsi(run);
             if (!esc.empty()) {
-                s << "BT " << renderMode << " Tr /" << baseFontName << ' ' << sizePt << " Tf 1 0 0 1 "
-                  << curX << ' ' << yPt << " Tm (" << esc << ") Tj ET\n";
-                curX += static_cast<double>(run.size()) * sizePt * 0.52;
+                s << "BT " << renderMode << " Tr ";
+                if (std::abs(trackingPt) > 0.01) s << trackingPt << " Tc ";
+                if (std::abs(wordSpacePt) > 0.01) s << wordSpacePt << " Tw ";
+                if (std::abs(tz - 100.0) > 0.5) s << tz << " Tz ";
+                s << '/' << baseFontName << ' ' << sizePt << " Tf 1 0 0 " << vs << ' '
+                  << curX << ' ' << yEff << " Tm (" << esc << ") Tj ET\n";
+                double adv = 0.0;
+                size_t j = 0;
+                while (j < run.size()) {
+                    size_t nj = j;
+                    uint32_t lcp = decodeUtf8At(run, j, nj);
+                    j = nj;
+                    uint8_t b = cpToWinAnsi(lcp);
+                    if (b == 0) continue;
+                    adv += (static_cast<double>(helveticaCharWidth1000(b, bold)) * sizePt) / 1000.0;
+                    if (std::abs(trackingPt) > 0.01) adv += trackingPt;
+                    if (b == ' ' && std::abs(wordSpacePt) > 0.01) adv += wordSpacePt;
+                }
+                curX += adv * hScale;
             }
         }
     }
+    if (hasTextState) s << "Q\n";
+    return curX - xPt;
 }
 
 void drawText(std::ostringstream& s, const char* fontName, double sizePt, double xPt, double yPt,
@@ -209,25 +495,30 @@ void drawText(std::ostringstream& s, const char* fontName, double sizePt, double
     drawTextRunsAt(s, fontName, sizePt, xPt, yPt, text, fonts, 0);
 }
 
-void drawStyledText(std::ostringstream& s, const char* fontName, double sizePt, double xPt, double yPt,
-                    std::string_view text, PdfFontPack* fonts,
-                    const CmykTuple& fillCmyk,
-                    const CmykTuple* strokeCmyk, double strokeWidthPt,
-                    const CmykTuple* shadowCmyk, double shadowOffsetPt) {
+double drawStyledText(std::ostringstream& s, const char* fontName, double sizePt, double xPt, double yPt,
+                      std::string_view text, PdfFontPack* fonts,
+                      const CmykTuple& fillCmyk,
+                      const CmykTuple* strokeCmyk, double strokeWidthPt,
+                      const CmykTuple* shadowCmyk, double shadowOffsetPt,
+                      double trackingPt = 0.0, double hScale = 1.0, double vScale = 1.0,
+                      double baselineShiftPt = 0.0, double wordSpacePt = 0.0) {
     if (shadowCmyk && shadowOffsetPt > 0.1) {
         s << "q\n";
         setFillCmyk(s, shadowCmyk->c, shadowCmyk->m, shadowCmyk->y, shadowCmyk->k);
-        drawTextRunsAt(s, fontName, sizePt, xPt + shadowOffsetPt, yPt - shadowOffsetPt, text, fonts, 0);
+        drawTextRunsAt(s, fontName, sizePt, xPt + shadowOffsetPt, yPt - shadowOffsetPt, text, fonts, 0,
+                       trackingPt, hScale, vScale, baselineShiftPt, wordSpacePt);
         s << "Q\n";
     }
     if (strokeCmyk && strokeWidthPt > 0.1) {
         s << "q\n" << strokeWidthPt << " w 1 J 1 j\n";
         setStrokeCmyk(s, strokeCmyk->c, strokeCmyk->m, strokeCmyk->y, strokeCmyk->k);
-        drawTextRunsAt(s, fontName, sizePt, xPt, yPt, text, fonts, 1);
+        drawTextRunsAt(s, fontName, sizePt, xPt, yPt, text, fonts, 1,
+                       trackingPt, hScale, vScale, baselineShiftPt, wordSpacePt);
         s << "Q\n";
     }
     setFillCmyk(s, fillCmyk.c, fillCmyk.m, fillCmyk.y, fillCmyk.k);
-    drawTextRunsAt(s, fontName, sizePt, xPt, yPt, text, fonts, 0);
+    return drawTextRunsAt(s, fontName, sizePt, xPt, yPt, text, fonts, 0,
+                          trackingPt, hScale, vScale, baselineShiftPt, wordSpacePt);
 }
 
 void drawCircle(std::ostringstream& s, double cx, double cy, double r, bool fill, bool stroke) {
@@ -557,7 +848,7 @@ void drawCalendarGridPdf(std::ostringstream& s, const Coord& co,
     setFillCmyk(s, mCol.c, mCol.m, mCol.y, mCol.k);
     std::string mLabel = opts.primaryDict.lookup("month." + std::to_string(month.month), monthNameEn(month.month));
     std::string hdrTxt = style.isMini ? mLabel : (mLabel + " " + std::to_string(month.year));
-    double mEstW = static_cast<double>(hdrTxt.size()) * (hdrPt / kPtPerMm) * 0.50;
+    double mEstW = measurePdfRunWidthPt(mFn, hdrPt, hdrTxt, fonts) / kPtPerMm;
     double mPadMm = style.isMini ? 1.8 : 3.5;
     double mXMm = gx + badgeW + mPadMm;
     if (style.monthAlign == "center") mXMm = gx + badgeW + (gw - badgeW - mEstW) * 0.5;
@@ -1113,6 +1404,23 @@ std::string CmykPdfWriter::exportDocumentBytes(
                 ++reportOut.embeddedImageCount;
                 return id;
             }
+            EmbeddedRasterImage pngImg;
+            if (tryDecodePngToRgb(ai->second, pngImg)) {
+                std::string compressed = zlibDeflate(pngImg.rawPixels);
+                if (!compressed.empty()) {
+                    std::ostringstream xobj;
+                    xobj << "<< /Type /XObject /Subtype /Image /Width " << pngImg.width
+                         << " /Height " << pngImg.height
+                         << " /ColorSpace /DeviceRGB"
+                         << " /BitsPerComponent 8 /Filter /FlateDecode /Length " << compressed.size()
+                         << " >>\nstream\n" << compressed << "\nendstream";
+                    int id = static_cast<int>(objects.size()) + 1;
+                    objects.push_back(xobj.str());
+                    embeddedXObjIds[assetPath] = id;
+                    ++reportOut.embeddedImageCount;
+                    return id;
+                }
+            }
         }
         return 0;
     };
@@ -1219,7 +1527,16 @@ std::string CmykPdfWriter::exportDocumentBytes(
                     bool isUnderline = parseMetaStrPdf(*obj, "fontUnderline", "0") == "1";
                     bool isStrike = parseMetaStrPdf(*obj, "fontStrike", "0") == "1";
                     bool isUpper = parseMetaStrPdf(*obj, "textUppercase", "0") == "1";
+                    bool isSmallCaps = parseMetaStrPdf(*obj, "textSmallCaps", "0") == "1";
+                    int superSub = static_cast<int>(std::lround(parseMetaDoublePdf(*obj, "textSuperSub", 0.0)));
                     double lineHeightPct = std::clamp(parseMetaDoublePdf(*obj, "lineHeightPct", 120.0), 80.0, 250.0);
+                    double trackingPct = std::clamp(parseMetaDoublePdf(*obj, "letterSpacing", 0.0), -25.0, 100.0);
+                    double hScale = std::clamp(parseMetaDoublePdf(*obj, "textHScale", 100.0), 50.0, 200.0) / 100.0;
+                    double vScale = std::clamp(parseMetaDoublePdf(*obj, "textVScale", 100.0), 50.0, 200.0) / 100.0;
+                    double baselineShiftPt = std::clamp(parseMetaDoublePdf(*obj, "baselineShiftPt", 0.0), -40.0, 40.0);
+                    double padMm = std::clamp(parseMetaDoublePdf(*obj, "textPadMm", 0.0), 0.0, 20.0);
+                    std::string warpMode = parseMetaStrPdf(*obj, "textWarp", "none");
+                    double warpBend = std::clamp(parseMetaDoublePdf(*obj, "textWarpBend", 0.0), -60.0, 60.0);
                     std::string vAlignStr = parseMetaStrPdf(*obj, "textVAlign", "middle");
                     const char* fn = pdfFontKey(isBold, isItalic);
 
@@ -1229,6 +1546,11 @@ std::string CmykPdfWriter::exportDocumentBytes(
                         setFillCmyk(cs, bgc.c, bgc.m, bgc.y, bgc.k);
                         cs << co.x(x) << ' ' << co.yRect(y, h) << ' ' << mmToPt(w) << ' ' << mmToPt(h) << " re f\n";
                     }
+
+                    double txBoxX = x + padMm;
+                    double txBoxY = y + padMm;
+                    double txBoxW = std::max(2.0, w - 2.0 * padMm);
+                    double txBoxH = std::max(2.0, h - 2.0 * padMm);
 
                     std::string strokeHex = parseMetaStrPdf(*obj, "textStrokeColor");
                     double strokeMm = parseMetaDoublePdf(*obj, "textStrokeWidthMm", 0.0);
@@ -1241,7 +1563,7 @@ std::string CmykPdfWriter::exportDocumentBytes(
 
                     std::string rawTxt = isUpper ? toAsciiUpperPdf(obj->text) : obj->text;
                     auto lines = splitLinesPdf(rawTxt);
-                    double autoLineH = h / static_cast<double>(std::max<size_t>(1, lines.size()));
+                    double autoLineH = txBoxH / static_cast<double>(std::max<size_t>(1, lines.size()));
                     double explicitPt = parseMetaDoublePdf(*obj, "fontSizePt", 0.0);
                     double fpt = 12.0;
                     if (explicitPt > 0.5) {
@@ -1254,8 +1576,8 @@ std::string CmykPdfWriter::exportDocumentBytes(
                             for (unsigned char ch : ln) if ((ch & 0xC0) != 0x80) ++gCnt;
                             maxLen = std::max(maxLen, gCnt);
                         }
-                        if (maxLen > 0 && w > 2.0) {
-                            double maxPt = mmToPt((w * 0.94) / (static_cast<double>(maxLen) * (isBold ? 0.58 : 0.52)));
+                        if (maxLen > 0 && txBoxW > 2.0) {
+                            double maxPt = mmToPt((txBoxW * 0.94) / (static_cast<double>(maxLen) * (isBold ? 0.58 : 0.52)));
                             if (fpt > maxPt) fpt = std::max(4.0, maxPt);
                         }
                     }
@@ -1264,72 +1586,175 @@ std::string CmykPdfWriter::exportDocumentBytes(
                     double blockH = (lines.size() <= 1)
                                         ? fMm
                                         : ((static_cast<double>(lines.size()) - 1.0) * lineStepMm + fMm);
-                    double baseY0 = y + (h - blockH) * 0.5 + fMm * 0.82;
-                    if (vAlignStr == "top") baseY0 = y + fMm * 0.90;
-                    else if (vAlignStr == "bottom") baseY0 = y + h - blockH + fMm * 0.82;
+                    double baseY0 = txBoxY + (txBoxH - blockH) * 0.5 + fMm * 0.80;
+                    if (vAlignStr == "top") baseY0 = txBoxY + fMm * 0.88;
+                    else if (vAlignStr == "bottom") baseY0 = txBoxY + txBoxH - blockH + fMm * 0.80;
 
                     auto richSpans = richtext::parseSpans(parseMetaStrPdf(*obj, "richRuns"));
                     std::string alignStr = parseMetaStrPdf(*obj, "textAlign", "left");
+                    auto applyEffectiveCase = [&](const std::string& src, bool smallCapsFlag) -> std::string {
+                        return (smallCapsFlag && !isUpper) ? toAsciiUpperPdf(src) : src;
+                    };
+                    auto runEffectiveMetrics = [&](double basePt, int ssMode, bool scFlag, double& ptOut, double& bsOut) {
+                        ptOut = basePt;
+                        bsOut = baselineShiftPt;
+                        if (ssMode == 1) { ptOut *= 0.62; bsOut += basePt * 0.34; }
+                        else if (ssMode == 2) { ptOut *= 0.62; bsOut -= basePt * 0.16; }
+                        if (scFlag && !isUpper) ptOut *= 0.78;
+                    };
+
+                    bool useWarp = (!warpMode.empty() && warpMode != "none" && std::abs(warpBend) > 0.5 && lines.size() == 1);
+                    if (useWarp) {
+                        // Place each UTF-8 glyph along the Photoshop warp curve with tangent rotation
+                        double effPt = fpt, effBs = baselineShiftPt;
+                        runEffectiveMetrics(fpt, superSub, isSmallCaps, effPt, effBs);
+                        std::string warpedText = applyEffectiveCase(lines[0], isSmallCaps);
+                        double trPt = effPt * (trackingPct / 100.0);
+                        std::vector<std::string> glyphs;
+                        size_t gi = 0;
+                        while (gi < warpedText.size()) {
+                            size_t nj = gi;
+                            decodeUtf8At(warpedText, gi, nj);
+                            glyphs.push_back(warpedText.substr(gi, nj - gi));
+                            gi = nj;
+                        }
+                        double totalWPt = 0.0;
+                        std::vector<double> gWidths;
+                        gWidths.reserve(glyphs.size());
+                        for (const auto& g : glyphs) {
+                            double gw = measurePdfRunWidthPt(fn, effPt, g, &fontPack, trPt, hScale);
+                            gWidths.push_back(gw);
+                            totalWPt += gw;
+                        }
+                        double startXPt = co.x(txBoxX);
+                        if (alignStr == "center") startXPt = co.x(txBoxX) + (mmToPt(txBoxW) - totalWPt) * 0.5;
+                        else if (alignStr == "right") startXPt = co.x(txBoxX + txBoxW) - totalWPt;
+                        double baseYPt = co.yTop(baseY0) + effBs;
+                        double bendNorm = warpBend / 100.0;
+                        double ampPt = std::max(8.0, mmToPt(txBoxH) * 0.85) * bendNorm;
+                        constexpr double kPi = 3.14159265358979323846;
+                        double cursorX = startXPt;
+                        for (size_t idx = 0; idx < glyphs.size(); ++idx) {
+                            double gw = gWidths[idx];
+                            double t = (totalWPt > 0.1) ? ((cursorX + gw * 0.5 - startXPt) / totalWPt) : 0.5;
+                            double dy = 0.0, slope = 0.0;
+                            if (warpMode == "arc" || warpMode == "arch") {
+                                double u = t * 2.0 - 1.0;
+                                dy = ampPt * (1.0 - u * u);
+                                slope = (totalWPt > 1.0) ? (-4.0 * ampPt * u / totalWPt) : 0.0;
+                            } else if (warpMode == "flag") {
+                                dy = ampPt * std::sin(t * 2.0 * kPi);
+                                slope = (totalWPt > 1.0) ? (ampPt * 2.0 * kPi * std::cos(t * 2.0 * kPi) / totalWPt) : 0.0;
+                            } else if (warpMode == "wave") {
+                                dy = ampPt * 0.7 * std::sin(t * 3.0 * kPi);
+                                slope = (totalWPt > 1.0) ? (ampPt * 0.7 * 3.0 * kPi * std::cos(t * 3.0 * kPi) / totalWPt) : 0.0;
+                            } else if (warpMode == "rise") {
+                                dy = ampPt * (t - 0.5) * 1.4;
+                                slope = (totalWPt > 1.0) ? (ampPt * 1.4 / totalWPt) : 0.0;
+                            }
+                            double ang = (warpMode == "arch") ? 0.0 : std::atan(slope);
+                            double csA = std::cos(ang), snA = std::sin(ang);
+                            double gx = cursorX + gw * 0.5;
+                            double gy = baseYPt + dy;
+                            cs << "q " << csA << ' ' << snA << ' ' << -snA << ' ' << csA << ' '
+                               << (gx - csA * gx + snA * gy) << ' ' << (gy - snA * gx - csA * gy) << " cm\n";
+                            drawStyledText(cs, fn, effPt, cursorX, gy, glyphs[idx], &fontPack, fc,
+                                           useStroke ? &sc : nullptr, mmToPt(strokeMm),
+                                           useShadow ? &shc : nullptr, mmToPt(shadowMm),
+                                           trPt, hScale, vScale, 0.0, 0.0);
+                            cs << "Q\n";
+                            cursorX += gw;
+                        }
+                        break;
+                    }
+
                     int lineCpOffset = 0;
                     for (size_t li = 0; li < lines.size(); ++li) {
-                        size_t gCnt = 0;
-                        for (unsigned char ch : lines[li]) if ((ch & 0xC0) != 0x80) ++gCnt;
-                        double estW = static_cast<double>(gCnt) * (fMm * (isBold ? 0.56 : 0.50));
-                        double txMm = x;
-                        if (alignStr == "center") txMm = x + (w - estW) * 0.5;
-                        else if (alignStr == "right") txMm = x + w - estW;
-                        double clampedX = std::max(x, txMm);
                         double lyMm = baseY0 + static_cast<double>(li) * lineStepMm;
+                        double lineYPt = co.yTop(lyMm);
                         if (richSpans.empty()) {
-                            drawStyledText(cs, fn, fpt, co.x(clampedX), co.yTop(lyMm),
-                                           lines[li], &fontPack, fc,
-                                           useStroke ? &sc : nullptr, mmToPt(strokeMm),
-                                           useShadow ? &shc : nullptr, mmToPt(shadowMm));
+                            double effPt = fpt, effBs = baselineShiftPt;
+                            runEffectiveMetrics(fpt, superSub, isSmallCaps, effPt, effBs);
+                            std::string outLine = applyEffectiveCase(lines[li], isSmallCaps);
+                            double trPt = effPt * (trackingPct / 100.0);
+                            double exactWPt = measurePdfRunWidthPt(fn, effPt, outLine, &fontPack, trPt, hScale);
+                            double wordSpacePt = 0.0;
+                            if (alignStr == "justify" && li + 1 < lines.size() && exactWPt < mmToPt(txBoxW)) {
+                                int spaces = 0;
+                                for (char ch : outLine) if (ch == ' ') ++spaces;
+                                if (spaces > 0) wordSpacePt = (mmToPt(txBoxW) - exactWPt) / (spaces * hScale);
+                            }
+                            double txPt = co.x(txBoxX);
+                            if (alignStr == "center") txPt = co.x(txBoxX) + (mmToPt(txBoxW) - exactWPt) * 0.5;
+                            else if (alignStr == "right") txPt = co.x(txBoxX + txBoxW) - exactWPt;
+                            double drawnPt = drawStyledText(cs, fn, effPt, txPt, lineYPt,
+                                                            outLine, &fontPack, fc,
+                                                            useStroke ? &sc : nullptr, mmToPt(strokeMm),
+                                                            useShadow ? &shc : nullptr, mmToPt(shadowMm),
+                                                            trPt, hScale, vScale, effBs, wordSpacePt);
                             if (isUnderline || isStrike) {
                                 setStrokeCmyk(cs, fc.c, fc.m, fc.y, fc.k);
-                                double ruleW = std::max(0.4, fpt * 0.055);
+                                double ruleW = std::max(0.4, effPt * 0.055);
                                 cs << ruleW << " w\n";
-                                double lineLenPt = mmToPt(std::min(w, std::max(2.0, estW)));
-                                double x0Pt = co.x(clampedX);
+                                double lineLenPt = std::max(2.0, drawnPt);
                                 if (isUnderline) {
-                                    double uy = co.yTop(lyMm + fMm * 0.14);
-                                    cs << x0Pt << ' ' << uy << " m " << (x0Pt + lineLenPt) << ' ' << uy << " l S\n";
+                                    double uy = lineYPt + effBs - effPt * 0.14;
+                                    cs << txPt << ' ' << uy << " m " << (txPt + lineLenPt) << ' ' << uy << " l S\n";
                                 }
                                 if (isStrike) {
-                                    double sy = co.yTop(lyMm - fMm * 0.28);
-                                    cs << x0Pt << ' ' << sy << " m " << (x0Pt + lineLenPt) << ' ' << sy << " l S\n";
+                                    double sy = lineYPt + effBs + effPt * 0.28;
+                                    cs << txPt << ' ' << sy << " m " << (txPt + lineLenPt) << ' ' << sy << " l S\n";
                                 }
                             }
                         } else {
                             auto runs = richtext::resolveLineRuns(
-                                lines[li], lineCpOffset, richSpans, "", fpt, isBold, isItalic, isUnderline);
-                            double runXMm = clampedX;
+                                lines[li], lineCpOffset, richSpans, "", fpt, isBold, isItalic, isUnderline,
+                                obj->fontFamily, baselineShiftPt, superSub, isSmallCaps);
+                            // Pass 1: measure exact total width across all runs with AFM/TTF metrics
+                            double totalLineWPt = 0.0;
+                            struct RunMetrics { double effPt; double effBs; double trPt; const char* rFn; std::string txt; double advPt; };
+                            std::vector<RunMetrics> rMetrics;
+                            rMetrics.reserve(runs.size());
                             for (const auto& rn : runs) {
-                                double rPt = (rn.sizePt > 0.5) ? std::clamp(rn.sizePt, 4.0, 200.0) : fpt;
-                                double rMm = rPt / kPtPerMm;
-                                CmykTuple rc = rn.colorHex.empty() ? fc : hexToCmykPdf(rn.colorHex, fc);
+                                double basePt = (rn.sizePt > 0.5) ? std::clamp(rn.sizePt, 4.0, 200.0) : fpt;
+                                double effPt = basePt, effBs = rn.baselineShiftPt;
+                                if (rn.superSub == 1) { effPt *= 0.62; effBs += basePt * 0.34; }
+                                else if (rn.superSub == 2) { effPt *= 0.62; effBs -= basePt * 0.16; }
+                                if (rn.smallCaps && !isUpper) effPt *= 0.78;
+                                double trPt = effPt * (trackingPct / 100.0);
                                 const char* rFn = pdfFontKey(rn.bold, rn.italic);
-                                drawStyledText(cs, rFn, rPt, co.x(runXMm), co.yTop(lyMm),
-                                               rn.text, &fontPack, rc,
-                                               useStroke ? &sc : nullptr, mmToPt(strokeMm),
-                                               useShadow ? &shc : nullptr, mmToPt(shadowMm));
-                                int rg = richtext::utf8CodepointLength(rn.text);
-                                double rEstW = static_cast<double>(rg) * (rMm * (rn.bold ? 0.56 : 0.50));
+                                std::string rTxt = applyEffectiveCase(rn.text, rn.smallCaps);
+                                double wPt = measurePdfRunWidthPt(rFn, effPt, rTxt, &fontPack, trPt, hScale);
+                                totalLineWPt += wPt;
+                                rMetrics.push_back({effPt, effBs, trPt, rFn, std::move(rTxt), wPt});
+                            }
+                            double runXPt = co.x(txBoxX);
+                            if (alignStr == "center") runXPt = co.x(txBoxX) + (mmToPt(txBoxW) - totalLineWPt) * 0.5;
+                            else if (alignStr == "right") runXPt = co.x(txBoxX + txBoxW) - totalLineWPt;
+                            // Pass 2: draw each run sequentially at exact measured advance
+                            for (size_t ri = 0; ri < runs.size(); ++ri) {
+                                const auto& rn = runs[ri];
+                                const auto& rm = rMetrics[ri];
+                                CmykTuple rc = rn.colorHex.empty() ? fc : hexToCmykPdf(rn.colorHex, fc);
+                                double drawnPt = drawStyledText(cs, rm.rFn, rm.effPt, runXPt, lineYPt,
+                                                                rm.txt, &fontPack, rc,
+                                                                useStroke ? &sc : nullptr, mmToPt(strokeMm),
+                                                                useShadow ? &shc : nullptr, mmToPt(shadowMm),
+                                                                rm.trPt, hScale, vScale, rm.effBs, 0.0);
                                 if (rn.underline || isStrike) {
                                     setStrokeCmyk(cs, rc.c, rc.m, rc.y, rc.k);
-                                    cs << std::max(0.4, rPt * 0.055) << " w\n";
-                                    double rx0 = co.x(runXMm);
-                                    double rLen = mmToPt(std::max(1.0, rEstW));
+                                    cs << std::max(0.4, rm.effPt * 0.055) << " w\n";
+                                    double rLen = std::max(1.0, drawnPt);
                                     if (rn.underline) {
-                                        double uy = co.yTop(lyMm + rMm * 0.14);
-                                        cs << rx0 << ' ' << uy << " m " << (rx0 + rLen) << ' ' << uy << " l S\n";
+                                        double uy = lineYPt + rm.effBs - rm.effPt * 0.14;
+                                        cs << runXPt << ' ' << uy << " m " << (runXPt + rLen) << ' ' << uy << " l S\n";
                                     }
                                     if (isStrike) {
-                                        double sy = co.yTop(lyMm - rMm * 0.28);
-                                        cs << rx0 << ' ' << sy << " m " << (rx0 + rLen) << ' ' << sy << " l S\n";
+                                        double sy = lineYPt + rm.effBs + rm.effPt * 0.28;
+                                        cs << runXPt << ' ' << sy << " m " << (runXPt + rLen) << ' ' << sy << " l S\n";
                                     }
                                 }
-                                runXMm += rEstW;
+                                runXPt += (drawnPt > 0.01) ? drawnPt : rm.advPt;
                             }
                         }
                         lineCpOffset += richtext::utf8CodepointLength(lines[li]) + 1;

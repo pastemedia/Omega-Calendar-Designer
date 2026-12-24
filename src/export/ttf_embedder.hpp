@@ -23,6 +23,7 @@ public:
     // Encodes a UTF-8 run of codepoints belonging to this font into a PDF hex string "<XXXX...>"
     // of 16-bit glyph IDs, records used glyph->codepoint mappings, and adds width in 1/1000 em units.
     std::string encodeUtf8RunToHex(std::string_view utf8, double& widthUnitsOut);
+    double measureUtf8RunUnits(std::string_view utf8) const;
 
     bool hasUsedGlyphs() const { return !usedGidToCp_.empty(); }
 

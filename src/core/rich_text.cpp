@@ -42,19 +42,18 @@ std::string jsonEscape(std::string_view s) {
     return out;
 }
 
-std::string formatPt(double pt) {
-    double r = std::round(pt * 10.0) / 10.0;
-    if (std::abs(r - std::round(r)) < 0.05) {
-        return std::to_string(static_cast<int>(std::round(r)));
+std::string formatNum1(double v) {
+    double r = std::round(v * 10.0) / 10.0;
+    if (std::abs(r) < 0.05) return "0";
+    bool neg = (r < 0.0);
+    double ar = std::abs(r);
+    if (std::abs(ar - std::round(ar)) < 0.05) {
+        return (neg ? "-" : "") + std::to_string(static_cast<int>(std::round(ar)));
     }
-    char buf[32];
-    int whole = static_cast<int>(std::floor(r));
-    int tenths = static_cast<int>(std::lround((r - whole) * 10.0));
+    int whole = static_cast<int>(std::floor(ar));
+    int tenths = static_cast<int>(std::lround((ar - whole) * 10.0));
     if (tenths == 10) { ++whole; tenths = 0; }
-    buf[0] = '\0';
-    std::string s = std::to_string(whole) + "." + std::to_string(tenths);
-    (void)buf;
-    return s;
+    return (neg ? "-" : "") + std::to_string(whole) + "." + std::to_string(tenths);
 }
 
 } // namespace
@@ -96,10 +95,14 @@ std::vector<TextSpan> parseSpans(std::string_view jsonStr) {
         sp.start = getInt("s", 0);
         sp.len = getInt("l", 0);
         sp.colorHex = getStr("c");
+        sp.fontFamily = getStr("f");
         sp.sizePt = getDouble("p", 0.0);
+        sp.baselineShiftPt = getDouble("bs", 0.0);
         sp.bold = getInt("b", -1);
         sp.italic = getInt("i", -1);
         sp.underline = getInt("u", -1);
+        sp.superSub = getInt("ss", -1);
+        sp.smallCaps = getInt("sc", -1);
         if (sp.len > 0 && sp.start >= 0 && !sp.isEmptyOverride()) {
             out.push_back(std::move(sp));
         }
@@ -123,10 +126,14 @@ std::string serializeSpans(const std::vector<TextSpan>& spans) {
         }
         out += "{\"s\":" + std::to_string(sp.start) + ",\"l\":" + std::to_string(sp.len);
         if (!sp.colorHex.empty()) out += ",\"c\":\"" + jsonEscape(sp.colorHex) + "\"";
-        if (sp.sizePt > 0.0) out += ",\"p\":" + formatPt(sp.sizePt);
+        if (!sp.fontFamily.empty()) out += ",\"f\":\"" + jsonEscape(sp.fontFamily) + "\"";
+        if (sp.sizePt > 0.0) out += ",\"p\":" + formatNum1(sp.sizePt);
+        if (std::abs(sp.baselineShiftPt) >= 0.05) out += ",\"bs\":" + formatNum1(sp.baselineShiftPt);
         if (sp.bold >= 0) out += ",\"b\":" + std::to_string(sp.bold ? 1 : 0);
         if (sp.italic >= 0) out += ",\"i\":" + std::to_string(sp.italic ? 1 : 0);
         if (sp.underline >= 0) out += ",\"u\":" + std::to_string(sp.underline ? 1 : 0);
+        if (sp.superSub >= 0) out += ",\"ss\":" + std::to_string(std::clamp(sp.superSub, 0, 2));
+        if (sp.smallCaps >= 0) out += ",\"sc\":" + std::to_string(sp.smallCaps ? 1 : 0);
         out.push_back('}');
     }
     if (!first) out.push_back(']');
@@ -159,19 +166,27 @@ std::vector<TextSpan> applySpanStyle(
         for (int idx = a; idx < b; ++idx) {
             auto& cell = grid[static_cast<size_t>(idx)];
             if (!sp.colorHex.empty()) cell.colorHex = sp.colorHex;
+            if (!sp.fontFamily.empty()) cell.fontFamily = sp.fontFamily;
             if (sp.sizePt > 0.0) cell.sizePt = sp.sizePt;
+            if (std::abs(sp.baselineShiftPt) >= 0.05) cell.baselineShiftPt = sp.baselineShiftPt;
             if (sp.bold >= 0) cell.bold = sp.bold;
             if (sp.italic >= 0) cell.italic = sp.italic;
             if (sp.underline >= 0) cell.underline = sp.underline;
+            if (sp.superSub >= 0) cell.superSub = sp.superSub;
+            if (sp.smallCaps >= 0) cell.smallCaps = sp.smallCaps;
         }
     }
     for (int idx = s0; idx < s1; ++idx) {
         auto& cell = grid[static_cast<size_t>(idx)];
         if (!patch.colorHex.empty()) cell.colorHex = patch.colorHex;
+        if (!patch.fontFamily.empty()) cell.fontFamily = patch.fontFamily;
         if (patch.sizePt > 0.0) cell.sizePt = patch.sizePt;
+        if (std::abs(patch.baselineShiftPt) >= 0.05) cell.baselineShiftPt = patch.baselineShiftPt;
         if (patch.bold >= 0) cell.bold = patch.bold;
         if (patch.italic >= 0) cell.italic = patch.italic;
         if (patch.underline >= 0) cell.underline = patch.underline;
+        if (patch.superSub >= 0) cell.superSub = patch.superSub;
+        if (patch.smallCaps >= 0) cell.smallCaps = patch.smallCaps;
     }
 
     std::vector<TextSpan> result;
@@ -201,15 +216,23 @@ std::vector<TextSpan> clearSpanProperty(
     bool clearSize,
     bool clearBold,
     bool clearItalic,
-    bool clearUnderline
+    bool clearUnderline,
+    bool clearFont,
+    bool clearBaseline,
+    bool clearSuperSub,
+    bool clearSmallCaps
 ) {
     std::vector<TextSpan> out;
     for (auto sp : existing) {
         if (clearColor) sp.colorHex.clear();
+        if (clearFont) sp.fontFamily.clear();
         if (clearSize) sp.sizePt = 0.0;
+        if (clearBaseline) sp.baselineShiftPt = 0.0;
         if (clearBold) sp.bold = -1;
         if (clearItalic) sp.italic = -1;
         if (clearUnderline) sp.underline = -1;
+        if (clearSuperSub) sp.superSub = -1;
+        if (clearSmallCaps) sp.smallCaps = -1;
         if (!sp.isEmptyOverride() && sp.len > 0) {
             if (!out.empty() && out.back().start + out.back().len == sp.start && out.back().sameStyle(sp)) {
                 out.back().len += sp.len;
@@ -229,12 +252,17 @@ std::vector<ResolvedRun> resolveLineRuns(
     double defSizePt,
     bool defBold,
     bool defItalic,
-    bool defUnderline
+    bool defUnderline,
+    const std::string& defFontFamily,
+    double defBaselineShiftPt,
+    int defSuperSub,
+    bool defSmallCaps
 ) {
     std::vector<ResolvedRun> runs;
     if (lineUtf8.empty()) return runs;
     if (spans.empty()) {
-        runs.push_back({std::string(lineUtf8), defColorHex, defSizePt, defBold, defItalic, defUnderline});
+        runs.push_back({std::string(lineUtf8), defColorHex, defFontFamily, defSizePt,
+                        defBaselineShiftPt, defBold, defItalic, defUnderline, defSuperSub, defSmallCaps});
         return runs;
     }
 
@@ -242,17 +270,25 @@ std::vector<ResolvedRun> resolveLineRuns(
     auto styleAt = [&](int globalIdx) -> ResolvedRun {
         ResolvedRun r;
         r.colorHex = defColorHex;
+        r.fontFamily = defFontFamily;
         r.sizePt = defSizePt;
+        r.baselineShiftPt = defBaselineShiftPt;
         r.bold = defBold;
         r.italic = defItalic;
         r.underline = defUnderline;
+        r.superSub = defSuperSub;
+        r.smallCaps = defSmallCaps;
         for (const auto& sp : spans) {
             if (globalIdx >= sp.start && globalIdx < sp.start + sp.len) {
                 if (!sp.colorHex.empty()) r.colorHex = sp.colorHex;
+                if (!sp.fontFamily.empty()) r.fontFamily = sp.fontFamily;
                 if (sp.sizePt > 0.0) r.sizePt = sp.sizePt;
+                if (std::abs(sp.baselineShiftPt) >= 0.05) r.baselineShiftPt = sp.baselineShiftPt;
                 if (sp.bold >= 0) r.bold = (sp.bold != 0);
                 if (sp.italic >= 0) r.italic = (sp.italic != 0);
                 if (sp.underline >= 0) r.underline = (sp.underline != 0);
+                if (sp.superSub >= 0) r.superSub = sp.superSub;
+                if (sp.smallCaps >= 0) r.smallCaps = (sp.smallCaps != 0);
             }
         }
         return r;
@@ -262,10 +298,14 @@ std::vector<ResolvedRun> resolveLineRuns(
         ResolvedRun st = styleAt(lineCpOffset + static_cast<int>(i));
         if (!runs.empty() &&
             runs.back().colorHex == st.colorHex &&
+            runs.back().fontFamily == st.fontFamily &&
             runs.back().sizePt == st.sizePt &&
+            runs.back().baselineShiftPt == st.baselineShiftPt &&
             runs.back().bold == st.bold &&
             runs.back().italic == st.italic &&
-            runs.back().underline == st.underline) {
+            runs.back().underline == st.underline &&
+            runs.back().superSub == st.superSub &&
+            runs.back().smallCaps == st.smallCaps) {
             runs.back().text += cps[i];
         } else {
             st.text = cps[i];

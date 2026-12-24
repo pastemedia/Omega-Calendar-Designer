@@ -870,19 +870,7 @@ void MainWindow::setupOptionsBar() {
             if (updatingProps_) return;
             QString fam = ctxFont_->currentText().trimmed();
             if (fam.isEmpty()) return;
-            if (scene_) scene_->commitActiveInlineTextEdit();
-            auto* obj = findSelectedObject();
-            if (obj && (obj->kind == document::ObjectKind::Text || obj->kind == document::ObjectKind::VariableText)) {
-                if (QString::fromStdString(obj->fontFamily) == fam) return;
-                auto before = DocumentLayoutSnapshot::capture(doc_);
-                obj->fontFamily = fam.toStdString();
-                doc_.invalidateApproval();
-                pushDocMutation("Change Font", before);
-                refreshCanvas();
-                syncPropertiesPanel(QString::fromStdString(obj->id));
-            } else {
-                defaultTextFont_ = fam;
-            }
+            setActiveFontFamily(fam);
         };
         connect(ctxFont_, &QComboBox::textActivated, this, [commitCtxFont](const QString&) { commitCtxFont(); });
         connect(ctxFont_->lineEdit(), &QLineEdit::editingFinished, this, commitCtxFont);
@@ -968,6 +956,14 @@ void MainWindow::setupOptionsBar() {
         ctxAlignR_->setToolTip("Align Right (Ctrl+Shift+R)");
         connect(ctxAlignR_, &QToolButton::clicked, this, [this]() { setTextAlign("right"); });
 
+        ctxAlignJ_ = new QToolButton(p1);
+        ctxAlignJ_->setObjectName("ctxToggle");
+        ctxAlignJ_->setText("J");
+        ctxAlignJ_->setCheckable(true);
+        ctxAlignJ_->setFocusPolicy(Qt::NoFocus);
+        ctxAlignJ_->setToolTip("Justify Paragraph (Ctrl+Shift+J)");
+        connect(ctxAlignJ_, &QToolButton::clicked, this, [this]() { setTextAlign("justify"); });
+
         ctxTextColor_ = new QPushButton(p1);
         ctxTextColor_->setObjectName("swatchChip");
         ctxTextColor_->setFixedSize(24, 22);
@@ -980,12 +976,30 @@ void MainWindow::setupOptionsBar() {
         ctxTextRot_->setSingleStep(5.0);
         ctxTextRot_->setDecimals(0);
         ctxTextRot_->setSuffix("°");
-        ctxTextRot_->setFixedWidth(56);
+        ctxTextRot_->setFixedWidth(54);
         ctxTextRot_->setKeyboardTracking(false);
         ctxTextRot_->setToolTip("Rotate Text (°)");
         connect(ctxTextRot_, QOverload<double>::of(&QDoubleSpinBox::valueChanged), this, [this](double deg) {
             if (updatingProps_) return;
             setSelectedObjectRotationDeg(deg);
+        });
+
+        ctxWarp_ = new QComboBox(p1);
+        ctxWarp_->setFixedWidth(88);
+        ctxWarp_->setFocusPolicy(Qt::NoFocus);
+        ctxWarp_->setToolTip("Photoshop Text Warp (T⌒)");
+        ctxWarp_->addItem("Warp:Off", "none");
+        ctxWarp_->addItem("Arc", "arc");
+        ctxWarp_->addItem("Arch", "arch");
+        ctxWarp_->addItem("Flag", "flag");
+        ctxWarp_->addItem("Wave", "wave");
+        ctxWarp_->addItem("Rise", "rise");
+        connect(ctxWarp_, QOverload<int>::of(&QComboBox::currentIndexChanged), this, [this](int) {
+            if (updatingProps_) return;
+            QString wm = ctxWarp_->currentData().toString();
+            double curBend = 0.0;
+            if (auto* obj = findSelectedObject()) curBend = parseMetaDoubleSafe(*obj, "textWarpBend", 0.0);
+            setTextWarp(wm, wm == "none" ? 0.0 : (std::abs(curBend) < 0.5 ? 20.0 : curBend));
         });
 
         ctxOutline_ = new QToolButton(p1);
@@ -1049,8 +1063,10 @@ void MainWindow::setupOptionsBar() {
         l->addWidget(ctxAlignL_);
         l->addWidget(ctxAlignC_);
         l->addWidget(ctxAlignR_);
+        l->addWidget(ctxAlignJ_);
         l->addWidget(ctxTextColor_);
         l->addWidget(ctxTextRot_);
+        l->addWidget(ctxWarp_);
         l->addWidget(ctxOutline_);
         l->addWidget(ctxShadow_);
         l->addStretch(1);
@@ -1675,24 +1691,43 @@ void MainWindow::setupDocks() {
         b->setToolTip(tip);
         return b;
     };
+    auto makeStyleTextBtn = [&](const QString& label, const char* tip, bool checkable) {
+        auto* b = new QToolButton(textPropsCard_);
+        b->setObjectName("ctxToggle");
+        b->setText(label);
+        b->setCheckable(checkable);
+        b->setFocusPolicy(Qt::NoFocus);
+        b->setToolTip(tip);
+        return b;
+    };
     auto* stRow = new QHBoxLayout();
-    stRow->setSpacing(3);
+    stRow->setSpacing(2);
     propBoldBtn_ = makeStyleToggle("bold", "Bold (Ctrl+B)");
     propItalicBtn_ = makeStyleToggle("italic", "Italic (Ctrl+I)");
     propUnderlineBtn_ = makeStyleToggle("underline", "Underline (Ctrl+U)");
     propStrikeBtn_ = makeStyleToggle("strike", "Strikethrough");
-    propUpperBtn_ = makeStyleToggle("caps", "ALL CAPS");
+    propUpperBtn_ = makeStyleToggle("caps", "ALL CAPS (Ctrl+Shift+K)");
+    propSmallCapsBtn_ = makeStyleTextBtn("Tt", "Small Caps (Ctrl+Shift+H)", true);
+    propSuperBtn_ = makeStyleTextBtn("T¹", "Superscript", true);
+    propSubBtn_ = makeStyleTextBtn("T₁", "Subscript", true);
+    connect(propSmallCapsBtn_, &QToolButton::clicked, this, &MainWindow::toggleTextSmallCaps);
+    connect(propSuperBtn_, &QToolButton::clicked, this, [this]() { toggleTextSuperSub(1); });
+    connect(propSubBtn_, &QToolButton::clicked, this, [this]() { toggleTextSuperSub(2); });
     stRow->addWidget(propBoldBtn_);
     stRow->addWidget(propItalicBtn_);
     stRow->addWidget(propUnderlineBtn_);
     stRow->addWidget(propStrikeBtn_);
     stRow->addWidget(propUpperBtn_);
+    stRow->addWidget(propSmallCapsBtn_);
+    stRow->addWidget(propSuperBtn_);
+    stRow->addWidget(propSubBtn_);
     stRow->addStretch(1);
 
     propAlign_ = new QComboBox(textPropsCard_);
     propAlign_->addItem("Left", "left");
     propAlign_->addItem("Center", "center");
     propAlign_->addItem("Right", "right");
+    propAlign_->addItem("Justify", "justify");
     propVAlignT_ = makeStyleToggle("valign_t", "Align Top");
     propVAlignM_ = makeStyleToggle("valign_m", "Align Middle");
     propVAlignB_ = makeStyleToggle("valign_b", "Align Bottom");
@@ -1707,23 +1742,36 @@ void MainWindow::setupDocks() {
     alRow->addWidget(propVAlignB_);
 
     propTracking_ = new QSpinBox(textPropsCard_);
-    propTracking_->setRange(-10, 60);
+    propTracking_->setRange(-25, 100);
     propTracking_->setSuffix("%");
     propTracking_->setKeyboardTracking(false);
-    propTracking_->setToolTip("Letter Spacing / Tracking (%)");
+    propTracking_->setToolTip("Tracking / Letter Spacing (%) — Alt+Left/Right");
     propLineHeight_ = new QSpinBox(textPropsCard_);
     propLineHeight_->setRange(80, 250);
     propLineHeight_->setSingleStep(5);
     propLineHeight_->setValue(120);
     propLineHeight_->setSuffix("%");
     propLineHeight_->setKeyboardTracking(false);
-    propLineHeight_->setToolTip("Line Height / Leading (%)");
+    propLineHeight_->setToolTip("Leading / Line Height (%) — Alt+Up/Down");
+    propBaseline_ = new QDoubleSpinBox(textPropsCard_);
+    propBaseline_->setRange(-40.0, 40.0);
+    propBaseline_->setSingleStep(0.5);
+    propBaseline_->setDecimals(1);
+    propBaseline_->setSuffix("pt");
+    propBaseline_->setKeyboardTracking(false);
+    propBaseline_->setToolTip("Baseline Shift (pt)");
+    connect(propBaseline_, QOverload<double>::of(&QDoubleSpinBox::valueChanged), this, [this](double pt) {
+        if (updatingProps_) return;
+        setTextBaselineShiftPt(pt);
+    });
     auto* spRow = new QHBoxLayout();
-    spRow->setSpacing(3);
-    spRow->addWidget(new QLabel("Track", textPropsCard_));
-    spRow->addWidget(propTracking_, 1);
-    spRow->addWidget(new QLabel("Line", textPropsCard_));
+    spRow->setSpacing(2);
+    spRow->addWidget(new QLabel("L", textPropsCard_));
     spRow->addWidget(propLineHeight_, 1);
+    spRow->addWidget(new QLabel("T", textPropsCard_));
+    spRow->addWidget(propTracking_, 1);
+    spRow->addWidget(new QLabel("B", textPropsCard_));
+    spRow->addWidget(propBaseline_, 1);
 
     propTextColorBtn_ = new QPushButton("Font Color…", textPropsCard_);
     propTextColorBtn_->setObjectName("secondaryBtn");
@@ -1877,6 +1925,97 @@ void MainWindow::setupDocks() {
     prRow->addWidget(rLeftBtn);
     prRow->addWidget(rRightBtn);
 
+    auto* presetRow = new QHBoxLayout();
+    presetRow->setSpacing(2);
+    auto addPresetBtn = [&](const QString& lbl, const QString& tip, auto fn) {
+        auto* b = new QToolButton(textPropsCard_);
+        b->setObjectName("ctxToggle");
+        b->setText(lbl);
+        b->setToolTip(tip);
+        b->setFocusPolicy(Qt::NoFocus);
+        connect(b, &QToolButton::clicked, this, fn);
+        presetRow->addWidget(b, 1);
+    };
+    addPresetBtn("Mast", "Apply Masthead preset", [this]() { applyCharacterPreset("masthead"); });
+    addPresetBtn("Hero", "Apply Hero Display preset", [this]() { applyCharacterPreset("hero"); });
+    addPresetBtn("Gold", "Apply Gold Foil preset", [this]() { applyCharacterPreset("gold_foil"); });
+    addPresetBtn("Badge", "Apply Pill Badge preset", [this]() { applyCharacterPreset("pill_badge"); });
+    addPresetBtn("Cp", "Copy Type Style (Ctrl+Alt+C)", [this]() { copySelectedTextStyle(); });
+    addPresetBtn("Ps", "Paste Type Style (Ctrl+Alt+V)", [this]() { pasteSelectedTextStyle(); });
+
+    propHScale_ = new QSpinBox(textPropsCard_);
+    propHScale_->setRange(50, 200);
+    propHScale_->setSingleStep(5);
+    propHScale_->setValue(100);
+    propHScale_->setSuffix("%");
+    propHScale_->setKeyboardTracking(false);
+    propHScale_->setToolTip("Horizontal Scale (%)");
+    propVScale_ = new QSpinBox(textPropsCard_);
+    propVScale_->setRange(50, 200);
+    propVScale_->setSingleStep(5);
+    propVScale_->setValue(100);
+    propVScale_->setSuffix("%");
+    propVScale_->setKeyboardTracking(false);
+    propVScale_->setToolTip("Vertical Scale (%)");
+    propTextPad_ = makeCompactSpin(0.0, 20.0, "");
+    propTextPad_->setToolTip("Inner Text Frame Padding (mm)");
+    connect(propHScale_, QOverload<int>::of(&QSpinBox::valueChanged), this, [this](int h) {
+        if (updatingProps_) return;
+        setTextHVScale(h, propVScale_ ? propVScale_->value() : 100);
+    });
+    connect(propVScale_, QOverload<int>::of(&QSpinBox::valueChanged), this, [this](int v) {
+        if (updatingProps_) return;
+        setTextHVScale(propHScale_ ? propHScale_->value() : 100, v);
+    });
+    connect(propTextPad_, QOverload<double>::of(&QDoubleSpinBox::valueChanged), this, [this](double mm) {
+        if (updatingProps_) return;
+        applyTextMetaKey("textPadMm", QString::number(mm, 'f', 1).toStdString(), "Text Padding");
+    });
+    auto* scRow = new QHBoxLayout();
+    scRow->setSpacing(2);
+    scRow->addWidget(new QLabel("H", textPropsCard_));
+    scRow->addWidget(propHScale_, 1);
+    scRow->addWidget(new QLabel("V", textPropsCard_));
+    scRow->addWidget(propVScale_, 1);
+    scRow->addWidget(new QLabel("P", textPropsCard_));
+    scRow->addWidget(propTextPad_, 1);
+
+    propWarpMode_ = new QComboBox(textPropsCard_);
+    propWarpMode_->addItem("None", "none");
+    propWarpMode_->addItem("Arc", "arc");
+    propWarpMode_->addItem("Arch", "arch");
+    propWarpMode_->addItem("Flag", "flag");
+    propWarpMode_->addItem("Wave", "wave");
+    propWarpMode_->addItem("Rise", "rise");
+    propWarpBend_ = new QDoubleSpinBox(textPropsCard_);
+    propWarpBend_->setRange(-60.0, 60.0);
+    propWarpBend_->setSingleStep(5.0);
+    propWarpBend_->setDecimals(0);
+    propWarpBend_->setSuffix("%");
+    propWarpBend_->setKeyboardTracking(false);
+    propWarpBend_->setToolTip("Warp Bend (-60%..+60%)");
+    auto commitWarp = [this]() {
+        if (updatingProps_) return;
+        QString wm = propWarpMode_->currentData().toString();
+        double bd = propWarpBend_->value();
+        if (wm != "none" && std::abs(bd) < 0.5) bd = 20.0;
+        if (wm == "none") bd = 0.0;
+        setTextWarp(wm, bd);
+    };
+    connect(propWarpMode_, QOverload<int>::of(&QComboBox::currentIndexChanged), this, [commitWarp](int) { commitWarp(); });
+    connect(propWarpBend_, QOverload<double>::of(&QDoubleSpinBox::valueChanged), this, [commitWarp](double) { commitWarp(); });
+    auto* warpRow = new QHBoxLayout();
+    warpRow->setSpacing(3);
+    warpRow->addWidget(propWarpMode_, 1);
+    warpRow->addWidget(propWarpBend_, 1);
+
+    auto* syncAllTextBtn = new QPushButton("Sync Text / Style to All Pages", textPropsCard_);
+    syncAllTextBtn->setObjectName("secondaryBtn");
+    syncAllTextBtn->setFocusPolicy(Qt::NoFocus);
+    syncAllTextBtn->setToolTip("Apply this brand header, footer, or custom text object across all calendar pages");
+    connect(syncAllTextBtn, &QPushButton::clicked, this, &MainWindow::applyTextToAllPages);
+
+    tForm->addRow("Preset:", presetRow);
     tForm->addRow("Text:", propText_);
     tForm->addRow("Script:", scriptRow);
     tForm->addRow("Font:", propFont_);
@@ -1885,12 +2024,15 @@ void MainWindow::setupDocks() {
     tForm->addRow("Style:", stRow);
     tForm->addRow("Align:", alRow);
     tForm->addRow("Space:", spRow);
+    tForm->addRow("Scale:", scRow);
+    tForm->addRow("Warp:", warpRow);
     tForm->addRow("Color:", propTextColorBtn_);
     tForm->addRow("", makeSwatchGrid(textPropsCard_));
     tForm->addRow("Pos/R:", prRow);
     tForm->addRow("", outRow);
     tForm->addRow("", shdRow);
     tForm->addRow("", bgRow);
+    tForm->addRow("", syncAllTextBtn);
     pLay->addWidget(textPropsCard_);
 
     // Card 2: Image
@@ -2446,8 +2588,14 @@ void MainWindow::setupDocks() {
     connect(propText_, &QPlainTextEdit::textChanged, this, [this]() {
         if (!updatingProps_ && propTextTimer_) propTextTimer_->start();
     });
-    connect(propFont_, &QComboBox::textActivated, this, [applyProp](const QString&) { applyProp(); });
-    connect(propFont_->lineEdit(), &QLineEdit::editingFinished, this, applyProp);
+    auto commitPropFont = [this]() {
+        if (updatingProps_) return;
+        QString fam = propFont_->currentText().trimmed();
+        if (fam.isEmpty()) return;
+        setActiveFontFamily(fam);
+    };
+    connect(propFont_, &QComboBox::textActivated, this, [commitPropFont](const QString&) { commitPropFont(); });
+    connect(propFont_->lineEdit(), &QLineEdit::editingFinished, this, commitPropFont);
     auto commitPropSize = [this]() {
         if (updatingProps_) return;
         double pt = parseFontSizePt(propFontSize_->currentText());
@@ -3179,6 +3327,359 @@ void MainWindow::applyTextMetaKey(const std::string& key, const std::string& val
     syncPropertiesPanel(QString::fromStdString(obj->id));
 }
 
+void MainWindow::setActiveFontFamily(const QString& fam) {
+    QString clean = fam.trimmed();
+    if (clean.isEmpty()) return;
+    QString selOid; int selStart = 0, selLen = 0, totalLen = 0; bool fromPropBox = false;
+    bool hasPartial = activeTextSubSelection(selOid, selStart, selLen, totalLen, fromPropBox) &&
+                      selLen > 0 && selLen < totalLen;
+    if (scene_) scene_->commitActiveInlineTextEdit();
+    auto* obj = findSelectedObject();
+    if (!obj || (obj->kind != document::ObjectKind::Text && obj->kind != document::ObjectKind::VariableText)) {
+        defaultTextFont_ = clean;
+        return;
+    }
+    if (hasPartial && selOid.toStdString() == obj->id) {
+        auto before = DocumentLayoutSnapshot::capture(doc_);
+        auto spans = richtext::parseSpans(parseMetaStrSafe(*obj, "richRuns"));
+        richtext::TextSpan patch;
+        patch.fontFamily = clean.toStdString();
+        auto updated = richtext::applySpanStyle(spans, richtext::utf8CodepointLength(obj->text),
+                                                selStart, selLen, patch);
+        std::string ser = richtext::serializeSpans(updated);
+        if (ser.empty()) obj->metadata.erase("richRuns");
+        else obj->metadata["richRuns"] = std::move(ser);
+        doc_.invalidateApproval();
+        pushDocMutation("Font Family (Selection)", before);
+        refreshCanvas();
+        syncPropertiesPanel(QString::fromStdString(obj->id));
+        if (!fromPropBox && scene_) scene_->beginInlineTextEdit(selOid, selStart, selLen);
+        else if (fromPropBox && propText_) {
+            QTextCursor c = propText_->textCursor();
+            c.setPosition(selStart);
+            c.setPosition(selStart + selLen, QTextCursor::KeepAnchor);
+            propText_->setTextCursor(c);
+        }
+        return;
+    }
+    auto before = DocumentLayoutSnapshot::capture(doc_);
+    obj->fontFamily = clean.toStdString();
+    auto spans = richtext::parseSpans(parseMetaStrSafe(*obj, "richRuns"));
+    if (!spans.empty()) {
+        auto cleared = richtext::clearSpanProperty(spans, false, false, false, false, false, true);
+        std::string ser = richtext::serializeSpans(cleared);
+        if (ser.empty()) obj->metadata.erase("richRuns");
+        else obj->metadata["richRuns"] = std::move(ser);
+    }
+    doc_.invalidateApproval();
+    pushDocMutation("Change Font", before);
+    refreshCanvas();
+    syncPropertiesPanel(QString::fromStdString(obj->id));
+}
+
+void MainWindow::applyTextToAllPages() {
+    if (scene_) scene_->commitActiveInlineTextEdit();
+    auto* src = findSelectedObject();
+    if (!src || (src->kind != document::ObjectKind::Text && src->kind != document::ObjectKind::VariableText)) return;
+    document::DocObject srcCopy = *src;
+    auto before = DocumentLayoutSnapshot::capture(doc_);
+    int count = 0;
+    std::string suffix = srcCopy.id;
+    if (currentPageIndex_ < doc_.pages.size()) {
+        const std::string& pPrefix = doc_.pages[currentPageIndex_].id + "-";
+        if (suffix.rfind(pPrefix, 0) == 0) suffix = suffix.substr(pPrefix.size());
+    }
+    for (size_t pi = 0; pi < doc_.pages.size(); ++pi) {
+        if (pi == currentPageIndex_) { ++count; continue; }
+        auto& page = doc_.pages[pi];
+        bool updated = false;
+        for (auto& o : page.objects) {
+            if (o.kind != document::ObjectKind::Text && o.kind != document::ObjectKind::VariableText) continue;
+            bool matchVar = (!srcCopy.variableKey.empty() && o.variableKey == srcCopy.variableKey);
+            bool matchName = (srcCopy.variableKey.empty() && !srcCopy.name.empty() && o.name == srcCopy.name);
+            if (matchVar || matchName) {
+                o.text = srcCopy.text;
+                o.fontFamily = srcCopy.fontFamily;
+                o.fill = srcCopy.fill;
+                o.opacity = srcCopy.opacity;
+                o.bounds = srcCopy.bounds;
+                o.metadata = srcCopy.metadata;
+                updated = true;
+                ++count;
+                break;
+            }
+        }
+        if (!updated && srcCopy.variableKey.empty()) {
+            document::DocObject clone = srcCopy;
+            clone.id = page.id + "-" + suffix;
+            page.objects.push_back(std::move(clone));
+            ++count;
+        }
+    }
+    doc_.invalidateApproval();
+    pushDocMutation("Sync Text to All Pages", before);
+    refreshPagesList();
+    refreshCanvas();
+    statusBar()->showMessage(QString("Synced '%1' across %2 pages.")
+                                 .arg(QString::fromStdString(srcCopy.name.empty() ? srcCopy.id : srcCopy.name))
+                                 .arg(count), 3500);
+}
+
+void MainWindow::applyCharacterPreset(const QString& presetId) {
+    if (scene_) scene_->commitActiveInlineTextEdit();
+    auto* obj = findSelectedObject();
+    if (!obj || (obj->kind != document::ObjectKind::Text && obj->kind != document::ObjectKind::VariableText)) return;
+    auto before = DocumentLayoutSnapshot::capture(doc_);
+    obj->metadata.erase("richRuns");
+    if (presetId == "masthead") {
+        obj->fontFamily = "Noto Sans";
+        obj->fill = {document::ColorSpace::RGB, 0, 0, 0, 0, "", 255, 255, 255, 1.0};
+        obj->metadata["fontSizePt"] = "28";
+        obj->metadata["fontBold"] = "1";
+        obj->metadata["fontItalic"] = "0";
+        obj->metadata["letterSpacing"] = "8";
+        obj->metadata["textUppercase"] = "1";
+        obj->metadata["textSmallCaps"] = "0";
+        obj->metadata["textAlign"] = "center";
+        obj->metadata["textVAlign"] = "middle";
+        obj->metadata.erase("textBgColor");
+        obj->metadata["textShadowColor"] = "#0F172A";
+        obj->metadata["textShadowOffsetMm"] = "0.6";
+    } else if (presetId == "hero") {
+        obj->fontFamily = "Noto Sans";
+        obj->fill = {document::ColorSpace::RGB, 0, 0, 0, 0, "", 15, 23, 42, 1.0};
+        obj->metadata["fontSizePt"] = "34";
+        obj->metadata["fontBold"] = "1";
+        obj->metadata["letterSpacing"] = "2";
+        obj->metadata["lineHeightPct"] = "108";
+        obj->metadata["textAlign"] = "center";
+        obj->metadata["textVAlign"] = "middle";
+    } else if (presetId == "gold_foil") {
+        obj->fontFamily = "Noto Sans";
+        obj->fill = {document::ColorSpace::RGB, 0, 0, 0, 0, "", 253, 224, 71, 1.0};
+        obj->metadata["fontSizePt"] = "24";
+        obj->metadata["fontBold"] = "1";
+        obj->metadata["textSmallCaps"] = "1";
+        obj->metadata["letterSpacing"] = "12";
+        obj->metadata["textStrokeColor"] = "#78350F";
+        obj->metadata["textStrokeWidthMm"] = "0.4";
+        obj->metadata["textShadowColor"] = "#1E293B";
+        obj->metadata["textShadowOffsetMm"] = "0.7";
+    } else if (presetId == "pill_badge") {
+        obj->fontFamily = "Noto Sans";
+        obj->fill = {document::ColorSpace::RGB, 0, 0, 0, 0, "", 15, 23, 42, 1.0};
+        obj->metadata["fontSizePt"] = "11";
+        obj->metadata["fontBold"] = "1";
+        obj->metadata["textUppercase"] = "1";
+        obj->metadata["letterSpacing"] = "8";
+        obj->metadata["textBgColor"] = "#FEF08A";
+        obj->metadata["textAlign"] = "center";
+        obj->metadata["textVAlign"] = "middle";
+    }
+    doc_.invalidateApproval();
+    pushDocMutation("Apply Type Preset", before);
+    refreshCanvas();
+    syncPropertiesPanel(QString::fromStdString(obj->id));
+}
+
+void MainWindow::setTextWarp(const QString& warp, double bendPct) {
+    if (scene_) scene_->commitActiveInlineTextEdit();
+    auto* obj = findSelectedObject();
+    if (!obj || (obj->kind != document::ObjectKind::Text && obj->kind != document::ObjectKind::VariableText)) return;
+    auto before = DocumentLayoutSnapshot::capture(doc_);
+    if (warp.isEmpty() || warp == "none" || std::abs(bendPct) < 0.5) {
+        obj->metadata.erase("textWarp");
+        obj->metadata.erase("textWarpBend");
+    } else {
+        obj->metadata["textWarp"] = warp.toStdString();
+        obj->metadata["textWarpBend"] = QString::number(std::clamp(bendPct, -60.0, 60.0), 'f', 0).toStdString();
+    }
+    doc_.invalidateApproval();
+    pushDocMutation("Text Warp", before);
+    refreshCanvas();
+    syncPropertiesPanel(QString::fromStdString(obj->id));
+}
+
+void MainWindow::setTextBaselineShiftPt(double pt) {
+    double clamped = std::clamp(pt, -40.0, 40.0);
+    QString selOid; int selStart = 0, selLen = 0, totalLen = 0; bool fromPropBox = false;
+    bool hasPartial = activeTextSubSelection(selOid, selStart, selLen, totalLen, fromPropBox) &&
+                      selLen > 0 && selLen < totalLen;
+    if (scene_) scene_->commitActiveInlineTextEdit();
+    auto* obj = findSelectedObject();
+    if (!obj || (obj->kind != document::ObjectKind::Text && obj->kind != document::ObjectKind::VariableText)) return;
+    auto before = DocumentLayoutSnapshot::capture(doc_);
+    if (hasPartial && selOid.toStdString() == obj->id) {
+        auto spans = richtext::parseSpans(parseMetaStrSafe(*obj, "richRuns"));
+        richtext::TextSpan patch;
+        patch.baselineShiftPt = clamped;
+        auto updated = richtext::applySpanStyle(spans, richtext::utf8CodepointLength(obj->text),
+                                                selStart, selLen, patch);
+        std::string ser = richtext::serializeSpans(updated);
+        if (ser.empty()) obj->metadata.erase("richRuns");
+        else obj->metadata["richRuns"] = std::move(ser);
+    } else {
+        if (std::abs(clamped) < 0.05) obj->metadata.erase("baselineShiftPt");
+        else obj->metadata["baselineShiftPt"] = QString::number(clamped, 'f', 1).toStdString();
+        auto spans = richtext::parseSpans(parseMetaStrSafe(*obj, "richRuns"));
+        if (!spans.empty()) {
+            auto cleared = richtext::clearSpanProperty(spans, false, false, false, false, false, false, true);
+            std::string ser = richtext::serializeSpans(cleared);
+            if (ser.empty()) obj->metadata.erase("richRuns");
+            else obj->metadata["richRuns"] = std::move(ser);
+        }
+    }
+    doc_.invalidateApproval();
+    pushDocMutation("Baseline Shift", before);
+    refreshCanvas();
+    syncPropertiesPanel(QString::fromStdString(obj->id));
+}
+
+void MainWindow::setTextHVScale(int hPct, int vPct) {
+    if (scene_) scene_->commitActiveInlineTextEdit();
+    auto* obj = findSelectedObject();
+    if (!obj || (obj->kind != document::ObjectKind::Text && obj->kind != document::ObjectKind::VariableText)) return;
+    int ch = std::clamp(hPct, 50, 200);
+    int cv = std::clamp(vPct, 50, 200);
+    auto before = DocumentLayoutSnapshot::capture(doc_);
+    if (ch == 100) obj->metadata.erase("textHScale");
+    else obj->metadata["textHScale"] = std::to_string(ch);
+    if (cv == 100) obj->metadata.erase("textVScale");
+    else obj->metadata["textVScale"] = std::to_string(cv);
+    doc_.invalidateApproval();
+    pushDocMutation("Scale Text", before);
+    refreshCanvas();
+    syncPropertiesPanel(QString::fromStdString(obj->id));
+}
+
+void MainWindow::toggleTextSmallCaps() {
+    QString selOid; int selStart = 0, selLen = 0, totalLen = 0; bool fromPropBox = false;
+    bool hasPartial = activeTextSubSelection(selOid, selStart, selLen, totalLen, fromPropBox) &&
+                      selLen > 0 && selLen < totalLen;
+    if (scene_) scene_->commitActiveInlineTextEdit();
+    auto* obj = findSelectedObject();
+    if (!obj || (obj->kind != document::ObjectKind::Text && obj->kind != document::ObjectKind::VariableText)) return;
+    bool cur = (parseMetaIntSafe(*obj, "textSmallCaps", 0) != 0);
+    auto before = DocumentLayoutSnapshot::capture(doc_);
+    if (hasPartial && selOid.toStdString() == obj->id) {
+        auto spans = richtext::parseSpans(parseMetaStrSafe(*obj, "richRuns"));
+        bool atSel = cur;
+        for (const auto& sp : spans) {
+            if (selStart >= sp.start && selStart < sp.start + sp.len && sp.smallCaps >= 0) {
+                atSel = (sp.smallCaps != 0);
+                break;
+            }
+        }
+        richtext::TextSpan patch;
+        patch.smallCaps = atSel ? 0 : 1;
+        auto updated = richtext::applySpanStyle(spans, richtext::utf8CodepointLength(obj->text),
+                                                selStart, selLen, patch);
+        std::string ser = richtext::serializeSpans(updated);
+        if (ser.empty()) obj->metadata.erase("richRuns");
+        else obj->metadata["richRuns"] = std::move(ser);
+    } else {
+        obj->metadata["textSmallCaps"] = cur ? "0" : "1";
+        auto spans = richtext::parseSpans(parseMetaStrSafe(*obj, "richRuns"));
+        if (!spans.empty()) {
+            auto cleared = richtext::clearSpanProperty(spans, false, false, false, false, false, false, false, false, true);
+            std::string ser = richtext::serializeSpans(cleared);
+            if (ser.empty()) obj->metadata.erase("richRuns");
+            else obj->metadata["richRuns"] = std::move(ser);
+        }
+    }
+    doc_.invalidateApproval();
+    pushDocMutation("Toggle Small Caps", before);
+    refreshCanvas();
+    syncPropertiesPanel(QString::fromStdString(obj->id));
+}
+
+void MainWindow::toggleTextSuperSub(int mode) {
+    QString selOid; int selStart = 0, selLen = 0, totalLen = 0; bool fromPropBox = false;
+    bool hasPartial = activeTextSubSelection(selOid, selStart, selLen, totalLen, fromPropBox) &&
+                      selLen > 0 && selLen < totalLen;
+    if (scene_) scene_->commitActiveInlineTextEdit();
+    auto* obj = findSelectedObject();
+    if (!obj || (obj->kind != document::ObjectKind::Text && obj->kind != document::ObjectKind::VariableText)) return;
+    int cur = parseMetaIntSafe(*obj, "textSuperSub", 0);
+    auto before = DocumentLayoutSnapshot::capture(doc_);
+    if (hasPartial && selOid.toStdString() == obj->id) {
+        auto spans = richtext::parseSpans(parseMetaStrSafe(*obj, "richRuns"));
+        int atSel = cur;
+        for (const auto& sp : spans) {
+            if (selStart >= sp.start && selStart < sp.start + sp.len && sp.superSub >= 0) {
+                atSel = sp.superSub;
+                break;
+            }
+        }
+        richtext::TextSpan patch;
+        patch.superSub = (atSel == mode) ? 0 : mode;
+        auto updated = richtext::applySpanStyle(spans, richtext::utf8CodepointLength(obj->text),
+                                                selStart, selLen, patch);
+        std::string ser = richtext::serializeSpans(updated);
+        if (ser.empty()) obj->metadata.erase("richRuns");
+        else obj->metadata["richRuns"] = std::move(ser);
+    } else {
+        int next = (cur == mode) ? 0 : mode;
+        if (next == 0) obj->metadata.erase("textSuperSub");
+        else obj->metadata["textSuperSub"] = std::to_string(next);
+        auto spans = richtext::parseSpans(parseMetaStrSafe(*obj, "richRuns"));
+        if (!spans.empty()) {
+            auto cleared = richtext::clearSpanProperty(spans, false, false, false, false, false, false, false, true, false);
+            std::string ser = richtext::serializeSpans(cleared);
+            if (ser.empty()) obj->metadata.erase("richRuns");
+            else obj->metadata["richRuns"] = std::move(ser);
+        }
+    }
+    doc_.invalidateApproval();
+    pushDocMutation(mode == 1 ? "Toggle Superscript" : "Toggle Subscript", before);
+    refreshCanvas();
+    syncPropertiesPanel(QString::fromStdString(obj->id));
+}
+
+void MainWindow::copySelectedTextStyle() {
+    auto* obj = findSelectedObject();
+    if (!obj || (obj->kind != document::ObjectKind::Text && obj->kind != document::ObjectKind::VariableText)) return;
+    hasCopiedTextStyle_ = true;
+    copiedFontFamily_ = obj->fontFamily;
+    copiedTextFill_ = obj->fill;
+    copiedTextMeta_.clear();
+    static constexpr const char* kKeys[] = {
+        "fontSizePt", "fontBold", "fontItalic", "fontUnderline", "fontStrike",
+        "textUppercase", "textSmallCaps", "textSuperSub", "textAlign", "textVAlign",
+        "letterSpacing", "lineHeightPct", "baselineShiftPt", "textHScale", "textVScale",
+        "textPadMm", "textWarp", "textWarpBend", "textStrokeColor", "textStrokeWidthMm",
+        "textShadowColor", "textShadowOffsetMm", "textBgColor"
+    };
+    for (const char* k : kKeys) {
+        if (auto it = obj->metadata.find(k); it != obj->metadata.end()) copiedTextMeta_[k] = it->second;
+    }
+    statusBar()->showMessage("Copied type style (Ctrl+Alt+V to paste).", 2500);
+}
+
+void MainWindow::pasteSelectedTextStyle() {
+    if (!hasCopiedTextStyle_) return;
+    if (scene_) scene_->commitActiveInlineTextEdit();
+    auto* obj = findSelectedObject();
+    if (!obj || (obj->kind != document::ObjectKind::Text && obj->kind != document::ObjectKind::VariableText)) return;
+    auto before = DocumentLayoutSnapshot::capture(doc_);
+    obj->fontFamily = copiedFontFamily_;
+    obj->fill = copiedTextFill_;
+    static constexpr const char* kKeys[] = {
+        "fontSizePt", "fontBold", "fontItalic", "fontUnderline", "fontStrike",
+        "textUppercase", "textSmallCaps", "textSuperSub", "textAlign", "textVAlign",
+        "letterSpacing", "lineHeightPct", "baselineShiftPt", "textHScale", "textVScale",
+        "textPadMm", "textWarp", "textWarpBend", "textStrokeColor", "textStrokeWidthMm",
+        "textShadowColor", "textShadowOffsetMm", "textBgColor", "richRuns"
+    };
+    for (const char* k : kKeys) obj->metadata.erase(k);
+    for (const auto& [k, v] : copiedTextMeta_) obj->metadata[k] = v;
+    doc_.invalidateApproval();
+    pushDocMutation("Paste Type Style", before);
+    refreshCanvas();
+    syncPropertiesPanel(QString::fromStdString(obj->id));
+    statusBar()->showMessage("Pasted type style.", 2000);
+}
+
 void MainWindow::setActiveTextSizePt(double pt) {
     double clamped = std::clamp(pt, 4.0, 200.0);
     QString selOid; int selStart = 0, selLen = 0, totalLen = 0; bool fromPropBox = false;
@@ -3373,8 +3874,10 @@ void MainWindow::syncContextBar(const document::DocObject* obj, int selCount) {
             if (ctxAlignL_) ctxAlignL_->setChecked(defaultTextAlign_ == "left");
             if (ctxAlignC_) ctxAlignC_->setChecked(defaultTextAlign_ == "center");
             if (ctxAlignR_) ctxAlignR_->setChecked(defaultTextAlign_ == "right");
+            if (ctxAlignJ_) ctxAlignJ_->setChecked(defaultTextAlign_ == "justify");
             syncSwatchButton(ctxTextColor_, defaultTextColor_);
             if (ctxTextRot_) { QSignalBlocker b(ctxTextRot_); ctxTextRot_->setValue(0.0); }
+            if (ctxWarp_) { QSignalBlocker b(ctxWarp_); ctxWarp_->setCurrentIndex(0); }
             if (ctxOutline_) ctxOutline_->setChecked(false);
             if (ctxShadow_) ctxShadow_->setChecked(false);
             return;
@@ -3407,8 +3910,14 @@ void MainWindow::syncContextBar(const document::DocObject* obj, int selCount) {
             ctxAlignL_->setChecked(al == "left");
             ctxAlignC_->setChecked(al == "center");
             ctxAlignR_->setChecked(al == "right");
+            if (ctxAlignJ_) ctxAlignJ_->setChecked(al == "justify");
             syncSwatchButton(ctxTextColor_, obj->fill);
             if (ctxTextRot_) { QSignalBlocker b(ctxTextRot_); ctxTextRot_->setValue(parseMetaDoubleSafe(*obj, "rotationDeg", 0.0)); }
+            if (ctxWarp_) {
+                QSignalBlocker b(ctxWarp_);
+                int wi = ctxWarp_->findData(QString::fromStdString(parseMetaStrSafe(*obj, "textWarp", "none")));
+                ctxWarp_->setCurrentIndex(wi >= 0 ? wi : 0);
+            }
             ctxOutline_->setChecked(parseMetaDoubleSafe(*obj, "textStrokeWidthMm", 0.0) > 0.05);
             ctxShadow_->setChecked(parseMetaDoubleSafe(*obj, "textShadowOffsetMm", 0.0) > 0.05);
             break;
@@ -3575,6 +4084,19 @@ void MainWindow::syncPropertiesPanel(const QString& /*objectId*/) {
                                                static_cast<uint8_t>(bgCol.blue()), 1.0});
 
         syncSwatchButton(propTextColorBtn_, obj->fill);
+        if (propSmallCapsBtn_) propSmallCapsBtn_->setChecked(parseMetaIntSafe(*obj, "textSmallCaps", 0) != 0);
+        int ssMode = parseMetaIntSafe(*obj, "textSuperSub", 0);
+        if (propSuperBtn_) propSuperBtn_->setChecked(ssMode == 1);
+        if (propSubBtn_) propSubBtn_->setChecked(ssMode == 2);
+        if (propBaseline_) propBaseline_->setValue(parseMetaDoubleSafe(*obj, "baselineShiftPt", 0.0));
+        if (propHScale_) propHScale_->setValue(parseMetaIntSafe(*obj, "textHScale", 100));
+        if (propVScale_) propVScale_->setValue(parseMetaIntSafe(*obj, "textVScale", 100));
+        if (propTextPad_) propTextPad_->setValue(parseMetaDoubleSafe(*obj, "textPadMm", 0.0));
+        if (propWarpMode_) {
+            int wi = propWarpMode_->findData(QString::fromStdString(parseMetaStrSafe(*obj, "textWarp", "none")));
+            propWarpMode_->setCurrentIndex(wi >= 0 ? wi : 0);
+        }
+        if (propWarpBend_) propWarpBend_->setValue(parseMetaDoubleSafe(*obj, "textWarpBend", 0.0));
         if (propTxtX_) propTxtX_->setValue(document::umToMm(obj->bounds.x));
         if (propTxtY_) propTxtY_->setValue(document::umToMm(obj->bounds.y));
         if (propTxtRot_) propTxtRot_->setValue(parseMetaDoubleSafe(*obj, "rotationDeg", 0.0));
@@ -4342,9 +4864,36 @@ bool MainWindow::eventFilter(QObject* watched, QEvent* event) {
                 stepFontSize(-2);
                 return true;
             }
+            if (shift && ke->key() == Qt::Key_L) { setTextAlign("left"); return true; }
+            if (shift && ke->key() == Qt::Key_C) { setTextAlign("center"); return true; }
+            if (shift && ke->key() == Qt::Key_R) { setTextAlign("right"); return true; }
+            if (shift && ke->key() == Qt::Key_J) { setTextAlign("justify"); return true; }
+            if (shift && ke->key() == Qt::Key_K) { toggleTextUppercase(); return true; }
+            if (shift && ke->key() == Qt::Key_H) { toggleTextSmallCaps(); return true; }
             if (ke->key() == Qt::Key_B && !shift) { toggleTextBold(); return true; }
             if (ke->key() == Qt::Key_I && !shift) { toggleTextItalic(); return true; }
             if (ke->key() == Qt::Key_U && !shift) { toggleTextUnderline(); return true; }
+        }
+        if (!widgetTextFocus && ctrl && alt && !shift) {
+            if (ke->key() == Qt::Key_C) { copySelectedTextStyle(); return true; }
+            if (ke->key() == Qt::Key_V) { pasteSelectedTextStyle(); return true; }
+        }
+        if (!widgetTextFocus && !ctrl && alt && !shift) {
+            if (auto* obj = findSelectedObject();
+                obj && (obj->kind == document::ObjectKind::Text || obj->kind == document::ObjectKind::VariableText)) {
+                if (ke->key() == Qt::Key_Right || ke->key() == Qt::Key_Left) {
+                    int cur = parseMetaIntSafe(*obj, "letterSpacing", 0);
+                    int next = std::clamp(cur + (ke->key() == Qt::Key_Right ? 5 : -5), -25, 100);
+                    applyTextMetaKey("letterSpacing", std::to_string(next), "Adjust Tracking");
+                    return true;
+                }
+                if (ke->key() == Qt::Key_Down || ke->key() == Qt::Key_Up) {
+                    int cur = parseMetaIntSafe(*obj, "lineHeightPct", 120);
+                    int next = std::clamp(cur + (ke->key() == Qt::Key_Down ? 5 : -5), 80, 250);
+                    applyTextMetaKey("lineHeightPct", std::to_string(next), "Adjust Leading");
+                    return true;
+                }
+            }
         }
 
         bool editingText = widgetTextFocus || inlineCanvasEdit;
@@ -5199,7 +5748,10 @@ void MainWindow::applyPrintTheme(const color::PrintPalette& pal, bool allPages) 
                 std::string nameLower = obj.name;
                 std::transform(nameLower.begin(), nameLower.end(), nameLower.begin(),
                                [](unsigned char ch) { return static_cast<char>(std::tolower(ch)); });
-                if (nameLower.find("company") != std::string::npos || nameLower.find("title") != std::string::npos) {
+                bool hasCustomStyle = !parseMetaStrSafe(obj, "richRuns").empty() ||
+                                      !parseMetaStrSafe(obj, "textBgColor").empty();
+                if (!hasCustomStyle &&
+                    (nameLower.find("company") != std::string::npos || nameLower.find("title") != std::string::npos)) {
                     obj.fill = makeDocColor((wRatio >= dRatio) ? color::CmykColor{0, 0, 0, 0} : color::CmykColor{0, 0, 0, 95});
                 }
             }

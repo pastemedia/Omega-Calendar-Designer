@@ -254,13 +254,70 @@ int TtfFont::advanceWidth1000(uint16_t gid) const {
         (static_cast<int64_t>(advanceWidths_[idx]) * 1000) / unitsPerEm_);
 }
 
+namespace {
+bool isBengaliConsonant(uint32_t cp) {
+    return (cp >= 0x0995u && cp <= 0x09B9u) || (cp >= 0x09DCu && cp <= 0x09DFu);
+}
+
+bool isBengaliPreBaseMatra(uint32_t cp) {
+    return cp == 0x09BFu || cp == 0x09C7u || cp == 0x09C8u;
+}
+
+std::vector<uint32_t> shapeBengaliVisualOrder(const std::vector<uint32_t>& in) {
+    // 1. Decompose two-part Bengali vowels into left + right halves
+    std::vector<uint32_t> dec;
+    dec.reserve(in.size() + 4);
+    for (uint32_t cp : in) {
+        if (cp == 0x09CBu) { // ো -> ে + া
+            dec.push_back(0x09C7u);
+            dec.push_back(0x09BEu);
+        } else if (cp == 0x09CCu) { // ৌ -> ে + ৗ
+            dec.push_back(0x09C7u);
+            dec.push_back(0x09D7u);
+        } else {
+            dec.push_back(cp);
+        }
+    }
+    // 2. Reorder pre-base matras (ি, ে, ৈ) to immediately before preceding consonant cluster
+    std::vector<uint32_t> out;
+    out.reserve(dec.size());
+    for (size_t i = 0; i < dec.size(); ++i) {
+        uint32_t cp = dec[i];
+        if (isBengaliPreBaseMatra(cp) && !out.empty()) {
+            size_t insertPos = out.size();
+            if (isBengaliConsonant(out[insertPos - 1])) {
+                --insertPos;
+                while (insertPos >= 2 && out[insertPos - 1] == 0x09CDu &&
+                       isBengaliConsonant(out[insertPos - 2])) {
+                    insertPos -= 2;
+                }
+            }
+            out.insert(out.begin() + static_cast<std::ptrdiff_t>(insertPos), cp);
+        } else {
+            out.push_back(cp);
+        }
+    }
+    return out;
+}
+} // namespace
+
 std::string TtfFont::encodeUtf8RunToHex(std::string_view utf8, double& widthUnitsOut) {
     widthUnitsOut = 0.0;
-    std::ostringstream oss;
-    oss << '<' << std::uppercase << std::hex << std::setfill('0');
+    std::vector<uint32_t> cps;
+    cps.reserve(utf8.size());
     size_t i = 0;
+    bool hasBengali = false;
     while (i < utf8.size()) {
         uint32_t cp = decodeNextUtf8(utf8, i);
+        if (cp >= 0x0980u && cp <= 0x09FFu) hasBengali = true;
+        cps.push_back(cp);
+    }
+    if (hasBengali) {
+        cps = shapeBengaliVisualOrder(cps);
+    }
+    std::ostringstream oss;
+    oss << '<' << std::uppercase << std::hex << std::setfill('0');
+    for (uint32_t cp : cps) {
         uint16_t gid = glyphForCodepoint(cp);
         if (gid != 0) {
             usedGidToCp_[gid] = cp;
@@ -270,6 +327,24 @@ std::string TtfFont::encodeUtf8RunToHex(std::string_view utf8, double& widthUnit
     }
     oss << '>';
     return oss.str();
+}
+
+double TtfFont::measureUtf8RunUnits(std::string_view utf8) const {
+    std::vector<uint32_t> cps;
+    cps.reserve(utf8.size());
+    size_t i = 0;
+    bool hasBengali = false;
+    while (i < utf8.size()) {
+        uint32_t cp = decodeNextUtf8(utf8, i);
+        if (cp >= 0x0980u && cp <= 0x09FFu) hasBengali = true;
+        cps.push_back(cp);
+    }
+    if (hasBengali) cps = shapeBengaliVisualOrder(cps);
+    double widthUnits = 0.0;
+    for (uint32_t cp : cps) {
+        widthUnits += static_cast<double>(advanceWidth1000(glyphForCodepoint(cp)));
+    }
+    return widthUnits;
 }
 
 int TtfFont::emitPdfObjects(std::vector<std::string>& objects) const {

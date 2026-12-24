@@ -200,19 +200,31 @@ public:
                 QColor c(QString::fromStdString(sp.colorHex));
                 if (c.isValid()) fmt.setForeground(proofIfActive(c));
             }
-            if (sp.sizePt > 0.5) {
-                double px = std::max(5.0, sp.sizePt * (25.4 / 72.0) * CalendarScene::kPxPerMm);
+            if (sp.sizePt > 0.5 || !sp.fontFamily.empty() || sp.superSub > 0 || sp.smallCaps >= 0) {
                 QFont rf = font();
-                rf.setPixelSize(static_cast<int>(std::lround(px)));
+                if (!sp.fontFamily.empty()) rf.setFamily(QString::fromStdString(sp.fontFamily));
+                if (sp.sizePt > 0.5) {
+                    double px = std::max(5.0, sp.sizePt * (25.4 / 72.0) * CalendarScene::kPxPerMm);
+                    rf.setPixelSize(static_cast<int>(std::lround(px)));
+                }
+                if (sp.superSub == 1 || sp.superSub == 2) {
+                    rf.setPixelSize(std::max(4, static_cast<int>(std::lround(rf.pixelSize() * 0.68))));
+                }
                 if (sp.bold >= 0) rf.setBold(sp.bold != 0);
                 if (sp.italic >= 0) rf.setItalic(sp.italic != 0);
                 if (sp.underline >= 0) rf.setUnderline(sp.underline != 0);
+                if (sp.smallCaps >= 0) rf.setCapitalization(sp.smallCaps ? QFont::SmallCaps : QFont::MixedCase);
                 fmt.setFont(rf, QTextCharFormat::FontPropertiesSpecifiedOnly);
             } else {
                 if (sp.bold >= 0) fmt.setFontWeight(sp.bold ? QFont::Bold : QFont::Normal);
                 if (sp.italic >= 0) fmt.setFontItalic(sp.italic != 0);
                 if (sp.underline >= 0) fmt.setFontUnderline(sp.underline != 0);
             }
+            if (sp.superSub == 1) fmt.setVerticalAlignment(QTextCharFormat::AlignSuperScript);
+            else if (sp.superSub == 2) fmt.setVerticalAlignment(QTextCharFormat::AlignSubScript);
+            else if (sp.superSub == 0) fmt.setVerticalAlignment(QTextCharFormat::AlignNormal);
+            else if (sp.baselineShiftPt > 0.5) fmt.setVerticalAlignment(QTextCharFormat::AlignSuperScript);
+            else if (sp.baselineShiftPt < -0.5) fmt.setVerticalAlignment(QTextCharFormat::AlignSubScript);
             cur.mergeCharFormat(fmt);
         }
     }
@@ -238,6 +250,7 @@ public:
             return;
         }
         editing_ = true;
+        setOpacity(1.0);
         originalText_ = rawText_;
         // Show raw (non-uppercased) text while editing
         if (toPlainText() != rawText_) {
@@ -1103,6 +1116,14 @@ void CalendarScene::renderPage(
                 bool isUnderline = metaGet("fontUnderline", "0") == "1";
                 bool isStrike = metaGet("fontStrike", "0") == "1";
                 bool isUpper = metaGet("textUppercase", "0") == "1";
+                bool isSmallCaps = metaGet("textSmallCaps", "0") == "1";
+                int superSub = static_cast<int>(std::lround(sceneMetaDouble(*obj, "textSuperSub", 0.0)));
+                double hScalePct = std::clamp(sceneMetaDouble(*obj, "textHScale", 100.0), 50.0, 200.0);
+                double vScalePct = std::clamp(sceneMetaDouble(*obj, "textVScale", 100.0), 50.0, 200.0);
+                double baselineShiftPt = std::clamp(sceneMetaDouble(*obj, "baselineShiftPt", 0.0), -40.0, 40.0);
+                double padPx = std::clamp(sceneMetaDouble(*obj, "textPadMm", 0.0), 0.0, 20.0) * kPxPerMm;
+                std::string warpMode = metaGet("textWarp", "none");
+                double warpBend = std::clamp(sceneMetaDouble(*obj, "textWarpBend", 0.0), -60.0, 60.0);
                 double tracking = 0.0;
                 try { tracking = std::stod(metaGet("letterSpacing", "0")); } catch (...) {}
                 double lineHeightPct = std::clamp(sceneMetaDouble(*obj, "lineHeightPct", 120.0), 80.0, 250.0);
@@ -1111,6 +1132,7 @@ void CalendarScene::renderPage(
                 double pxSize = (fontSizePt > 0.5)
                                     ? std::max(6.0, fontSizePt * (25.4 / 72.0) * kPxPerMm)
                                     : std::max(10.0, oh * 0.56);
+                if (superSub == 1 || superSub == 2) pxSize *= 0.65;
                 QFont f = typography::TextShaper::makeBilingualFont(
                     QString::fromStdString(obj->fontFamily),
                     pxSize,
@@ -1120,6 +1142,8 @@ void CalendarScene::renderPage(
                 );
                 f.setUnderline(isUnderline);
                 f.setStrikeOut(isStrike);
+                if (isSmallCaps) f.setCapitalization(QFont::SmallCaps);
+                if (std::abs(hScalePct - 100.0) > 0.5) f.setStretch(static_cast<int>(std::lround(hScalePct)));
 
                 std::string bgHex = metaGet("textBgColor", "");
                 if (!bgHex.empty()) {
@@ -1144,6 +1168,10 @@ void CalendarScene::renderPage(
                 Qt::Alignment hAlign = Qt::AlignLeft;
                 if (alignStr == "center") hAlign = Qt::AlignHCenter;
                 else if (alignStr == "right") hAlign = Qt::AlignRight;
+                else if (alignStr == "justify") hAlign = Qt::AlignJustify;
+
+                double innerW = std::max(8.0, ow - 2.0 * padPx);
+                double innerH = std::max(6.0, oh - 2.0 * padPx);
 
                 auto applyBlockFormat = [&](QTextDocument* td) {
                     QTextOption opt = td->defaultTextOption();
@@ -1164,7 +1192,7 @@ void CalendarScene::renderPage(
                     shItem = new QGraphicsTextItem(displayText, wrap);
                     shItem->setFont(f);
                     shItem->setDefaultTextColor(QColor(QString::fromStdString(shadowHex)));
-                    shItem->setTextWidth(ow);
+                    shItem->setTextWidth(innerW);
                     applyBlockFormat(shItem->document());
                     shItem->setAcceptedMouseButtons(Qt::NoButton);
                     shItem->setZValue(-1.0);
@@ -1177,8 +1205,16 @@ void CalendarScene::renderPage(
                     });
                 t->setDefaultTextColor(toQColor(obj->fill));
                 t->setFont(f);
-                t->setTextWidth(ow);
+                t->setTextWidth(innerW);
                 applyBlockFormat(t->document());
+                if (superSub == 1 || superSub == 2) {
+                    QTextCursor sc(t->document());
+                    sc.select(QTextCursor::Document);
+                    QTextCharFormat cf;
+                    cf.setVerticalAlignment(superSub == 1 ? QTextCharFormat::AlignSuperScript
+                                                          : QTextCharFormat::AlignSubScript);
+                    sc.mergeCharFormat(cf);
+                }
                 auto richSpans = richtext::parseSpans(metaGet("richRuns", ""));
                 if (!richSpans.empty()) {
                     t->setRichSpans(std::move(richSpans));
@@ -1198,14 +1234,75 @@ void CalendarScene::renderPage(
                     cur.mergeCharFormat(fmt);
                 }
 
-                double th = t->boundingRect().height();
-                double vy = 0.0;
-                if (vAlignStr == "middle") vy = (oh - th) * 0.5;
-                else if (vAlignStr == "bottom") vy = std::max(0.0, oh - th);
-                t->setPos(0.0, vy);
+                double bsPx = baselineShiftPt * (25.4 / 72.0) * kPxPerMm;
+                double vSc = vScalePct / 100.0;
+                if (std::abs(vSc - 1.0) > 0.01) {
+                    t->setTransform(QTransform::fromScale(1.0, vSc));
+                    if (shItem) shItem->setTransform(QTransform::fromScale(1.0, vSc));
+                }
+                double th = t->boundingRect().height() * vSc;
+                double vy = padPx;
+                if (vAlignStr == "middle") vy = padPx + (innerH - th) * 0.5;
+                else if (vAlignStr == "bottom") vy = padPx + std::max(0.0, innerH - th);
+                vy -= bsPx;
+                t->setPos(padPx, vy);
                 if (shItem) {
                     double offPx = shadowOffMm * kPxPerMm;
-                    shItem->setPos(offPx, vy + offPx);
+                    shItem->setPos(padPx + offPx, vy + offPx);
+                }
+
+                // Curved Photoshop Text Warp overlay (keeps InlineEditableTextItem live for double-click editing)
+                if (!warpMode.empty() && warpMode != "none" && std::abs(warpBend) > 0.5 && !displayText.contains('\n')) {
+                    t->setOpacity(0.001);
+                    if (shItem) shItem->setVisible(false);
+                    QFontMetricsF wfm(f);
+                    double totalW = 0.0;
+                    std::vector<double> gWidths;
+                    gWidths.reserve(static_cast<size_t>(displayText.size()));
+                    for (int ci = 0; ci < displayText.size(); ++ci) {
+                        double gw = wfm.horizontalAdvance(displayText.mid(ci, 1));
+                        gWidths.push_back(gw);
+                        totalW += gw;
+                    }
+                    double startX = padPx;
+                    if (alignStr == "center") startX = padPx + (innerW - totalW) * 0.5;
+                    else if (alignStr == "right") startX = ow - padPx - totalW;
+                    double baseY = padPx + innerH * 0.5 - wfm.height() * 0.5 - bsPx;
+                    if (vAlignStr == "top") baseY = padPx - bsPx;
+                    else if (vAlignStr == "bottom") baseY = oh - padPx - wfm.height() - bsPx;
+                    double amp = std::max(10.0, innerH * 0.85) * (warpBend / 100.0);
+                    constexpr double kPi = 3.14159265358979323846;
+                    double cursorX = startX;
+                    QColor fillQc = toQColor(obj->fill);
+                    for (int ci = 0; ci < displayText.size(); ++ci) {
+                        double gw = gWidths[static_cast<size_t>(ci)];
+                        double uT = (totalW > 0.5) ? ((cursorX + gw * 0.5 - startX) / totalW) : 0.5;
+                        double dy = 0.0, slope = 0.0;
+                        if (warpMode == "arc" || warpMode == "arch") {
+                            double u = uT * 2.0 - 1.0;
+                            dy = -amp * (1.0 - u * u);
+                            slope = (totalW > 1.0) ? (4.0 * amp * u / totalW) : 0.0;
+                        } else if (warpMode == "flag") {
+                            dy = -amp * std::sin(uT * 2.0 * kPi);
+                            slope = (totalW > 1.0) ? (-amp * 2.0 * kPi * std::cos(uT * 2.0 * kPi) / totalW) : 0.0;
+                        } else if (warpMode == "wave") {
+                            dy = -amp * 0.7 * std::sin(uT * 3.0 * kPi);
+                            slope = (totalW > 1.0) ? (-amp * 0.7 * 3.0 * kPi * std::cos(uT * 3.0 * kPi) / totalW) : 0.0;
+                        } else if (warpMode == "rise") {
+                            dy = -amp * (uT - 0.5) * 1.4;
+                            slope = (totalW > 1.0) ? (-amp * 1.4 / totalW) : 0.0;
+                        }
+                        double deg = (warpMode == "arch") ? 0.0 : (std::atan(slope) * 180.0 / kPi);
+                        auto* gi = new QGraphicsSimpleTextItem(displayText.mid(ci, 1), wrap);
+                        gi->setFont(f);
+                        gi->setBrush(fillQc);
+                        QRectF gb = gi->boundingRect();
+                        gi->setPos(cursorX, baseY + dy);
+                        gi->setTransformOriginPoint(gb.width() * 0.5, gb.height() * 0.5);
+                        gi->setRotation(deg);
+                        gi->setAcceptedMouseButtons(Qt::NoButton);
+                        cursorX += gw;
+                    }
                 }
                 break;
             }
@@ -2177,6 +2274,38 @@ void CalendarScene::syncHandlesToRect(const QRectF& r) {
     }
 }
 
+void CalendarScene::syncOverlayToItem(QGraphicsItem* target) {
+    if (!target || !selBox_) return;
+    QRectF lr = target->boundingRect();
+    selBox_->setRect(lr);
+    selBox_->setPos(target->pos());
+    selBox_->setTransformOriginPoint(target->transformOriginPoint());
+    selBox_->setRotation(target->rotation());
+    selBox_->setTransform(target->transform());
+
+    if (handles_.size() != 8) return;
+    const QPointF lpts[8] = {
+        {lr.left(), lr.top()}, {lr.center().x(), lr.top()}, {lr.right(), lr.top()},
+        {lr.right(), lr.center().y()}, {lr.right(), lr.bottom()},
+        {lr.center().x(), lr.bottom()}, {lr.left(), lr.bottom()}, {lr.left(), lr.center().y()}
+    };
+    for (int i = 0; i < 8; ++i) {
+        handles_[i]->setPos(target->mapToScene(lpts[i]));
+        handles_[i]->setRotation(target->rotation());
+    }
+    if (rotStem_ && rotHandle_) {
+        double rotOffsetScene = 24.0 / currentViewScale();
+        QPointF topMid = target->mapToScene(QPointF(lr.center().x(), lr.top()));
+        QPointF center = target->mapToScene(lr.center());
+        QPointF up = topMid - center;
+        double len = std::hypot(up.x(), up.y());
+        QPointF unitUp = (len > 0.5) ? (up / len) : QPointF(0.0, -1.0);
+        QPointF rotPt = topMid + unitUp * rotOffsetScene;
+        rotStem_->setLine(QLineF(topMid, rotPt));
+        rotHandle_->setPos(rotPt);
+    }
+}
+
 void CalendarScene::clearSelectionOverlay() {
     clearSmartGuides();
     clearGeometryHud();
@@ -2260,7 +2389,7 @@ void CalendarScene::updateSelectionOverlay() {
         rotHandle_->setFlag(QGraphicsItem::ItemIgnoresTransformations, true);
         rotHandle_->setZValue(402);
         rotHandle_->setCursor(QCursor(Qt::CrossCursor));
-        syncHandlesToRect(unionRect);
+        syncOverlayToItem(singleTarget);
     }
 }
 
@@ -2498,9 +2627,7 @@ void CalendarScene::mouseMoveEvent(QGraphicsSceneMouseEvent* event) {
         if (snapRot) angle = std::round(angle / 15.0) * 15.0;
         currentRotAngleDeg_ = angle;
         resizeTarget_->setRotation(angle);
-        QRectF r = resizeTarget_->sceneBoundingRect();
-        selBox_->setRect(r);
-        syncHandlesToRect(r);
+        syncOverlayToItem(resizeTarget_);
         showGeometryHud(event->scenePos(),
                         QString("R %1°%2").arg(angle, 0, 'f', 1).arg(snapRot ? "  [15°]" : ""));
         event->accept();

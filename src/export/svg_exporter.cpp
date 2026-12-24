@@ -862,6 +862,20 @@ std::string SvgExporter::exportPage(
                     oss << "    <rect x=\"" << x << "\" y=\"" << y << "\" width=\"" << w << "\" height=\"" << h
                         << "\" rx=\"" << rad << "\" fill=\"" << xmlEscape(bgHex) << "\" opacity=\"" << obj->opacity << "\"/>\n";
                 }
+                bool isSmallCaps = (parseMetaStr(*obj, "textSmallCaps", "0") == "1");
+                int superSub = static_cast<int>(std::lround(parseMetaDouble(*obj, "textSuperSub", 0.0)));
+                double hScale = std::clamp(parseMetaDouble(*obj, "textHScale", 100.0), 50.0, 200.0) / 100.0;
+                double vScale = std::clamp(parseMetaDouble(*obj, "textVScale", 100.0), 50.0, 200.0) / 100.0;
+                double baselineShiftPt = std::clamp(parseMetaDouble(*obj, "baselineShiftPt", 0.0), -40.0, 40.0);
+                double baselineShiftMm = baselineShiftPt * (25.4 / 72.0);
+                double padMm = std::clamp(parseMetaDouble(*obj, "textPadMm", 0.0), 0.0, 20.0);
+                std::string warpMode = parseMetaStr(*obj, "textWarp", "none");
+                double warpBend = std::clamp(parseMetaDouble(*obj, "textWarpBend", 0.0), -60.0, 60.0);
+                double effFsize = fsize;
+                double effBsMm = baselineShiftMm;
+                if (superSub == 1) { effFsize *= 0.62; effBsMm += fsize * 0.34; }
+                else if (superSub == 2) { effFsize *= 0.62; effBsMm -= fsize * 0.16; }
+
                 std::string decorAttr;
                 if (isUnderline && isStrike) decorAttr = " text-decoration=\"underline line-through\"";
                 else if (isUnderline) decorAttr = " text-decoration=\"underline\"";
@@ -870,6 +884,9 @@ std::string SvgExporter::exportPage(
                 if (std::abs(trackingPct) > 0.05) {
                     spacingAttr = " letter-spacing=\"" + std::to_string(fsize * (trackingPct / 100.0)) + "\"";
                 }
+                if (isSmallCaps) spacingAttr += " font-variant=\"small-caps\"";
+                if (std::abs(effBsMm) > 0.05) spacingAttr += " baseline-shift=\"" + std::to_string(effBsMm) + "\"";
+                bool hasHVScale = (std::abs(hScale - 1.0) > 0.01 || std::abs(vScale - 1.0) > 0.01);
 
                 std::string textStrokeColor = parseMetaStr(*obj, "textStrokeColor");
                 double textStrokeW = parseMetaDouble(*obj, "textStrokeWidthMm", 0.0);
@@ -878,15 +895,27 @@ std::string SvgExporter::exportPage(
                 double textShadowOff = parseMetaDouble(*obj, "textShadowOffsetMm", 0.0);
                 bool hasTextShadow = (!textShadowColor.empty() && textShadowOff > 0.05);
 
+                double adjTx = tx;
+                if (anchor == "start") adjTx = x + padMm;
+                else if (anchor == "end") adjTx = x + w - padMm;
+                double adjW = std::max(2.0, w - 2.0 * padMm);
+                double adjH = std::max(2.0, h - 2.0 * padMm);
+
                 auto emitTextLayer = [&](double lx, double ly, const std::string& content,
                                          const std::string& layerFill, const std::string& extraAttrs) {
+                    std::string xform;
+                    if (hasHVScale) {
+                        xform = " transform=\"translate(" + std::to_string(lx) + "," + std::to_string(ly) +
+                                ") scale(" + std::to_string(hScale) + "," + std::to_string(vScale) +
+                                ") translate(" + std::to_string(-lx) + "," + std::to_string(-ly) + ")\"";
+                    }
                     oss << "    <text x=\"" << lx << "\" y=\"" << ly
                         << "\" text-anchor=\"" << anchor
                         << "\" font-family=\"" << xmlEscape(fams)
-                        << "\" font-size=\"" << fsize
+                        << "\" font-size=\"" << effFsize
                         << "\" font-weight=\"" << (isBold ? "700" : "400")
                         << "\" font-style=\"" << (isItalic ? "italic" : "normal") << "\""
-                        << decorAttr << spacingAttr
+                        << decorAttr << spacingAttr << xform
                         << " fill=\"" << layerFill << "\"" << extraAttrs << ">"
                         << xmlEscape(content) << "</text>\n";
                 };
@@ -907,34 +936,97 @@ std::string SvgExporter::exportPage(
                 double blockH = (lines.size() <= 1)
                                     ? fsize
                                     : ((static_cast<double>(lines.size()) - 1.0) * lineH + fsize);
-                double startY = y + (h - blockH) * 0.5 + fsize * 0.85;
+                double startY = y + padMm + (adjH - blockH) * 0.5 + fsize * 0.85;
                 if (vAlignStr == "top") {
-                    startY = y + fsize * 0.92;
+                    startY = y + padMm + fsize * 0.92;
                 } else if (vAlignStr == "bottom") {
-                    startY = y + h - blockH + fsize * 0.85;
+                    startY = y + h - padMm - blockH + fsize * 0.85;
                 }
+
+                if (!warpMode.empty() && warpMode != "none" && std::abs(warpBend) > 0.5 && lines.size() == 1) {
+                    const std::string& ln = lines[0];
+                    std::vector<std::string> glyphs;
+                    for (size_t gi = 0; gi < ln.size();) {
+                        unsigned char b0 = static_cast<unsigned char>(ln[gi]);
+                        size_t step = (b0 < 0x80) ? 1 : ((b0 & 0xE0) == 0xC0 ? 2 : ((b0 & 0xF0) == 0xE0 ? 3 : 4));
+                        step = std::min(step, ln.size() - gi);
+                        glyphs.push_back(ln.substr(gi, step));
+                        gi += step;
+                    }
+                    double gStep = effFsize * (isBold ? 0.58 : 0.52) * hScale + fsize * (trackingPct / 100.0);
+                    double totalW = static_cast<double>(glyphs.size()) * gStep;
+                    double startX = x + padMm;
+                    if (anchor == "middle") startX = x + padMm + (adjW - totalW) * 0.5;
+                    else if (anchor == "end") startX = x + w - padMm - totalW;
+                    double amp = std::max(3.0, adjH * 0.85) * (warpBend / 100.0);
+                    constexpr double kPi = 3.14159265358979323846;
+                    for (size_t idx = 0; idx < glyphs.size(); ++idx) {
+                        double t = glyphs.size() > 1 ? static_cast<double>(idx) / static_cast<double>(glyphs.size() - 1) : 0.5;
+                        double dy = 0.0, slope = 0.0;
+                        if (warpMode == "arc" || warpMode == "arch") {
+                            double u = t * 2.0 - 1.0;
+                            dy = -amp * (1.0 - u * u);
+                            slope = (totalW > 1.0) ? (4.0 * amp * u / totalW) : 0.0;
+                        } else if (warpMode == "flag") {
+                            dy = -amp * std::sin(t * 2.0 * kPi);
+                            slope = (totalW > 1.0) ? (-amp * 2.0 * kPi * std::cos(t * 2.0 * kPi) / totalW) : 0.0;
+                        } else if (warpMode == "wave") {
+                            dy = -amp * 0.7 * std::sin(t * 3.0 * kPi);
+                            slope = (totalW > 1.0) ? (-amp * 0.7 * 3.0 * kPi * std::cos(t * 3.0 * kPi) / totalW) : 0.0;
+                        } else if (warpMode == "rise") {
+                            dy = -amp * (t - 0.5) * 1.4;
+                            slope = (totalW > 1.0) ? (-amp * 1.4 / totalW) : 0.0;
+                        }
+                        double deg = (warpMode == "arch") ? 0.0 : (std::atan(slope) * 180.0 / kPi);
+                        double gx = startX + (static_cast<double>(idx) + 0.5) * gStep;
+                        double gy = startY + dy;
+                        oss << "    <text x=\"0\" y=\"0\" transform=\"translate(" << gx << "," << gy
+                            << ") rotate(" << deg << ") scale(" << hScale << "," << vScale << ")\""
+                            << " text-anchor=\"middle\" font-family=\"" << xmlEscape(fams)
+                            << "\" font-size=\"" << effFsize
+                            << "\" font-weight=\"" << (isBold ? "700" : "400")
+                            << "\" font-style=\"" << (isItalic ? "italic" : "normal") << "\""
+                            << (isSmallCaps ? " font-variant=\"small-caps\"" : "")
+                            << " fill=\"" << fillHex << "\">" << xmlEscape(glyphs[idx]) << "</text>\n";
+                    }
+                    break;
+                }
+
                 int lineCpOffset = 0;
                 for (size_t li = 0; li < lines.size(); ++li) {
                     double ly = startY + static_cast<double>(li) * lineH;
                     if (richSpans.empty()) {
-                        emitStyledLine(tx, ly, lines[li]);
+                        emitStyledLine(adjTx, ly, lines[li]);
                     } else {
                         auto runs = richtext::resolveLineRuns(
                             lines[li], lineCpOffset, richSpans, fillHex,
                             fontSizePt > 0.5 ? fontSizePt : (fsize * 72.0 / 25.4),
-                            isBold, isItalic, isUnderline);
+                            isBold, isItalic, isUnderline, obj->fontFamily,
+                            baselineShiftPt, superSub, isSmallCaps);
                         auto emitRuns = [&](double lx, double lly, const std::string& forceFill, const std::string& extra) {
+                            std::string xform;
+                            if (hasHVScale) {
+                                xform = " transform=\"translate(" + std::to_string(lx) + "," + std::to_string(lly) +
+                                        ") scale(" + std::to_string(hScale) + "," + std::to_string(vScale) +
+                                        ") translate(" + std::to_string(-lx) + "," + std::to_string(-lly) + ")\"";
+                            }
                             oss << "    <text x=\"" << lx << "\" y=\"" << lly
                                 << "\" text-anchor=\"" << anchor
                                 << "\" font-family=\"" << xmlEscape(fams) << "\""
-                                << spacingAttr << extra << ">";
+                                << spacingAttr << xform << extra << ">";
                             for (const auto& rn : runs) {
                                 double rFs = (rn.sizePt > 0.5) ? (rn.sizePt * (25.4 / 72.0)) : fsize;
+                                double rBs = rn.baselineShiftPt * (25.4 / 72.0);
+                                if (rn.superSub == 1) { rFs *= 0.62; rBs += fsize * 0.34; }
+                                else if (rn.superSub == 2) { rFs *= 0.62; rBs -= fsize * 0.16; }
                                 std::string rFill = forceFill.empty() ? rn.colorHex : forceFill;
-                                oss << "<tspan fill=\"" << xmlEscape(rFill)
-                                    << "\" font-size=\"" << rFs
+                                oss << "<tspan fill=\"" << xmlEscape(rFill) << "\"";
+                                if (!rn.fontFamily.empty()) oss << " font-family=\"" << xmlEscape(rn.fontFamily) << "\"";
+                                oss << " font-size=\"" << rFs
                                     << "\" font-weight=\"" << (rn.bold ? "700" : "400")
                                     << "\" font-style=\"" << (rn.italic ? "italic" : "normal") << "\"";
+                                if (rn.smallCaps) oss << " font-variant=\"small-caps\"";
+                                if (std::abs(rBs) > 0.05) oss << " baseline-shift=\"" << rBs << "\"";
                                 if (rn.underline && isStrike) oss << " text-decoration=\"underline line-through\"";
                                 else if (rn.underline) oss << " text-decoration=\"underline\"";
                                 else if (isStrike) oss << " text-decoration=\"line-through\"";
@@ -942,13 +1034,13 @@ std::string SvgExporter::exportPage(
                             }
                             oss << "</text>\n";
                         };
-                        if (hasTextShadow) emitRuns(tx + textShadowOff, ly + textShadowOff, textShadowColor, "");
+                        if (hasTextShadow) emitRuns(adjTx + textShadowOff, ly + textShadowOff, textShadowColor, "");
                         if (hasTextStroke) {
-                            emitRuns(tx, ly, "none",
+                            emitRuns(adjTx, ly, "none",
                                      " stroke=\"" + textStrokeColor + "\" stroke-width=\"" +
                                      std::to_string(textStrokeW) + "\" stroke-linejoin=\"round\" stroke-linecap=\"round\"");
                         }
-                        emitRuns(tx, ly, "", "");
+                        emitRuns(adjTx, ly, "", "");
                     }
                     lineCpOffset += richtext::utf8CodepointLength(lines[li]) + 1;
                 }

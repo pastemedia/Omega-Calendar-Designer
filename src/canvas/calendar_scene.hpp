@@ -123,6 +123,7 @@ private:
     void updateSelectionOverlay();
     void clearSelectionOverlay();
     void syncHandlesToRect(const QRectF& r);
+    void syncOverlayToItem(QGraphicsItem* target);
     void updateHoverOverlay(const QString& objectId);
     void clearHoverOverlay();
     void enterCropMode(const QString& objectId);

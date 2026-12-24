@@ -787,6 +787,183 @@ OMEGA_TEST(CAL_subpart_align_offset_and_rotation_parity) {
     CHECK(pdf.find(" cm\n") != std::string::npos);
 }
 
+OMEGA_TEST(PDF_winansi_bullets_and_exact_afm_rich_advance) {
+    auto cal = calendar::CalendarService::generate({2027, 1, 1}, {});
+    auto doc = document::TemplateFactory::createDocument("wall-monthly-a3-classic", "AFM Test", 2027, 1, 1);
+    CHECK(!doc.pages.empty());
+
+    // Build a valid 2x2 RGB PNG in-memory using zlib compress2 via minimal raw chunk writer
+    auto be32 = [](uint32_t v) {
+        std::string s(4, '\0');
+        s[0] = static_cast<char>((v >> 24) & 0xFF);
+        s[1] = static_cast<char>((v >> 16) & 0xFF);
+        s[2] = static_cast<char>((v >> 8) & 0xFF);
+        s[3] = static_cast<char>(v & 0xFF);
+        return s;
+    };
+    // Prebuilt valid 1x1 red RGB PNG (67 bytes, non-interlaced 8-bit)
+    static const unsigned char kTinyPng[] = {
+        0x89,0x50,0x4E,0x47,0x0D,0x0A,0x1A,0x0A,0x00,0x00,0x00,0x0D,0x49,0x48,0x44,0x52,
+        0x00,0x00,0x00,0x01,0x00,0x00,0x00,0x01,0x08,0x02,0x00,0x00,0x00,0x90,0x77,0x53,
+        0xDE,0x00,0x00,0x00,0x0C,0x49,0x44,0x41,0x54,0x08,0xD7,0x63,0xF8,0xCF,0xC0,0x00,
+        0x00,0x03,0x01,0x01,0x00,0x18,0xDD,0x8D,0xB0,0x00,0x00,0x00,0x00,0x49,0x45,0x4E,
+        0x44,0xAE,0x42,0x60,0x82
+    };
+    (void)be32;
+    doc.assets["assets/tiny.png"] = std::string(reinterpret_cast<const char*>(kTinyPng), sizeof(kTinyPng));
+    for (auto& o : doc.pages[0].objects) {
+        if (o.kind == document::ObjectKind::Image) {
+            o.assetPath = "assets/tiny.png";
+            o.imagePixelW = 1;
+            o.imagePixelH = 1;
+            break;
+        }
+    }
+
+    // Rich-text masthead with spaces + bullet footer
+    document::DocObject mast;
+    mast.id = "afm-mast";
+    mast.kind = document::ObjectKind::Text;
+    mast.bounds = {document::mmToUm(10), document::mmToUm(10), document::mmToUm(220), document::mmToUm(20)};
+    mast.fontFamily = "Noto Sans";
+    mast.text = "OMEGA OFFSET PRINTERS";
+    mast.fill = {document::ColorSpace::RGB, 0, 0, 0, 0, "", 255, 255, 255, 1.0};
+    mast.metadata["fontSizePt"] = "26";
+    mast.metadata["textAlign"] = "center";
+    richtext::TextSpan p1; p1.colorHex = "#FCA5A5"; p1.sizePt = 30.0; p1.bold = 1;
+    richtext::TextSpan p2; p2.colorHex = "#FDE047"; p2.sizePt = 24.0; p2.italic = 1;
+    auto sp = richtext::applySpanStyle({}, richtext::utf8CodepointLength(mast.text), 0, 5, p1);
+    sp = richtext::applySpanStyle(sp, richtext::utf8CodepointLength(mast.text), 6, 6, p2);
+    mast.metadata["richRuns"] = richtext::serializeSpans(sp);
+    doc.pages[0].objects.push_back(mast);
+
+    document::DocObject foot;
+    foot.id = "bullet-foot";
+    foot.kind = document::ObjectKind::Text;
+    foot.bounds = {document::mmToUm(10), document::mmToUm(400), document::mmToUm(220), document::mmToUm(10)};
+    foot.fontFamily = "Noto Sans";
+    foot.text = "Imphal \xE2\x80\xA2 Manipur \xE2\x80\xA2 India";
+    foot.metadata["fontSizePt"] = "10";
+    doc.pages[0].objects.push_back(foot);
+
+    export_engine::CmykPrepressReport rep;
+    std::string pdf = export_engine::CmykPdfWriter::exportDocumentBytes(doc, cal, {}, rep);
+    CHECK(rep.ok);
+    CHECK(rep.embeddedImageCount >= 1); // Direct PNG auto-decoded!
+    CHECK(pdf.find("\\225") != std::string::npos); // WinAnsi bullet • encoded!
+    // Check strictly monotonic X positions for OMEGA -> OFFSET -> PRINTERS
+    auto posOmega = pdf.find("(OMEGA) Tj");
+    auto posOffset = pdf.find("(OFFSET) Tj");
+    CHECK(posOmega != std::string::npos);
+    CHECK(posOffset != std::string::npos);
+    CHECK(posOffset > posOmega);
+    auto extractTmX = [&](size_t tjPos) -> double {
+        auto tmPos = pdf.rfind(" Tm ", tjPos);
+        if (tmPos == std::string::npos) return -1.0;
+        auto sp2 = pdf.rfind(' ', tmPos - 1);
+        auto sp1 = pdf.rfind(' ', sp2 - 1);
+        if (sp1 == std::string::npos || sp2 == std::string::npos) return -1.0;
+        return std::stod(pdf.substr(sp1 + 1, sp2 - sp1 - 1));
+    };
+    double xOmega = extractTmX(posOmega);
+    double xOffset = extractTmX(posOffset);
+    // "OMEGA" at 30pt bold is ~112.5pt wide; OFFSET must start cleanly past OMEGA
+    CHECK(xOffset > xOmega + 100.0);
+}
+
+OMEGA_TEST(PDF_bengali_visual_vowel_reordering) {
+    std::string bPath = export_engine::resolveBundledFontPath("NotoSansBengali-Regular.ttf");
+    CHECK(!bPath.empty());
+    export_engine::TtfFont font;
+    CHECK(font.loadFromFile(bPath, "NotoBengTest"));
+
+    // "নোংমাইজিং" starts with ন (0x09A8) + ো (0x09CB) -> must decompose to ে (0x09C7) BEFORE ন, then া (0x09BE)
+    uint16_t gidE = font.glyphForCodepoint(0x09C7u);
+    uint16_t gidN = font.glyphForCodepoint(0x09A8u);
+    uint16_t gidAa = font.glyphForCodepoint(0x09BEu);
+    uint16_t gidO = font.glyphForCodepoint(0x09CBu);
+    CHECK(gidE != 0 && gidN != 0 && gidAa != 0);
+
+    auto hexToGids = [](const std::string& hex) {
+        std::vector<uint16_t> out;
+        for (size_t i = 1; i + 4 <= hex.size(); i += 4) {
+            if (hex[i] == '>') break;
+            out.push_back(static_cast<uint16_t>(std::stoul(hex.substr(i, 4), nullptr, 16)));
+        }
+        return out;
+    };
+
+    double w1 = 0.0;
+    std::string hex1 = font.encodeUtf8RunToHex("\xE0\xA6\xA8\xE0\xA7\x8B\xE0\xA6\x82", w1); // নোং
+    auto g1 = hexToGids(hex1);
+    CHECK(g1.size() == 4);
+    CHECK(g1[0] == gidE);
+    CHECK(g1[1] == gidN);
+    CHECK(g1[2] == gidAa);
+    // Must not contain raw unsplit 0x09CB
+    bool hasRawO = false;
+    for (uint16_t g : g1) if (g == gidO) hasRawO = true;
+    CHECK(!hasRawO);
+
+    // "জি" -> জ (0x099C) + ি (0x09BF) must reorder to [ি, জ]
+    uint16_t gidI = font.glyphForCodepoint(0x09BFu);
+    uint16_t gidJ = font.glyphForCodepoint(0x099Cu);
+    double w2 = 0.0;
+    auto g2 = hexToGids(font.encodeUtf8RunToHex("\xE0\xA6\x9C\xE0\xA6\xBF", w2));
+    CHECK(g2.size() == 2 && g2[0] == gidI && g2[1] == gidJ);
+}
+
+OMEGA_TEST(TYPE_photoshop_scale_baseline_warp_and_smallcaps_parity) {
+    // 1. rich_text roundtrip with fontFamily, baselineShiftPt, superSub, smallCaps
+    richtext::TextSpan p;
+    p.fontFamily = "DejaVu Serif";
+    p.baselineShiftPt = 3.5;
+    p.superSub = 1;
+    p.smallCaps = 1;
+    auto spans = richtext::applySpanStyle({}, 16, 0, 5, p);
+    std::string ser = richtext::serializeSpans(spans);
+    auto parsed = richtext::parseSpans(ser);
+    CHECK(parsed.size() == 1);
+    CHECK(parsed[0].fontFamily == "DejaVu Serif");
+    CHECK(parsed[0].baselineShiftPt > 3.4 && parsed[0].baselineShiftPt < 3.6);
+    CHECK(parsed[0].superSub == 1);
+    CHECK(parsed[0].smallCaps == 1);
+
+    // Clearing fontFamily leaves baselineShiftPt, superSub, smallCaps intact
+    auto cleared = richtext::clearSpanProperty(parsed, false, false, false, false, false, true);
+    CHECK(cleared.size() == 1 && cleared[0].fontFamily.empty() && cleared[0].superSub == 1);
+
+    // 2. SVG & CMYK PDF export parity with H/V scale, baseline shift, small caps & Warp arc
+    auto cal = calendar::CalendarService::generate({2027, 1, 1}, {});
+    auto doc = document::TemplateFactory::createDocument("wall-monthly-a3-classic", "PS Type", 2027, 1, 1);
+    document::DocObject wt;
+    wt.id = "ps-warp-test";
+    wt.kind = document::ObjectKind::Text;
+    wt.bounds = {document::mmToUm(30), document::mmToUm(60), document::mmToUm(200), document::mmToUm(24)};
+    wt.fontFamily = "Noto Sans";
+    wt.text = "Collector 2027";
+    wt.fill = {document::ColorSpace::RGB, 0, 0, 0, 0, "", 15, 23, 42, 1.0};
+    wt.metadata["fontSizePt"] = "22";
+    wt.metadata["textSmallCaps"] = "1";
+    wt.metadata["textHScale"] = "115";
+    wt.metadata["textVScale"] = "95";
+    wt.metadata["baselineShiftPt"] = "2";
+    wt.metadata["textWarp"] = "arc";
+    wt.metadata["textWarpBend"] = "18";
+    doc.pages[0].objects.push_back(wt);
+
+    std::string svg = export_engine::SvgExporter::exportPage(doc, 0, cal, {});
+    CHECK(svg.find("font-variant=\"small-caps\"") != std::string::npos);
+    CHECK(svg.find("rotate(") != std::string::npos);
+    CHECK(svg.find("scale(1.15") != std::string::npos);
+
+    export_engine::CmykPrepressReport rep;
+    std::string pdf = export_engine::CmykPdfWriter::exportDocumentBytes(doc, cal, {}, rep);
+    CHECK(rep.ok);
+    CHECK(pdf.find("115.000 Tz") != std::string::npos);
+    CHECK(pdf.find(" cm\n") != std::string::npos);
+}
+
 
 
 

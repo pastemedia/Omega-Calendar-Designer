@@ -143,7 +143,7 @@ NewProjectDialog::NewProjectDialog(QWidget* parent) : QDialog(parent) {
     left->addWidget(templateList_, 1);
     descLabel_ = new QLabel(this);
     descLabel_->setWordWrap(true);
-    descLabel_->setStyleSheet("color: #94a3b8; font-size: 11px;");
+    descLabel_->setStyleSheet("color: #64748b; font-size: 11px;");
     left->addWidget(descLabel_);
     main->addLayout(left, 4);
 
@@ -274,7 +274,18 @@ NewProjectDialog::NewProjectDialog(QWidget* parent) : QDialog(parent) {
             item->setData(Qt::UserRole, static_cast<int>(i));
             templateList_->addItem(item);
         }
-        if (templateList_->count() > 0) templateList_->setCurrentRow(0);
+        if (templateList_->count() > 0) {
+            int defaultRow = 0;
+            for (int r = 0; r < templateList_->count(); ++r) {
+                int tidx = templateList_->item(r)->data(Qt::UserRole).toInt();
+                if (tidx >= 0 && static_cast<size_t>(tidx) < templates_.size() &&
+                    templates_[static_cast<size_t>(tidx)].id == "wall-monthly-a3-classic") {
+                    defaultRow = r;
+                    break;
+                }
+            }
+            templateList_->setCurrentRow(defaultRow);
+        }
         updateDesc();
     };
 
@@ -1126,6 +1137,13 @@ ShortcutsDialog::ShortcutsDialog(QWidget* parent) : QDialog(parent) {
         {"Typography", "Align Text Left", "Ctrl + Shift + L"},
         {"Typography", "Align Text Center", "Ctrl + Shift + C"},
         {"Typography", "Align Text Right", "Ctrl + Shift + R"},
+        {"Typography", "Justify Paragraph", "Ctrl + Shift + J"},
+        {"Typography", "Toggle All Caps", "Ctrl + Shift + K"},
+        {"Typography", "Toggle Small Caps", "Ctrl + Shift + H"},
+        {"Typography", "Tracking ±5%", "Alt + Right / Alt + Left"},
+        {"Typography", "Leading ±5%", "Alt + Down / Alt + Up"},
+        {"Typography", "Copy / Paste Type Style", "Ctrl + Alt + C / Ctrl + Alt + V"},
+        {"Typography", "Sync Brand Text to All Pages", "Button in TYPOGRAPHY card"},
         {"Typography", "Edit Text on Canvas", "Double-click text"},
         {"Typography", "Style Calendar / Legend Text", "Click text inside Calendar / Legend"},
         {"View", "CMYK Soft Proof (FOGRA39L)", "Ctrl + Shift + Y"},

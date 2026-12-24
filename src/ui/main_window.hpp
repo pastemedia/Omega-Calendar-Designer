@@ -75,6 +75,15 @@ public:
                            const QString& colorHex, double sizePt, int bold = -1, int italic = -1, int underline = -1);
     void setSelectedObjectRotationDeg(double deg);
     void setSelectedCalSubPartPosRot(const QString& align, double offXMm, double offYMm, double rotDeg);
+    void applyTextToAllPages();
+    void applyCharacterPreset(const QString& presetId);
+    void setTextWarp(const QString& warp, double bendPct);
+    void setTextBaselineShiftPt(double pt);
+    void setTextHVScale(int hPct, int vPct);
+    void toggleTextSmallCaps();
+    void toggleTextSuperSub(int mode);
+    void copySelectedTextStyle();
+    void pasteSelectedTextStyle();
 
 protected:
     void showEvent(QShowEvent* event) override;
@@ -110,6 +119,7 @@ private:
     void loadFogra39Lut();
     void applyTextMetaKey(const std::string& key, const std::string& val, const QString& label);
     void setActiveTextSizePt(double pt);
+    void setActiveFontFamily(const QString& fam);
     void setActiveCalPartSizePt(double pt);
     void populateCalPartCombo(QComboBox* cb, bool isLegend);
     void syncCalTypographyControls(const document::DocObject* obj);
@@ -236,8 +246,10 @@ private:
     QToolButton* ctxAlignL_ = nullptr;
     QToolButton* ctxAlignC_ = nullptr;
     QToolButton* ctxAlignR_ = nullptr;
+    QToolButton* ctxAlignJ_ = nullptr;
     QPushButton* ctxTextColor_ = nullptr;
     QDoubleSpinBox* ctxTextRot_ = nullptr;
+    QComboBox* ctxWarp_ = nullptr;
     QToolButton* ctxOutline_ = nullptr;
     QToolButton* ctxShadow_ = nullptr;
     // Context 2: Image
@@ -301,12 +313,21 @@ private:
     QToolButton* propUnderlineBtn_ = nullptr;
     QToolButton* propStrikeBtn_ = nullptr;
     QToolButton* propUpperBtn_ = nullptr;
+    QToolButton* propSmallCapsBtn_ = nullptr;
+    QToolButton* propSuperBtn_ = nullptr;
+    QToolButton* propSubBtn_ = nullptr;
     QComboBox* propAlign_ = nullptr;
     QToolButton* propVAlignT_ = nullptr;
     QToolButton* propVAlignM_ = nullptr;
     QToolButton* propVAlignB_ = nullptr;
     QSpinBox* propTracking_ = nullptr;
     QSpinBox* propLineHeight_ = nullptr;
+    QDoubleSpinBox* propBaseline_ = nullptr;
+    QSpinBox* propHScale_ = nullptr;
+    QSpinBox* propVScale_ = nullptr;
+    QDoubleSpinBox* propTextPad_ = nullptr;
+    QComboBox* propWarpMode_ = nullptr;
+    QDoubleSpinBox* propWarpBend_ = nullptr;
     QCheckBox* propTextOutline_ = nullptr;
     QPushButton* propStrokeColorBtn_ = nullptr;
     QDoubleSpinBox* propStrokeWidth_ = nullptr;
@@ -319,6 +340,10 @@ private:
     QDoubleSpinBox* propTxtX_ = nullptr;
     QDoubleSpinBox* propTxtY_ = nullptr;
     QDoubleSpinBox* propTxtRot_ = nullptr;
+    bool hasCopiedTextStyle_ = false;
+    std::string copiedFontFamily_;
+    document::Color copiedTextFill_{document::ColorSpace::RGB, 0, 0, 0, 0, "", 15, 23, 42, 1.0};
+    std::map<std::string, std::string> copiedTextMeta_;
 
     // Shape card controls
     QPushButton* propShapeColorBtn_ = nullptr;
