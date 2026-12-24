@@ -1,5 +1,6 @@
 #include "export/cmyk_pdf_writer.hpp"
 
+#include "core/cmyk_palettes.hpp"
 #include "core/json.hpp"
 #include "core/sha256.hpp"
 #include "export/ttf_embedder.hpp"
@@ -431,7 +432,14 @@ CmykTuple hexToCmykPdf(const std::string& hex, const CmykTuple& fallback) {
         col.r = static_cast<uint8_t>(std::clamp(r, 0, 255));
         col.g = static_cast<uint8_t>(std::clamp(g, 0, 255));
         col.b = static_cast<uint8_t>(std::clamp(b, 0, 255));
-        return CmykPdfWriter::toCmyk(col);
+        CmykTuple raw = CmykPdfWriter::toCmyk(col);
+        color::CmykColor limited = color::limitTotalInk({
+            static_cast<uint8_t>(std::lround(raw.c * 100.0)),
+            static_cast<uint8_t>(std::lround(raw.m * 100.0)),
+            static_cast<uint8_t>(std::lround(raw.y * 100.0)),
+            static_cast<uint8_t>(std::lround(raw.k * 100.0))
+        }, 300);
+        return {limited.c / 100.0, limited.m / 100.0, limited.y / 100.0, limited.k / 100.0};
     } catch (...) {
         return fallback;
     }
@@ -1224,6 +1232,8 @@ std::string CmykPdfWriter::exportDocumentBytes(
                 case document::ObjectKind::Image: {
                     int xObjId = ensureImageXObject(obj->assetPath);
                     std::string clipShape = parseMetaStrPdf(*obj, "clipShape");
+                    bool flipH = (parseMetaStrPdf(*obj, "flipH", "0") == "1");
+                    bool flipV = (parseMetaStrPdf(*obj, "flipV", "0") == "1");
                     if (xObjId > 0) {
                         std::string imName = "Im" + std::to_string(pageXObjects.size() + 1);
                         pageXObjects[imName] = xObjId;
@@ -1231,8 +1241,16 @@ std::string CmykPdfWriter::exportDocumentBytes(
                         if (!clipShape.empty() && emitClipPathPdf(cs, co, x, y, w, h, clipShape)) {
                             cs << "W n\n";
                         }
-                        cs << mmToPt(w) << " 0 0 " << mmToPt(h) << ' '
-                           << co.x(x) << ' ' << co.yRect(y, h) << " cm /" << imName << " Do Q\n";
+                        double wPt = mmToPt(w);
+                        double hPt = mmToPt(h);
+                        double xPt = co.x(x);
+                        double yPt = co.yRect(y, h);
+                        double sx = flipH ? -wPt : wPt;
+                        double tx = flipH ? (xPt + wPt) : xPt;
+                        double sy = flipV ? -hPt : hPt;
+                        double ty = flipV ? (yPt + hPt) : yPt;
+                        cs << sx << " 0 0 " << sy << ' '
+                           << tx << ' ' << ty << " cm /" << imName << " Do Q\n";
                     } else {
                         setFillCmyk(cs, 0.06, 0.03, 0.0, 0.08);
                         setStrokeCmyk(cs, 0.15, 0.08, 0.0, 0.25);

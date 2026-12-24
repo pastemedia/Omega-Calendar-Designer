@@ -1127,6 +1127,7 @@ ShortcutsDialog::ShortcutsDialog(QWidget* parent) : QDialog(parent) {
         {"Typography", "Align Text Right", "Ctrl + Shift + R"},
         {"Typography", "Edit Text on Canvas", "Double-click text"},
         {"Typography", "Style Calendar / Legend Text", "Click text inside Calendar / Legend"},
+        {"View", "CMYK Soft Proof (FOGRA39L)", "Ctrl + Shift + Y"},
 
         // Selection & Editing
         {"Edit", "Undo", "Ctrl + Z"},

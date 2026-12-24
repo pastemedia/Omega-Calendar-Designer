@@ -2,6 +2,7 @@
 
 #include "calendar/civil_date.hpp"
 #include "canvas/calendar_scene.hpp"
+#include "core/cmyk_palettes.hpp"
 #include "datasets/dataset_service.hpp"
 #include "document/document_model.hpp"
 #include "localization/locale.hpp"
@@ -63,6 +64,13 @@ public:
     QString activeCalSubPart() const { return activeCalSubPart_; }
     canvas::CalendarScene* scene() const { return scene_; }
     QGraphicsView* canvasView() const { return view_; }
+    bool isFograLutLoaded() const { return fograLut_.isLoaded(); }
+    bool isSoftProofEnabled() const { return softProofCmyk_; }
+    void setSoftProofEnabled(bool enabled);
+    void openCalendarTab();
+    void applyPrintThemeByIndex(int idx, bool allPages);
+    void triggerScriptConvert(const QString& mode) { convertSelectedTextScript(mode); }
+    void triggerImageAspectCrop(double rw, double rh) { applyImageAspectCrop(rw, rh); }
 
 protected:
     void showEvent(QShowEvent* event) override;
@@ -83,6 +91,15 @@ private:
     void pickColorForSelected();
     void pickCalPartColor(bool secondary);
     void applyCalTypographyToAllPages();
+    void convertSelectedTextScript(const QString& mode);
+    void convertAllPageTextScripts();
+    void toggleSoftProofCmyk();
+    void applyPrintTheme(const color::PrintPalette& pal, bool allPages);
+    void exportCurrentPrintThemeAse();
+    void refreshPrintThemePreview();
+    void applyImageAspectCrop(double ratioW, double ratioH);
+    void resetImageAdjustments();
+    void loadFogra39Lut();
     void applyTextMetaKey(const std::string& key, const std::string& val, const QString& label);
     void setActiveTextSizePt(double pt);
     void setActiveCalPartSizePt(double pt);
@@ -314,6 +331,13 @@ private:
     QComboBox* imgGradMode_ = nullptr;
     QSlider* imgGradStrengthSlider_ = nullptr;
     QLabel* imgGradStrengthLbl_ = nullptr;
+    QComboBox* imgPreset_ = nullptr;
+    QSlider* imgSatSlider_ = nullptr;
+    QLabel* imgSatLbl_ = nullptr;
+    QSlider* imgStraightenSlider_ = nullptr;
+    QLabel* imgStraightenLbl_ = nullptr;
+    QToolButton* imgFlipHBtn_ = nullptr;
+    QToolButton* imgFlipVBtn_ = nullptr;
     QSpinBox* imgCropL_ = nullptr;
     QSpinBox* imgCropT_ = nullptr;
     QSpinBox* imgCropR_ = nullptr;
@@ -341,6 +365,16 @@ private:
     QCheckBox* calIso_ = nullptr;
     QCheckBox* calShowHol_ = nullptr;
     QCheckBox* calShowThaban_ = nullptr;
+
+    // CMYK Soft-Proof & Print Color Themes
+    color::Fogra39Lut fograLut_;
+    bool softProofCmyk_ = false;
+    QAction* softProofAct_ = nullptr;
+    QComboBox* themeGroup_ = nullptr;
+    QComboBox* themePalette_ = nullptr;
+    std::array<QLabel*, 6> themeSwatchChips_{};
+    QLabel* themeContrastLbl_ = nullptr;
+    std::vector<color::PrintPalette> currentThemePalettes_;
 
     // Insert/Guides tab controls
     QCheckBox* gdGridChk_ = nullptr;

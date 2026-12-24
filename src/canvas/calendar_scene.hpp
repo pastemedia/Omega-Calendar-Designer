@@ -1,6 +1,7 @@
 #pragma once
 
 #include "calendar/civil_date.hpp"
+#include "core/cmyk_palettes.hpp"
 #include "document/document_model.hpp"
 #include "localization/locale.hpp"
 
@@ -42,6 +43,8 @@ struct CanvasRenderOptions {
     bool showThaban = true;
     bool showIsoWeeks = false;
     bool bilingualWeekdays = true;
+    bool softProofCmyk = false;
+    const color::Fogra39Lut* fograLut = nullptr;
     double snapMm = 2.0;
     localization::NumeralScript numeralScript = localization::NumeralScript::Latin;
     localization::LocaleId thabanScript = localization::LocaleId::MniMtei;
@@ -182,6 +185,7 @@ private:
     bool cropDragging_ = false;
     QPointF cropDragStartScene_;
     class QGraphicsRectItem* cropBox_ = nullptr;
+    QVector<class QGraphicsLineItem*> cropThirdsLines_;
     int cropStartL_ = 0, cropStartT_ = 0, cropStartR_ = 0, cropStartB_ = 0;
     int cropCurL_ = 0, cropCurT_ = 0, cropCurR_ = 0, cropCurB_ = 0;
 

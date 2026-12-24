@@ -6,6 +6,7 @@
 #include "document/ocal_archive.hpp"
 #include "document/template_factory.hpp"
 #include "export/svg_exporter.hpp"
+#include "localization/mayek_script.hpp"
 #include "preflight/preflight_service.hpp"
 #include "ui/commands.hpp"
 #include "ui/dialogs.hpp"
@@ -276,6 +277,7 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
     );
     calendar_ = calendar::CalendarService::generate({2027, 1, 12}, {});
     loadBundledManipur2027Datasets();
+    loadFogra39Lut();
 
     auto* autosave = new QTimer(this);
     autosave->setInterval(60000);
@@ -630,6 +632,14 @@ void MainWindow::setupMenus() {
     typeMenu->addAction("Align Left", QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_L), this, [this]() { setTextAlign("left"); });
     typeMenu->addAction("Align Center", QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_C), this, [this]() { setTextAlign("center"); });
     typeMenu->addAction("Align Right", QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_R), this, [this]() { setTextAlign("right"); });
+    typeMenu->addSeparator();
+    auto* scriptMenu = typeMenu->addMenu("Script Converter (MayekScript)");
+    scriptMenu->addAction("Convert Selected: Bengali → Meitei Mayek", this, [this]() { convertSelectedTextScript("mayek"); });
+    scriptMenu->addAction("Convert Selected: Meitei Mayek → বাংলা", this, [this]() { convertSelectedTextScript("bengali"); });
+    scriptMenu->addAction("Convert Selected: Latin → Meitei Mayek", this, [this]() { convertSelectedTextScript("latin"); });
+    scriptMenu->addAction("Swap Scripts in Selected (বাংলা ↔ Mayek)", this, [this]() { convertSelectedTextScript("swap"); });
+    scriptMenu->addSeparator();
+    scriptMenu->addAction("Swap All Text on Page (বাংলা ↔ Mayek)", this, &MainWindow::convertAllPageTextScripts);
 
     auto* dataMenu = menuBar()->addMenu("&Data");
     dataMenu->addAction("Holiday CSV Manager…", this, [this]() { openDatasetManager(datasets::DatasetKind::Holiday); });
@@ -657,6 +667,12 @@ void MainWindow::setupMenus() {
         if (vRuler_) vRuler_->update();
         updateStatusBar();
     });
+    viewMenu->addSeparator();
+    softProofAct_ = viewMenu->addAction("CMYK Soft Proof (FOGRA39L)");
+    softProofAct_->setCheckable(true);
+    softProofAct_->setChecked(softProofCmyk_);
+    softProofAct_->setShortcut(QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_Y));
+    connect(softProofAct_, &QAction::triggered, this, &MainWindow::toggleSoftProofCmyk);
     viewMenu->addSeparator();
     viewMenu->addAction("Toggle Rulers", QKeySequence(Qt::CTRL | Qt::Key_R), this, &MainWindow::toggleRulers);
     viewMenu->addAction("Toggle Column & Center Guides", QKeySequence(Qt::CTRL | Qt::Key_Semicolon), this, &MainWindow::toggleGuides);
@@ -1494,10 +1510,14 @@ void MainWindow::setupDocks() {
     auto* tplBtn = new QPushButton("Change Template…", emptyPropsCard_);
     tplBtn->setObjectName("secondaryBtn");
     connect(tplBtn, &QPushButton::clicked, this, &MainWindow::openNewProjectDialog);
+    auto* thBtn = new QPushButton("Browse CMYK Print Themes →", emptyPropsCard_);
+    thBtn->setObjectName("secondaryBtn");
+    connect(thBtn, &QPushButton::clicked, this, &MainWindow::openCalendarTab);
     auto* shBtn = new QPushButton("Keyboard Shortcuts (F1 / ?)", emptyPropsCard_);
     shBtn->setObjectName("secondaryBtn");
     connect(shBtn, &QPushButton::clicked, this, &MainWindow::openShortcutsDialog);
     epLay->addWidget(tplBtn);
+    epLay->addWidget(thBtn);
     epLay->addWidget(shBtn);
     pLay->addWidget(emptyPropsCard_);
 
@@ -1551,6 +1571,9 @@ void MainWindow::setupDocks() {
         } else if (obj->kind == document::ObjectKind::Image) {
             obj->metadata["clipShape"] = propClipShape_->currentData().toString().toStdString();
             obj->metadata["gradientMask"] = imgGradMode_->currentData().toString().toStdString();
+            if (imgPreset_) obj->metadata["photoPreset"] = imgPreset_->currentData().toString().toStdString();
+            if (imgFlipHBtn_) obj->metadata["flipH"] = imgFlipHBtn_->isChecked() ? "1" : "0";
+            if (imgFlipVBtn_) obj->metadata["flipV"] = imgFlipVBtn_->isChecked() ? "1" : "0";
             obj->metadata["cropLeft"] = std::to_string(imgCropL_->value());
             obj->metadata["cropTop"] = std::to_string(imgCropT_->value());
             obj->metadata["cropRight"] = std::to_string(imgCropR_->value());
@@ -1762,7 +1785,25 @@ void MainWindow::setupDocks() {
     bgRow->addWidget(propTextBgColorBtn_);
     bgRow->addStretch(1);
 
+    auto* scriptRow = new QHBoxLayout();
+    scriptRow->setSpacing(2);
+    auto makeScriptBtn = [&](const QString& label, const QString& mode, const QString& tip) {
+        auto* b = new QToolButton(textPropsCard_);
+        b->setObjectName("ctxToggle");
+        b->setText(label);
+        b->setToolTip(tip);
+        b->setFocusPolicy(Qt::NoFocus);
+        b->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+        connect(b, &QToolButton::clicked, this, [this, mode]() { convertSelectedTextScript(mode); });
+        return b;
+    };
+    scriptRow->addWidget(makeScriptBtn("→ Mayek", "mayek", "Convert Bengali-script Manipuri to Meitei Mayek"));
+    scriptRow->addWidget(makeScriptBtn("→ বাংলা", "bengali", "Convert Meitei Mayek to Bengali script"));
+    scriptRow->addWidget(makeScriptBtn("Lat→M", "latin", "Transliterate Romanized Manipuri to Meitei Mayek"));
+    scriptRow->addWidget(makeScriptBtn("Swap", "swap", "Swap Bengali ↔ Meitei Mayek in one pass"));
+
     tForm->addRow("Text:", propText_);
+    tForm->addRow("Script:", scriptRow);
     tForm->addRow("Font:", propFont_);
     tForm->addRow("Size:", szRow);
     tForm->addRow("", propFontSizeSlider_);
@@ -1843,6 +1884,69 @@ void MainWindow::setupDocks() {
     auto* ctRow = new QHBoxLayout(); ctRow->addWidget(imgContrastSlider_, 1); ctRow->addWidget(imgContrastLbl_);
     wireLiveSlider(imgContrastSlider_, imgContrastLbl_, "contrast", "", "Adjust Contrast");
 
+    imgPreset_ = new QComboBox(imagePropsCard_);
+    imgPreset_->addItem("Original", "original");
+    imgPreset_->addItem("Vivid", "vivid");
+    imgPreset_->addItem("Warm", "warm");
+    imgPreset_->addItem("Cool", "cool");
+    imgPreset_->addItem("B&W", "bw");
+    imgPreset_->addItem("Vintage", "vintage");
+    imgPreset_->addItem("Fade", "fade");
+
+    imgSatSlider_ = new QSlider(Qt::Horizontal, imagePropsCard_);
+    imgSatSlider_->setRange(-100, 100);
+    imgSatLbl_ = new QLabel("0", imagePropsCard_);
+    imgSatLbl_->setFixedWidth(34);
+    auto* satRow = new QHBoxLayout(); satRow->addWidget(imgSatSlider_, 1); satRow->addWidget(imgSatLbl_);
+    wireLiveSlider(imgSatSlider_, imgSatLbl_, "saturation", "", "Adjust Saturation");
+
+    imgStraightenSlider_ = new QSlider(Qt::Horizontal, imagePropsCard_);
+    imgStraightenSlider_->setRange(-45, 45);
+    imgStraightenLbl_ = new QLabel("0°", imagePropsCard_);
+    imgStraightenLbl_->setFixedWidth(34);
+    auto* strRow = new QHBoxLayout(); strRow->addWidget(imgStraightenSlider_, 1); strRow->addWidget(imgStraightenLbl_);
+    wireLiveSlider(imgStraightenSlider_, imgStraightenLbl_, "straightenDeg", "°", "Straighten Image");
+
+    imgFlipHBtn_ = new QToolButton(imagePropsCard_);
+    imgFlipHBtn_->setObjectName("ctxToggle");
+    imgFlipHBtn_->setText("Flip H");
+    imgFlipHBtn_->setCheckable(true);
+    imgFlipHBtn_->setFocusPolicy(Qt::NoFocus);
+    imgFlipVBtn_ = new QToolButton(imagePropsCard_);
+    imgFlipVBtn_->setObjectName("ctxToggle");
+    imgFlipVBtn_->setText("Flip V");
+    imgFlipVBtn_->setCheckable(true);
+    imgFlipVBtn_->setFocusPolicy(Qt::NoFocus);
+    auto* resetImgBtn = new QToolButton(imagePropsCard_);
+    resetImgBtn->setObjectName("ctxToggle");
+    resetImgBtn->setText("Reset");
+    resetImgBtn->setToolTip("Reset photo color adjustments, flip, and straighten");
+    resetImgBtn->setFocusPolicy(Qt::NoFocus);
+    connect(resetImgBtn, &QToolButton::clicked, this, &MainWindow::resetImageAdjustments);
+    auto* flipRow = new QHBoxLayout();
+    flipRow->setSpacing(3);
+    flipRow->addWidget(imgFlipHBtn_, 1);
+    flipRow->addWidget(imgFlipVBtn_, 1);
+    flipRow->addWidget(resetImgBtn, 1);
+
+    auto* aspectRow = new QHBoxLayout();
+    aspectRow->setSpacing(2);
+    struct AspDef { const char* lbl; double rw; double rh; };
+    static constexpr AspDef kAspects[] = {
+        {"Free", 0, 0}, {"1:1", 1, 1}, {"4:3", 4, 3}, {"16:9", 16, 9}, {"3:2", 3, 2}, {"4:5", 4, 5}
+    };
+    for (const auto& a : kAspects) {
+        auto* b = new QToolButton(imagePropsCard_);
+        b->setObjectName("ctxToggle");
+        b->setText(a.lbl);
+        b->setFocusPolicy(Qt::NoFocus);
+        b->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+        connect(b, &QToolButton::clicked, this, [this, rw = a.rw, rh = a.rh]() {
+            applyImageAspectCrop(rw, rh);
+        });
+        aspectRow->addWidget(b);
+    }
+
     imgGray_ = new QCheckBox("Black && White (Grayscale)", imagePropsCard_);
 
     imgCropL_ = new QSpinBox(imagePropsCard_); imgCropL_->setRange(0, 45); imgCropL_->setKeyboardTracking(false); imgCropL_->setToolTip("Crop Left %");
@@ -1854,12 +1958,17 @@ void MainWindow::setupDocks() {
     cropRow->addWidget(imgCropL_); cropRow->addWidget(imgCropT_);
     cropRow->addWidget(imgCropR_); cropRow->addWidget(imgCropB_);
 
+    iForm->addRow("Preset:", imgPreset_);
     iForm->addRow("Mask:", propClipShape_);
     iForm->addRow("Fade:", imgGradMode_);
     iForm->addRow("Strength:", gsRow);
     iForm->addRow("Bright:", brRow);
     iForm->addRow("Contrast:", ctRow);
+    iForm->addRow("Sat:", satRow);
+    iForm->addRow("Level:", strRow);
+    iForm->addRow("Orient:", flipRow);
     iForm->addRow("", imgGray_);
+    iForm->addRow("Aspect:", aspectRow);
     iForm->addRow("Crop %:", cropRow);
     pLay->addWidget(imagePropsCard_);
 
@@ -2203,6 +2312,9 @@ void MainWindow::setupDocks() {
     connect(imgCropR_, QOverload<int>::of(&QSpinBox::valueChanged), this, applyProp);
     connect(imgCropB_, QOverload<int>::of(&QSpinBox::valueChanged), this, applyProp);
     connect(imgGray_, &QCheckBox::toggled, this, applyProp);
+    connect(imgPreset_, QOverload<int>::of(&QComboBox::currentIndexChanged), this, applyProp);
+    connect(imgFlipHBtn_, &QToolButton::clicked, this, applyProp);
+    connect(imgFlipVBtn_, &QToolButton::clicked, this, applyProp);
 
     // ---- Tab 2: Calendar Settings (live toggles!) ----
     auto* calScroll = new QScrollArea(rightTabs_);
@@ -2260,6 +2372,96 @@ void MainWindow::setupDocks() {
     cForm->addRow("", calShowHol_);
     cForm->addRow("", calShowThaban_);
     cForm->addRow("", regenBtn);
+
+    // ---- FOGRA39L CMYK Print Color Themes ----
+    auto* themeBox = new QGroupBox("PRINT COLOR THEMES (CMYK)", calWidget);
+    auto* tLay = new QVBoxLayout(themeBox);
+    tLay->setContentsMargins(6, 8, 6, 6);
+    tLay->setSpacing(5);
+
+    auto* thForm = new QFormLayout();
+    thForm->setSpacing(4);
+    themeGroup_ = new QComboBox(themeBox);
+    for (const auto& g : color::paletteGroups()) {
+        themeGroup_->addItem(QString::fromStdString(g));
+    }
+    themePalette_ = new QComboBox(themeBox);
+    themePalette_->setIconSize(QSize(48, 12));
+    thForm->addRow("Group:", themeGroup_);
+    thForm->addRow("Theme:", themePalette_);
+    tLay->addLayout(thForm);
+
+    auto* chipRow = new QHBoxLayout();
+    chipRow->setSpacing(3);
+    for (int i = 0; i < 6; ++i) {
+        auto* chip = new QLabel(themeBox);
+        chip->setFixedHeight(18);
+        chip->setMinimumWidth(24);
+        chip->setStyleSheet("background: #334155; border: 1px solid #475569; border-radius: 3px;");
+        chipRow->addWidget(chip, 1);
+        themeSwatchChips_[static_cast<size_t>(i)] = chip;
+    }
+    tLay->addLayout(chipRow);
+
+    themeContrastLbl_ = new QLabel("Contrast: —", themeBox);
+    themeContrastLbl_->setStyleSheet("color: #9ca3af; font-size: 11px;");
+    tLay->addWidget(themeContrastLbl_);
+
+    auto* applyRow = new QHBoxLayout();
+    applyRow->setSpacing(4);
+    auto* applyPageBtn = new QPushButton("Apply Page", themeBox);
+    auto* applyThemeAllBtn = new QPushButton("All Pages", themeBox);
+    applyThemeAllBtn->setObjectName("secondaryBtn");
+    auto* aseBtn = new QPushButton(".ASE…", themeBox);
+    aseBtn->setObjectName("secondaryBtn");
+    aseBtn->setToolTip("Export CMYK palette as Adobe Swatch Exchange (.ase)");
+    applyRow->addWidget(applyPageBtn, 1);
+    applyRow->addWidget(applyThemeAllBtn, 1);
+    applyRow->addWidget(aseBtn);
+    tLay->addLayout(applyRow);
+
+    auto populateThemePalettes = [this]() {
+        if (!themeGroup_ || !themePalette_) return;
+        currentThemePalettes_ = color::palettesForGroup(themeGroup_->currentText().toStdString(), 36);
+        themePalette_->blockSignals(true);
+        themePalette_->clear();
+        for (const auto& pal : currentThemePalettes_) {
+            QPixmap pm(48, 12);
+            pm.fill(Qt::transparent);
+            QPainter pp(&pm);
+            const color::CmykColor cols[6] = {pal.heading, pal.subheading, pal.bodyText, pal.accent, pal.background, pal.secondaryBg};
+            for (int i = 0; i < 6; ++i) {
+                auto rgb = fograLut_.cmykToRgb(cols[i]);
+                pp.fillRect(i * 8, 0, 8, 12, QColor(rgb.r, rgb.g, rgb.b));
+            }
+            pp.end();
+            themePalette_->addItem(QIcon(pm), QString::fromStdString(pal.name));
+        }
+        themePalette_->blockSignals(false);
+        refreshPrintThemePreview();
+    };
+    connect(themeGroup_, QOverload<int>::of(&QComboBox::currentIndexChanged), this, [populateThemePalettes](int) {
+        populateThemePalettes();
+    });
+    connect(themePalette_, QOverload<int>::of(&QComboBox::currentIndexChanged), this, [this](int) {
+        refreshPrintThemePreview();
+    });
+    connect(applyPageBtn, &QPushButton::clicked, this, [this]() {
+        int idx = themePalette_->currentIndex();
+        if (idx >= 0 && static_cast<size_t>(idx) < currentThemePalettes_.size()) {
+            applyPrintTheme(currentThemePalettes_[static_cast<size_t>(idx)], false);
+        }
+    });
+    connect(applyThemeAllBtn, &QPushButton::clicked, this, [this]() {
+        int idx = themePalette_->currentIndex();
+        if (idx >= 0 && static_cast<size_t>(idx) < currentThemePalettes_.size()) {
+            applyPrintTheme(currentThemePalettes_[static_cast<size_t>(idx)], true);
+        }
+    });
+    connect(aseBtn, &QPushButton::clicked, this, &MainWindow::exportCurrentPrintThemeAse);
+    populateThemePalettes();
+
+    cForm->addRow(themeBox);
     calScroll->setWidget(calWidget);
     rightTabs_->addTab(calScroll, makeIcon("tab_cal", ic, 14), "Calendar");
 
@@ -2970,6 +3172,22 @@ void MainWindow::syncPropertiesPanel(const QString& /*objectId*/) {
         imgCropR_->setValue(parseMetaIntSafe(*obj, "cropRight", 0));
         imgCropB_->setValue(parseMetaIntSafe(*obj, "cropBottom", 0));
         imgGray_->setChecked(parseMetaIntSafe(*obj, "grayscale", 0) != 0);
+        if (imgPreset_) {
+            int pi = imgPreset_->findData(QString::fromStdString(parseMetaStrSafe(*obj, "photoPreset", "original")));
+            imgPreset_->setCurrentIndex(pi >= 0 ? pi : 0);
+        }
+        if (imgSatSlider_ && imgSatLbl_) {
+            int sat = parseMetaIntSafe(*obj, "saturation", 0);
+            imgSatSlider_->setValue(sat);
+            imgSatLbl_->setText(QString::number(sat));
+        }
+        if (imgStraightenSlider_ && imgStraightenLbl_) {
+            int deg = parseMetaIntSafe(*obj, "straightenDeg", 0);
+            imgStraightenSlider_->setValue(deg);
+            imgStraightenLbl_->setText(QString::number(deg) + "°");
+        }
+        if (imgFlipHBtn_) imgFlipHBtn_->setChecked(parseMetaStrSafe(*obj, "flipH", "0") == "1");
+        if (imgFlipVBtn_) imgFlipVBtn_->setChecked(parseMetaStrSafe(*obj, "flipV", "0") == "1");
     }
     if (isRect || isEll) {
         syncSwatchButton(propShapeColorBtn_, obj->fill);
@@ -3029,6 +3247,8 @@ void MainWindow::refreshCanvas() {
     opts.showThaban = showThaban_;
     opts.showIsoWeeks = showIsoWeeks_;
     opts.bilingualWeekdays = bilingualWeekdays_;
+    opts.softProofCmyk = softProofCmyk_;
+    opts.fograLut = &fograLut_;
     opts.numeralScript = numeralScript_;
     opts.thabanScript = thabanScript_;
     opts.secondaryWeekdayLocale = secondaryWeekdayLocale_;
@@ -4034,8 +4254,11 @@ void MainWindow::updateStatusBar() {
     const auto& p = doc_.pages[currentPageIndex_];
     int zoomPct = view_ ? static_cast<int>(std::round(view_->transform().m11() * 100.0)) : 100;
     if (ctxZoomLbl_) ctxZoomLbl_->setText(QString("%1%").arg(zoomPct));
+    QString proofBadge = softProofCmyk_
+                             ? (fograLut_.isLoaded() ? "  •  [FOGRA39L Soft Proof]" : "  •  [CMYK Soft Proof]")
+                             : "";
     statusBar()->showMessage(
-        QString("%1  •  Page %2/%3 (%4)  •  %5 × %6 mm  •  Zoom %7%  •  V Select  T Text  C Crop  Tab Panels  ? Shortcuts")
+        QString("%1  •  Page %2/%3 (%4)  •  %5 × %6 mm  •  Zoom %7%%8  •  V Select  T Text  C Crop  Tab Panels  ? Shortcuts")
             .arg(QString::fromStdString(doc_.title))
             .arg(currentPageIndex_ + 1)
             .arg(doc_.pages.size())
@@ -4043,6 +4266,7 @@ void MainWindow::updateStatusBar() {
             .arg(document::umToMm(p.boxes.trimBox.w), 0, 'f', 0)
             .arg(document::umToMm(p.boxes.trimBox.h), 0, 'f', 0)
             .arg(zoomPct)
+            .arg(proofBadge)
     );
 }
 
@@ -4216,6 +4440,324 @@ void MainWindow::showEvent(QShowEvent* event) {
     QMainWindow::showEvent(event);
     fitPage();
     QTimer::singleShot(0, this, &MainWindow::fitPage);
+}
+
+void MainWindow::loadFogra39Lut() {
+    QStringList candidates = {
+        QApplication::applicationDirPath() + "/resources/color/coated.bin",
+        QApplication::applicationDirPath() + "/../resources/color/coated.bin",
+        QStringLiteral("resources/color/coated.bin")
+    };
+    for (const auto& path : candidates) {
+        if (QFile::exists(path) && fograLut_.loadFromFile(path.toStdString())) {
+            return;
+        }
+    }
+}
+
+void MainWindow::openCalendarTab() {
+    if (rightDock_) { rightDock_->show(); rightDock_->raise(); }
+    if (rightTabs_) rightTabs_->setCurrentIndex(1);
+}
+
+void MainWindow::setSoftProofEnabled(bool enabled) {
+    softProofCmyk_ = enabled;
+    if (softProofAct_) {
+        softProofAct_->blockSignals(true);
+        softProofAct_->setChecked(enabled);
+        softProofAct_->blockSignals(false);
+    }
+    refreshCanvas();
+    updateStatusBar();
+}
+
+void MainWindow::toggleSoftProofCmyk() {
+    setSoftProofEnabled(!softProofCmyk_);
+}
+
+void MainWindow::convertSelectedTextScript(const QString& mode) {
+    if (scene_) scene_->commitActiveInlineTextEdit();
+    auto* obj = findSelectedObject();
+    if (!obj || (obj->kind != document::ObjectKind::Text && obj->kind != document::ObjectKind::VariableText)) {
+        return;
+    }
+    std::string nextText = obj->text;
+    std::string autoFont;
+    if (mode == "mayek") {
+        nextText = localization::bengaliToMayek(obj->text).text;
+        autoFont = "Noto Sans Meetei Mayek";
+    } else if (mode == "bengali") {
+        nextText = localization::mayekToBengali(obj->text).text;
+        autoFont = "Noto Sans Bengali";
+    } else if (mode == "latin") {
+        nextText = localization::latinToMayek(obj->text);
+        autoFont = "Noto Sans Meetei Mayek";
+    } else if (mode == "swap") {
+        auto det = localization::detectScript(obj->text);
+        nextText = localization::swapScripts(obj->text).text;
+        if (det == localization::ScriptKind::Bengali) autoFont = "Noto Sans Meetei Mayek";
+        else if (det == localization::ScriptKind::MeiteiMayek) autoFont = "Noto Sans Bengali";
+    }
+    if (nextText == obj->text) return;
+
+    auto before = DocumentLayoutSnapshot::capture(doc_);
+    obj->text = nextText;
+    if (!autoFont.empty()) {
+        QString cur = QString::fromStdString(obj->fontFamily);
+        if (cur.isEmpty() || (autoFont == "Noto Sans Meetei Mayek" && !cur.contains("Meetei", Qt::CaseInsensitive)) ||
+            (autoFont == "Noto Sans Bengali" && !cur.contains("Bengali", Qt::CaseInsensitive))) {
+            obj->fontFamily = autoFont;
+        }
+    }
+    doc_.invalidateApproval();
+    pushDocMutation("Convert Script (" + mode + ")", before);
+    refreshCanvas();
+    syncPropertiesPanel(QString::fromStdString(obj->id));
+}
+
+void MainWindow::convertAllPageTextScripts() {
+    if (scene_) scene_->commitActiveInlineTextEdit();
+    if (currentPageIndex_ >= doc_.pages.size()) return;
+    auto& page = doc_.pages[currentPageIndex_];
+    auto before = DocumentLayoutSnapshot::capture(doc_);
+    int changed = 0;
+    for (auto& obj : page.objects) {
+        if (obj.locked) continue;
+        if (obj.kind != document::ObjectKind::Text && obj.kind != document::ObjectKind::VariableText) continue;
+        auto det = localization::detectScript(obj.text);
+        if (det != localization::ScriptKind::Bengali &&
+            det != localization::ScriptKind::MeiteiMayek &&
+            det != localization::ScriptKind::Mixed) continue;
+        std::string nextText = localization::swapScripts(obj.text).text;
+        if (nextText != obj.text) {
+            obj.text = nextText;
+            if (det == localization::ScriptKind::Bengali) obj.fontFamily = "Noto Sans Meetei Mayek";
+            else if (det == localization::ScriptKind::MeiteiMayek) obj.fontFamily = "Noto Sans Bengali";
+            ++changed;
+        }
+    }
+    if (changed > 0) {
+        doc_.invalidateApproval();
+        pushDocMutation("Swap Page Scripts", before);
+        refreshCanvas();
+        syncPropertiesPanel(scene_ ? scene_->selectedObjectId() : "");
+    }
+}
+
+void MainWindow::refreshPrintThemePreview() {
+    if (!themePalette_ || !themeContrastLbl_) return;
+    int idx = themePalette_->currentIndex();
+    if (idx < 0 || static_cast<size_t>(idx) >= currentThemePalettes_.size()) return;
+    const auto& pal = currentThemePalettes_[static_cast<size_t>(idx)];
+    const color::CmykColor cols[6] = {pal.heading, pal.subheading, pal.bodyText, pal.accent, pal.background, pal.secondaryBg};
+    const char* roleNames[6] = {"Heading", "Subheading", "Body Text", "Accent", "Background", "Secondary Bg"};
+    for (size_t i = 0; i < 6; ++i) {
+        auto* chip = themeSwatchChips_[i];
+        if (!chip) continue;
+        auto rgb = fograLut_.cmykToRgb(cols[i]);
+        QString hex = QString::fromStdString(color::rgbToHex(rgb));
+        chip->setStyleSheet(QString("background: %1; border: 1px solid #475569; border-radius: 3px;").arg(hex));
+        chip->setToolTip(QString("%1: %2  (C%3 M%4 Y%5 K%6 • TAC %7%)")
+                             .arg(roleNames[i]).arg(hex)
+                             .arg(cols[i].c).arg(cols[i].m).arg(cols[i].y).arg(cols[i].k)
+                             .arg(color::totalInkCoverage(cols[i])));
+    }
+    auto headRgb = fograLut_.cmykToRgb(pal.heading);
+    double wRatio = color::wcagContrast(headRgb, {255, 255, 255});
+    double dRatio = color::wcagContrast(headRgb, {15, 23, 42});
+    double best = std::max(wRatio, dRatio);
+    int tac = color::totalInkCoverage(pal.heading);
+    if (best >= 4.5 && tac <= 300) {
+        themeContrastLbl_->setText(QString("Contrast %1:1 ✓ Print Ready (TAC %2%)").arg(best, 0, 'f', 1).arg(tac));
+        themeContrastLbl_->setStyleSheet("color: #34d399; font-size: 11px;");
+    } else if (best >= 3.0) {
+        themeContrastLbl_->setText(QString("Contrast %1:1 • Good (TAC %2%)").arg(best, 0, 'f', 1).arg(tac));
+        themeContrastLbl_->setStyleSheet("color: #60a5fa; font-size: 11px;");
+    } else {
+        themeContrastLbl_->setText(QString("Contrast %1:1 ⚠ Low Contrast").arg(best, 0, 'f', 1));
+        themeContrastLbl_->setStyleSheet("color: #f59e0b; font-size: 11px;");
+    }
+}
+
+void MainWindow::applyPrintTheme(const color::PrintPalette& pal, bool allPages) {
+    if (doc_.pages.empty()) return;
+    auto before = DocumentLayoutSnapshot::capture(doc_);
+
+    auto makeDocColor = [&](const color::CmykColor& ink) {
+        auto rgb = fograLut_.cmykToRgb(ink);
+        document::Color c;
+        c.space = document::ColorSpace::RGB;
+        c.c = ink.c / 100.0;
+        c.m = ink.m / 100.0;
+        c.y = ink.y / 100.0;
+        c.k = ink.k / 100.0;
+        c.r = rgb.r;
+        c.g = rgb.g;
+        c.b = rgb.b;
+        c.tint = 1.0;
+        return c;
+    };
+    auto toHex = [&](const color::CmykColor& ink) {
+        return color::rgbToHex(fograLut_.cmykToRgb(ink));
+    };
+
+    auto headRgb = fograLut_.cmykToRgb(pal.heading);
+    double wRatio = color::wcagContrast(headRgb, {255, 255, 255});
+    double dRatio = color::wcagContrast(headRgb, {15, 23, 42});
+    std::string headerTextHex = (wRatio >= dRatio) ? "#FFFFFF" : "#0F172A";
+    std::string headHex = toHex(pal.heading);
+    std::string bodyHex = toHex(pal.bodyText);
+    std::string accentHex = toHex(pal.accent);
+    std::string subBgHex = toHex(pal.secondaryBg);
+
+    size_t startIdx = allPages ? 0 : currentPageIndex_;
+    size_t endIdx = allPages ? doc_.pages.size() : std::min(currentPageIndex_ + 1, doc_.pages.size());
+
+    for (size_t pi = startIdx; pi < endIdx; ++pi) {
+        auto& page = doc_.pages[pi];
+        for (auto& obj : page.objects) {
+            if (obj.kind == document::ObjectKind::CalendarGrid) {
+                obj.fill = makeDocColor(pal.heading);
+                obj.metadata["accentColor"] = headHex;
+                obj.metadata["calMonthColor"] = headerTextHex;
+                obj.metadata["calSubMonthColor"] = headerTextHex;
+                obj.metadata["weekdayBg"] = subBgHex;
+                obj.metadata["sunHeaderBg"] = accentHex;
+                obj.metadata["calWeekdayColor"] = bodyHex;
+                obj.metadata["calDateColor"] = bodyHex;
+                obj.metadata["calSunColor"] = accentHex;
+                obj.metadata["calDateSunColor"] = accentHex;
+                obj.metadata["calHolidayColor"] = accentHex;
+            } else if (obj.kind == document::ObjectKind::Legend) {
+                obj.fill = makeDocColor(pal.heading);
+                obj.metadata["accentColor"] = headHex;
+                auto lsIt = obj.metadata.find("legendStyle");
+                std::string ls = (lsIt != obj.metadata.end()) ? lsIt->second : "";
+                bool hasDarkHeader = (ls == "advisory" || ls == "multicolumn" || ls == "table");
+                obj.metadata["legTitleColor"] = hasDarkHeader ? headerTextHex : headHex;
+                obj.metadata["legBodyColor"] = bodyHex;
+            } else if (obj.kind == document::ObjectKind::Rect) {
+                std::string nameLower = obj.name;
+                std::transform(nameLower.begin(), nameLower.end(), nameLower.begin(),
+                               [](unsigned char ch) { return static_cast<char>(std::tolower(ch)); });
+                if (nameLower.find("header") != std::string::npos ||
+                    nameLower.find("band") != std::string::npos ||
+                    nameLower.find("accent") != std::string::npos ||
+                    nameLower.find("footer") != std::string::npos) {
+                    obj.fill = makeDocColor(pal.heading);
+                }
+            } else if (obj.kind == document::ObjectKind::Text || obj.kind == document::ObjectKind::VariableText) {
+                std::string nameLower = obj.name;
+                std::transform(nameLower.begin(), nameLower.end(), nameLower.begin(),
+                               [](unsigned char ch) { return static_cast<char>(std::tolower(ch)); });
+                if (nameLower.find("company") != std::string::npos || nameLower.find("title") != std::string::npos) {
+                    obj.fill = makeDocColor((wRatio >= dRatio) ? color::CmykColor{0, 0, 0, 0} : color::CmykColor{0, 0, 0, 95});
+                }
+            }
+        }
+    }
+
+    doc_.invalidateApproval();
+    pushDocMutation(allPages ? "Apply Theme to All Pages" : "Apply CMYK Theme", before);
+    refreshPagesList();
+    refreshCanvas();
+    syncPropertiesPanel(scene_ ? scene_->selectedObjectId() : "");
+}
+
+void MainWindow::applyPrintThemeByIndex(int idx, bool allPages) {
+    if (themePalette_ && idx >= 0 && idx < themePalette_->count()) {
+        themePalette_->setCurrentIndex(idx);
+    }
+    if (idx >= 0 && static_cast<size_t>(idx) < currentThemePalettes_.size()) {
+        applyPrintTheme(currentThemePalettes_[static_cast<size_t>(idx)], allPages);
+    }
+}
+
+void MainWindow::exportCurrentPrintThemeAse() {
+    if (!themePalette_) return;
+    int idx = themePalette_->currentIndex();
+    if (idx < 0 || static_cast<size_t>(idx) >= currentThemePalettes_.size()) return;
+    const auto& pal = currentThemePalettes_[static_cast<size_t>(idx)];
+    QString suggested = QString::fromStdString(pal.name).toLower().replace(' ', '-') + ".ase";
+    QString path = QFileDialog::getSaveFileName(this, "Export Adobe Swatch Exchange (.ASE)", suggested,
+                                                "Adobe Swatch Exchange (*.ase)");
+    if (path.isEmpty()) return;
+    std::string bytes = color::exportPaletteAse(pal);
+    QFile f(path);
+    if (!f.open(QIODevice::WriteOnly)) {
+        QMessageBox::warning(this, "Export Failed", "Could not write file:\n" + path);
+        return;
+    }
+    f.write(bytes.data(), static_cast<qint64>(bytes.size()));
+    f.close();
+    statusBar()->showMessage("Exported CMYK palette: " + path, 4000);
+}
+
+void MainWindow::applyImageAspectCrop(double ratioW, double ratioH) {
+    auto* obj = findSelectedObject();
+    if (!obj || obj->kind != document::ObjectKind::Image) return;
+    auto before = DocumentLayoutSnapshot::capture(doc_);
+    if (ratioW <= 0.0 || ratioH <= 0.0) {
+        obj->metadata["cropLeft"] = "0";
+        obj->metadata["cropTop"] = "0";
+        obj->metadata["cropRight"] = "0";
+        obj->metadata["cropBottom"] = "0";
+    } else {
+        int iw = obj->imagePixelW;
+        int ih = obj->imagePixelH;
+        if (iw <= 0 || ih <= 0) {
+            auto ait = doc_.assets.find(obj->assetPath);
+            if (ait != doc_.assets.end() && !ait->second.empty()) {
+                QImage probe;
+                probe.loadFromData(reinterpret_cast<const uchar*>(ait->second.data()),
+                                   static_cast<int>(ait->second.size()));
+                iw = probe.width();
+                ih = probe.height();
+            }
+        }
+        if (iw <= 0 || ih <= 0) {
+            iw = std::max(1, static_cast<int>(document::umToMm(obj->bounds.w) * 10));
+            ih = std::max(1, static_cast<int>(document::umToMm(obj->bounds.h) * 10));
+        }
+        double curAspect = static_cast<double>(iw) / static_cast<double>(ih);
+        double targetAspect = ratioW / ratioH;
+        int cL = 0, cR = 0, cT = 0, cB = 0;
+        if (curAspect > targetAspect) {
+            double keepFrac = targetAspect / curAspect;
+            int side = std::clamp(static_cast<int>(std::lround((1.0 - keepFrac) * 50.0)), 0, 45);
+            cL = cR = side;
+        } else if (curAspect < targetAspect) {
+            double keepFrac = curAspect / targetAspect;
+            int edge = std::clamp(static_cast<int>(std::lround((1.0 - keepFrac) * 50.0)), 0, 45);
+            cT = cB = edge;
+        }
+        obj->metadata["cropLeft"] = std::to_string(cL);
+        obj->metadata["cropTop"] = std::to_string(cT);
+        obj->metadata["cropRight"] = std::to_string(cR);
+        obj->metadata["cropBottom"] = std::to_string(cB);
+    }
+    doc_.invalidateApproval();
+    pushDocMutation("Aspect Crop", before);
+    refreshCanvas();
+    syncPropertiesPanel(QString::fromStdString(obj->id));
+}
+
+void MainWindow::resetImageAdjustments() {
+    auto* obj = findSelectedObject();
+    if (!obj || obj->kind != document::ObjectKind::Image) return;
+    auto before = DocumentLayoutSnapshot::capture(doc_);
+    obj->metadata["photoPreset"] = "original";
+    obj->metadata["brightness"] = "0";
+    obj->metadata["contrast"] = "0";
+    obj->metadata["saturation"] = "0";
+    obj->metadata["straightenDeg"] = "0";
+    obj->metadata["grayscale"] = "0";
+    obj->metadata["flipH"] = "0";
+    obj->metadata["flipV"] = "0";
+    doc_.invalidateApproval();
+    pushDocMutation("Reset Photo Adjustments", before);
+    refreshCanvas();
+    syncPropertiesPanel(QString::fromStdString(obj->id));
 }
 
 } // namespace omega::ui

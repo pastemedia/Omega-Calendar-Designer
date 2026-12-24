@@ -1,4 +1,5 @@
 #include "batch/batch_service.hpp"
+#include "core/cmyk_palettes.hpp"
 #include "calendar/civil_date.hpp"
 #include "document/template_factory.hpp"
 #include "imposition/imposition_service.hpp"
@@ -110,5 +111,56 @@ OMEGA_TEST(WORKER_enforces_subprocess_timeout) {
     }
 #endif
 }
+
+OMEGA_TEST(COLOR_fogra39_lut_palettes_contrast_tac_ase) {
+    using namespace omega::color;
+    Fogra39Lut lut;
+    std::string lutPath = std::string(OMEGA_SOURCE_DIR) + "/resources/color/coated.bin";
+    CHECK(lut.loadFromFile(lutPath));
+    CHECK(lut.isLoaded());
+
+    // Coastal Dusk heading CMYK(97, 66, 45, 48) produces a dark teal/slate RGB
+    auto featured = palettesForGroup("Featured", 12);
+    CHECK(featured.size() >= 6);
+    CHECK(featured[0].name == "Coastal Dusk");
+    RgbColor cdRgb = lut.cmykToRgb(featured[0].heading);
+    CHECK(cdRgb.r < 80 && cdRgb.g < 100 && cdRgb.b < 120);
+    CHECK(wcagContrast(cdRgb, {255, 255, 255}) > 7.0);
+
+    // TAC limiter preserves K while capping C+M+Y+K to 300%
+    CmykColor heavy{95, 95, 95, 80};
+    CHECK(totalInkCoverage(heavy) == 365);
+    CmykColor capped = limitTotalInk(heavy, 300);
+    CHECK(capped.k == 80);
+    CHECK(totalInkCoverage(capped) <= 300);
+
+    // ASE v1.0 header magic & size
+    std::string ase = exportPaletteAse(featured[0]);
+    CHECK(ase.size() > 100);
+    CHECK(ase.substr(0, 4) == "ASEF");
+
+    // Preflight flags LOW_TEXT_CONTRAST and HIGH_TOTAL_INK
+    auto doc = document::TemplateFactory::createDocument("wall-monthly-a3-classic", "Color PF", 2027, 1, 1);
+    auto cal = calendar::CalendarService::generate({2027, 1, 1}, {});
+    for (auto& obj : doc.pages[0].objects) {
+        if (obj.kind == document::ObjectKind::CalendarGrid) {
+            obj.metadata["accentColor"] = "#FFFFFF";
+            obj.metadata["calMonthColor"] = "#F8FAFC";
+        } else if (obj.kind == document::ObjectKind::Rect) {
+            obj.fill.space = document::ColorSpace::CMYK;
+            obj.fill.c = 0.9; obj.fill.m = 0.9; obj.fill.y = 0.9; obj.fill.k = 0.8;
+        }
+    }
+    auto rep = preflight::PreflightService::check(doc, cal);
+    bool sawLowContrast = false;
+    bool sawHighInk = false;
+    for (const auto& f : rep.findings) {
+        if (f.code == "LOW_TEXT_CONTRAST") sawLowContrast = true;
+        if (f.code == "HIGH_TOTAL_INK") sawHighInk = true;
+    }
+    CHECK(sawLowContrast);
+    CHECK(sawHighInk);
+}
+
 
 

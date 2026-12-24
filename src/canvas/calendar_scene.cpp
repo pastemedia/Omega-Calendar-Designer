@@ -44,14 +44,32 @@ constexpr int kSubPartRectRole = 0x1005;
 constexpr int kSubPartPrioRole = 0x1006;
 constexpr double kHandleSize = 9.0;
 
+const color::Fogra39Lut* gActiveProofLut = nullptr;
+
+struct ScopedProofGuard {
+    const color::Fogra39Lut* prev;
+    explicit ScopedProofGuard(const color::Fogra39Lut* lut) : prev(gActiveProofLut) { gActiveProofLut = lut; }
+    ~ScopedProofGuard() { gActiveProofLut = prev; }
+};
+
+QColor proofIfActive(const QColor& c) {
+    if (!gActiveProofLut || !gActiveProofLut->isLoaded() || !c.isValid()) return c;
+    color::RgbColor pr = gActiveProofLut->softProofRgb({
+        static_cast<uint8_t>(c.red()),
+        static_cast<uint8_t>(c.green()),
+        static_cast<uint8_t>(c.blue())
+    });
+    return QColor(pr.r, pr.g, pr.b, c.alpha());
+}
+
 QColor toQColor(const document::Color& c) {
-    return QColor(QString::fromStdString(export_engine::SvgExporter::colorToCssHex(c)));
+    return proofIfActive(QColor(QString::fromStdString(export_engine::SvgExporter::colorToCssHex(c))));
 }
 
 QColor hexOrDefault(const std::string& hex, const QColor& def) {
-    if (hex.empty()) return def;
+    if (hex.empty()) return proofIfActive(def);
     QColor c(QString::fromStdString(hex));
-    return c.isValid() ? c : def;
+    return proofIfActive(c.isValid() ? c : def);
 }
 
 void tagSubPart(QGraphicsItem* item, const QString& partKey, const QRectF& localRect, int prio) {
@@ -732,6 +750,8 @@ void CalendarScene::renderPage(
     rotStem_ = nullptr;
     rotHandle_ = nullptr;
     cropBox_ = nullptr;
+    cropThirdsLines_.clear();
+    ScopedProofGuard proofGuard((opts.softProofCmyk && opts.fograLut && opts.fograLut->isLoaded()) ? opts.fograLut : nullptr);
     resizeTarget_ = nullptr;
     hudBg_ = nullptr;
     hudText_ = nullptr;
@@ -1081,18 +1101,28 @@ void CalendarScene::renderPage(
                     double cB = std::clamp(metaDouble("cropBottom", 0.0), 0.0, 45.0);
                     double rawBright = std::clamp(metaDouble("brightness", 0.0), -100.0, 100.0);
                     double contrast = std::clamp(metaDouble("contrast", 0.0), -100.0, 100.0);
-                    bool gray = (metaStr("grayscale", "0") == "1");
+                    double satPct = std::clamp(metaDouble("saturation", 0.0), -100.0, 100.0);
+                    std::string preset = metaStr("photoPreset", "original");
+                    bool flipH = (metaStr("flipH", "0") == "1");
+                    bool flipV = (metaStr("flipV", "0") == "1");
+                    double straightenDeg = std::clamp(metaDouble("straightenDeg", 0.0), -45.0, 45.0);
+                    bool gray = (metaStr("grayscale", "0") == "1") || (preset == "bw");
+                    bool softProofImg = (opts.softProofCmyk && opts.fograLut && opts.fograLut->isLoaded());
                     std::string gMode = metaStr("gradientMask", "none");
                     double gStr = std::clamp(metaDouble("gradientStrength", 100.0), 0.0, 100.0);
 
                     int tw = std::max(1, static_cast<int>(ow));
                     int th = std::max(1, static_cast<int>(oh));
-                    QString cacheKey = QString("%1|%2x%3|%4,%5,%6,%7|%8,%9,%10|%11:%12|%13")
+                    QString cacheKey = QString("%1|%2x%3|%4,%5,%6,%7|%8,%9,%10,%11|%12:%13:%14:%15|%16:%17|%18|%19")
                         .arg(QString::fromStdString(obj->assetPath)).arg(tw).arg(th)
                         .arg(cL).arg(cT).arg(cR).arg(cB)
-                        .arg(rawBright).arg(contrast).arg(gray ? 1 : 0)
+                        .arg(rawBright).arg(contrast).arg(satPct).arg(gray ? 1 : 0)
+                        .arg(QString::fromStdString(preset))
+                        .arg(flipH ? 1 : 0).arg(flipV ? 1 : 0)
+                        .arg(straightenDeg, 0, 'f', 1)
                         .arg(QString::fromStdString(gMode)).arg(gStr)
-                        .arg(QString::fromStdString(metaStr("clipShape", "rect")));
+                        .arg(QString::fromStdString(metaStr("clipShape", "rect")))
+                        .arg(softProofImg ? 1 : 0);
 
                     auto cached = imageCache_.find(cacheKey);
                     if (cached != imageCache_.end()) {
@@ -1121,6 +1151,11 @@ void CalendarScene::renderPage(
                             int sh = std::max(1, static_cast<int>(img.height() * (1.0 - (cT + cB) / 100.0)));
                             img = img.copy(sx, sy, sw, sh);
 
+                            // 1b. Flip H / V
+                            if (flipH || flipV) {
+                                img = img.mirrored(flipH, flipV);
+                            }
+
                             // 2. Scale to fit target box
                             img = img.scaled(tw, th, Qt::KeepAspectRatioByExpanding, Qt::SmoothTransformation)
                                       .convertToFormat(QImage::Format_ARGB32);
@@ -1131,10 +1166,61 @@ void CalendarScene::renderPage(
                                 img = img.copy(oxCrop, oyCrop, std::min(img.width(), tw), std::min(img.height(), th));
                             }
 
-                            // 3. Brightness, Contrast, Grayscale (256-entry LUT)
-                            double bright = rawBright * 2.55;
-                            double cFactor = (259.0 * (contrast + 255.0)) / (255.0 * (259.0 - contrast));
-                            if (std::abs(bright) > 0.5 || std::abs(contrast) > 0.5 || gray) {
+                            // 2b. Straighten (-45..+45 deg) with auto-crop zoom to avoid blank corners
+                            if (std::abs(straightenDeg) > 0.05) {
+                                double rad = std::abs(straightenDeg) * 3.14159265358979323846 / 180.0;
+                                double rw = std::max(1.0, static_cast<double>(img.width()));
+                                double rh = std::max(1.0, static_cast<double>(img.height()));
+                                double zoom = std::max(std::cos(rad) + (rh / rw) * std::sin(rad),
+                                                       std::cos(rad) + (rw / rh) * std::sin(rad));
+                                QImage rot(img.size(), QImage::Format_ARGB32);
+                                rot.fill(Qt::transparent);
+                                QPainter rp(&rot);
+                                rp.setRenderHint(QPainter::SmoothPixmapTransform, true);
+                                rp.translate(rw * 0.5, rh * 0.5);
+                                rp.rotate(straightenDeg);
+                                rp.scale(zoom, zoom);
+                                rp.translate(-rw * 0.5, -rh * 0.5);
+                                rp.drawImage(0, 0, img);
+                                rp.end();
+                                img = std::move(rot);
+                            }
+
+                            // 3. Preset + Brightness, Contrast, Saturation, Grayscale, FOGRA39L Soft Proof
+                            double effBright = rawBright;
+                            double effContrast = contrast;
+                            double effSat = 1.0 + satPct / 100.0;
+                            double sepia = 0.0;
+                            double rMul = 1.0, gMul = 1.0, bMul = 1.0;
+                            if (preset == "vivid") {
+                                effContrast += 14.0;
+                                effSat *= 1.32;
+                            } else if (preset == "warm") {
+                                rMul = 1.08; gMul = 1.02; bMul = 0.90;
+                                effSat *= 1.12;
+                            } else if (preset == "cool") {
+                                rMul = 0.92; gMul = 1.00; bMul = 1.10;
+                                effSat *= 0.95;
+                            } else if (preset == "vintage") {
+                                sepia = 0.42;
+                                effContrast -= 8.0;
+                                rMul = 1.04; bMul = 0.92;
+                            } else if (preset == "fade") {
+                                effContrast -= 18.0;
+                                effBright += 10.0;
+                                effSat *= 0.72;
+                            }
+                            effBright = std::clamp(effBright, -100.0, 100.0);
+                            effContrast = std::clamp(effContrast, -100.0, 100.0);
+                            effSat = std::max(0.0, effSat);
+
+                            bool needGrade = std::abs(effBright) > 0.5 || std::abs(effContrast) > 0.5 ||
+                                             std::abs(effSat - 1.0) > 0.01 || sepia > 0.01 ||
+                                             std::abs(rMul - 1.0) > 0.005 || std::abs(bMul - 1.0) > 0.005 ||
+                                             gray || softProofImg;
+                            if (needGrade) {
+                                double bright = effBright * 2.55;
+                                double cFactor = (259.0 * (effContrast + 255.0)) / (255.0 * (259.0 - effContrast));
                                 uint8_t lut[256];
                                 for (int i = 0; i < 256; ++i) {
                                     int v = static_cast<int>(cFactor * (i + bright - 128.0) + 128.0);
@@ -1143,14 +1229,35 @@ void CalendarScene::renderPage(
                                 for (int py = 0; py < img.height(); ++py) {
                                     QRgb* line = reinterpret_cast<QRgb*>(img.scanLine(py));
                                     for (int px = 0; px < img.width(); ++px) {
-                                        int r = lut[qRed(line[px])];
-                                        int g = lut[qGreen(line[px])];
-                                        int b = lut[qBlue(line[px])];
-                                        if (gray) {
-                                            int luma = static_cast<int>(0.299 * r + 0.587 * g + 0.114 * b);
-                                            r = g = b = luma;
+                                        double r = lut[qRed(line[px])];
+                                        double g = lut[qGreen(line[px])];
+                                        double b = lut[qBlue(line[px])];
+                                        if (sepia > 0.01) {
+                                            double sr = 0.393 * r + 0.769 * g + 0.189 * b;
+                                            double sg = 0.349 * r + 0.686 * g + 0.168 * b;
+                                            double sb = 0.272 * r + 0.534 * g + 0.131 * b;
+                                            r = r * (1.0 - sepia) + sr * sepia;
+                                            g = g * (1.0 - sepia) + sg * sepia;
+                                            b = b * (1.0 - sepia) + sb * sepia;
                                         }
-                                        line[px] = qRgba(r, g, b, qAlpha(line[px]));
+                                        r *= rMul; g *= gMul; b *= bMul;
+                                        if (gray) {
+                                            double luma = 0.299 * r + 0.587 * g + 0.114 * b;
+                                            r = g = b = luma;
+                                        } else if (std::abs(effSat - 1.0) > 0.01) {
+                                            double luma = 0.299 * r + 0.587 * g + 0.114 * b;
+                                            r = luma + (r - luma) * effSat;
+                                            g = luma + (g - luma) * effSat;
+                                            b = luma + (b - luma) * effSat;
+                                        }
+                                        uint8_t rb = static_cast<uint8_t>(std::clamp(static_cast<int>(r), 0, 255));
+                                        uint8_t gb = static_cast<uint8_t>(std::clamp(static_cast<int>(g), 0, 255));
+                                        uint8_t bb = static_cast<uint8_t>(std::clamp(static_cast<int>(b), 0, 255));
+                                        if (softProofImg) {
+                                            color::RgbColor pr = opts.fograLut->softProofRgb({rb, gb, bb});
+                                            rb = pr.r; gb = pr.g; bb = pr.b;
+                                        }
+                                        line[px] = qRgba(rb, gb, bb, qAlpha(line[px]));
                                     }
                                 }
                             }
@@ -1683,6 +1790,11 @@ void CalendarScene::clearCropOverlay() {
         delete cropBox_;
         cropBox_ = nullptr;
     }
+    for (auto* l : cropThirdsLines_) {
+        removeItem(l);
+        delete l;
+    }
+    cropThirdsLines_.clear();
 }
 
 void CalendarScene::updateCropOverlay() {
@@ -1695,6 +1807,19 @@ void CalendarScene::updateCropOverlay() {
     cropBox_ = addRect(r, cp, QBrush(QColor(245, 158, 11, 20)));
     cropBox_->setZValue(420);
     cropBox_->setAcceptedMouseButtons(Qt::NoButton);
+
+    QPen tp(QColor(255, 255, 255, 190), 1.0, Qt::DashLine);
+    tp.setCosmetic(true);
+    for (int i = 1; i <= 2; ++i) {
+        double fx = r.left() + r.width() * (i / 3.0);
+        double fy = r.top() + r.height() * (i / 3.0);
+        auto* vl = addLine(fx, r.top(), fx, r.bottom(), tp);
+        auto* hl = addLine(r.left(), fy, r.right(), fy, tp);
+        vl->setZValue(421); vl->setAcceptedMouseButtons(Qt::NoButton);
+        hl->setZValue(421); hl->setAcceptedMouseButtons(Qt::NoButton);
+        cropThirdsLines_.push_back(vl);
+        cropThirdsLines_.push_back(hl);
+    }
     showGeometryHud(r.topLeft() + QPointF(0, -34.0 / currentViewScale()),
                     QString("Crop/Pan: drag to shift · Esc to finish  (L%1 T%2 R%3 B%4%)")
                         .arg(cropCurL_).arg(cropCurT_).arg(cropCurR_).arg(cropCurB_));

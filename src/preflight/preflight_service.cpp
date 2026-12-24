@@ -1,6 +1,9 @@
 #include "preflight/preflight_service.hpp"
 
+#include "core/cmyk_palettes.hpp"
+
 #include <algorithm>
+#include <cmath>
 #include <set>
 
 namespace omega::preflight {
@@ -101,6 +104,78 @@ PreflightReport PreflightService::check(
                     "Mandatory label extends outside safe zone",
                     "Move label inside safe margins to avoid trimming or binding interference"
                 });
+            }
+            auto docColorToRgb = [](const document::Color& c) -> color::RgbColor {
+                if (c.space == document::ColorSpace::CMYK) {
+                    color::CmykColor cm{
+                        static_cast<uint8_t>(std::lround(std::clamp(c.c, 0.0, 1.0) * 100.0)),
+                        static_cast<uint8_t>(std::lround(std::clamp(c.m, 0.0, 1.0) * 100.0)),
+                        static_cast<uint8_t>(std::lround(std::clamp(c.y, 0.0, 1.0) * 100.0)),
+                        static_cast<uint8_t>(std::lround(std::clamp(c.k, 0.0, 1.0) * 100.0))
+                    };
+                    color::Fogra39Lut fallback;
+                    return fallback.cmykToRgb(cm);
+                }
+                return {c.r, c.g, c.b};
+            };
+            auto docColorTac = [](const document::Color& c) -> int {
+                if (c.space == document::ColorSpace::CMYK) {
+                    return static_cast<int>(std::lround((c.c + c.m + c.y + c.k) * 100.0));
+                }
+                return color::totalInkCoverage(color::rgbToCmyk({c.r, c.g, c.b}));
+            };
+            // Check CalendarGrid header contrast and high total ink coverage
+            if (obj.kind == document::ObjectKind::CalendarGrid) {
+                auto itAcc = obj.metadata.find("accentColor");
+                bool hasAccMeta = (itAcc != obj.metadata.end() && !itAcc->second.empty());
+                color::RgbColor accRgb = hasAccMeta ? color::parseHexRgb(itAcc->second) : docColorToRgb(obj.fill);
+                auto itMCol = obj.metadata.find("calMonthColor");
+                std::string txtHex = (itMCol != obj.metadata.end() && !itMCol->second.empty())
+                                         ? itMCol->second : "#FFFFFF";
+                double ratio = color::wcagContrast(accRgb, color::parseHexRgb(txtHex));
+                if (ratio < 3.0) {
+                    report.findings.push_back({
+                        FindingSeverity::Warning, "LOW_TEXT_CONTRAST", page.id + "/" + obj.id,
+                        "Calendar header contrast is low (" + std::to_string(ratio).substr(0, 4) + ":1)",
+                        "Use a lighter or darker Month Title color or pick a high-contrast CMYK Print Theme"
+                    });
+                }
+                int tac = hasAccMeta ? color::totalInkCoverage(color::rgbHexToCmyk(itAcc->second)) : docColorTac(obj.fill);
+                if (tac > 300) {
+                    report.findings.push_back({
+                        FindingSeverity::Warning, "HIGH_TOTAL_INK", page.id + "/" + obj.id,
+                        "Header accent exceeds 300% total ink (" + std::to_string(tac) + "%)",
+                        "Apply a CMYK Print Theme or reduce saturation; PDF export auto-limits TAC to 300%"
+                    });
+                }
+            }
+            // Check Text pill contrast
+            if (obj.kind == document::ObjectKind::Text || obj.kind == document::ObjectKind::VariableText) {
+                auto itBg = obj.metadata.find("textBgColor");
+                if (itBg != obj.metadata.end() && !itBg->second.empty()) {
+                    color::RgbColor fg = docColorToRgb(obj.fill);
+                    double ratio = color::wcagContrast(fg, color::parseHexRgb(itBg->second));
+                    if (ratio < 3.0) {
+                        report.findings.push_back({
+                            FindingSeverity::Warning, "LOW_TEXT_CONTRAST", page.id + "/" + obj.id,
+                            "Text background pill contrast is low (" + std::to_string(ratio).substr(0, 4) + ":1)",
+                            "Adjust text color or background pill color for legible printing"
+                        });
+                    }
+                }
+            }
+            // Check explicit high total ink on filled shapes/objects
+            if (obj.kind == document::ObjectKind::Rect || obj.kind == document::ObjectKind::Ellipse) {
+                auto itFill = obj.metadata.find("fillHex");
+                std::string fHex = (itFill != obj.metadata.end() && !itFill->second.empty()) ? itFill->second : "";
+                int tac = !fHex.empty() ? color::totalInkCoverage(color::rgbHexToCmyk(fHex)) : docColorTac(obj.fill);
+                if (tac > 300) {
+                    report.findings.push_back({
+                        FindingSeverity::Warning, "HIGH_TOTAL_INK", page.id + "/" + obj.id,
+                        "Fill color exceeds 300% total ink (" + std::to_string(tac) + "%)",
+                        "Reduce CMY components while preserving K for clean offset drying"
+                    });
+                }
             }
         }
     }

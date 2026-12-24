@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.24)
 
 project(OmegaCalendarStudio
-    VERSION 1.2.0
+    VERSION 1.3.0
     DESCRIPTION "Offline-first desktop calendar designer and print production studio"
     LANGUAGES CXX
 )
@@ -28,8 +28,10 @@ endfunction()
 add_library(omega_core STATIC
     src/core/sha256.cpp
     src/core/json.cpp
+    src/core/cmyk_palettes.cpp
     src/calendar/civil_date.cpp
     src/localization/locale.cpp
+    src/localization/mayek_script.cpp
     src/datasets/csv_parser.cpp
     src/datasets/dataset_service.cpp
     src/document/document_model.cpp

@@ -893,16 +893,46 @@ std::string SvgExporter::exportPage(
                     }
                     clipAttr = " clip-path=\"url(#" + cid + ")\"";
                 }
+                bool flipH = (parseMetaStr(*obj, "flipH", "0") == "1");
+                bool flipV = (parseMetaStr(*obj, "flipV", "0") == "1");
+                std::string preset = parseMetaStr(*obj, "photoPreset", "original");
+                double sat = std::clamp(parseMetaDouble(*obj, "saturation", 0.0), -100.0, 100.0);
+                double bright = std::clamp(parseMetaDouble(*obj, "brightness", 0.0), -100.0, 100.0);
+                double contrast = std::clamp(parseMetaDouble(*obj, "contrast", 0.0), -100.0, 100.0);
+                bool gray = (parseMetaStr(*obj, "grayscale", "0") == "1") || (preset == "bw");
+                std::string filterCss;
+                auto addF = [&](const std::string& f) {
+                    if (!filterCss.empty()) filterCss += " ";
+                    filterCss += f;
+                };
+                if (std::abs(bright) > 0.5) addF("brightness(" + std::to_string(std::max(0.0, 1.0 + bright / 100.0)) + ")");
+                if (std::abs(contrast) > 0.5) addF("contrast(" + std::to_string(std::max(0.0, 1.0 + contrast / 100.0)) + ")");
+                if (std::abs(sat) > 0.5) addF("saturate(" + std::to_string(std::max(0.0, 1.0 + sat / 100.0)) + ")");
+                if (preset == "vivid") addF("contrast(1.12) saturate(1.32)");
+                else if (preset == "warm") addF("sepia(0.18) saturate(1.12)");
+                else if (preset == "cool") addF("hue-rotate(12deg) saturate(0.95)");
+                else if (preset == "vintage") addF("sepia(0.38) contrast(0.92)");
+                else if (preset == "fade") addF("contrast(0.82) brightness(1.08) saturate(0.75)");
+                if (gray) addF("grayscale(1)");
+                std::string styleAttr = filterCss.empty() ? "" : (" style=\"filter:" + filterCss + ";\"");
+
                 bool embedded = false;
                 if (!obj->assetPath.empty()) {
                     auto ait = doc.assets.find(obj->assetPath);
                     if (ait != doc.assets.end() && !ait->second.empty()) {
                         std::string mime = detectImageMime(ait->second, obj->assetPath);
                         std::string b64 = base64Encode(ait->second);
+                        if (flipH || flipV) {
+                            double tx = flipH ? (2.0 * x + w) : 0.0;
+                            double ty = flipV ? (2.0 * y + h) : 0.0;
+                            oss << "    <g transform=\"translate(" << tx << "," << ty << ") scale("
+                                << (flipH ? -1 : 1) << "," << (flipV ? -1 : 1) << ")\">\n";
+                        }
                         oss << "    <image x=\"" << x << "\" y=\"" << y << "\" width=\"" << w << "\" height=\"" << h
                             << "\" href=\"data:" << mime << ";base64," << b64
                             << "\" preserveAspectRatio=\"xMidYMid slice\" opacity=\"" << obj->opacity << "\""
-                            << clipAttr << "/>\n";
+                            << clipAttr << styleAttr << "/>\n";
+                        if (flipH || flipV) oss << "    </g>\n";
                         embedded = true;
                     }
                 }
