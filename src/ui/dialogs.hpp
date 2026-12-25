@@ -63,6 +63,8 @@ private:
     QComboBox* numeralCombo_ = nullptr;
     QComboBox* thabanScriptCombo_ = nullptr;
     QComboBox* gridModeCombo_ = nullptr;
+    QComboBox* thabanPosCombo_ = nullptr;
+    QComboBox* holidayPosCombo_ = nullptr;
     QLabel* pageSummaryLabel_ = nullptr;
 };
 
@@ -240,6 +242,9 @@ private:
     QComboBox* numeralCombo_ = nullptr;
     QComboBox* thabanScriptCombo_ = nullptr;
     QComboBox* gridModeCombo_ = nullptr;
+    QComboBox* dateSizeCombo_ = nullptr;
+    QComboBox* thabanPosCombo_ = nullptr;
+    QComboBox* holidayPosCombo_ = nullptr;
     QComboBox* targetCombo_ = nullptr;
 
     QCheckBox* chkMonthTitle_ = nullptr;

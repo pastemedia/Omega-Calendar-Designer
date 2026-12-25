@@ -10,7 +10,9 @@
 #include "preflight/preflight_service.hpp"
 #include "test_harness.hpp"
 
+#include <cstdint>
 #include <fstream>
+#include <limits>
 #include <string>
 
 using namespace omega;
@@ -1292,6 +1294,8 @@ OMEGA_TEST(TYPO_point_vs_paragraph_vertical_path_and_konly_export) {
 
     std::string svg = export_engine::SvgExporter::exportPage(doc, 0, cal, {});
     CHECK(svg.find("rotate(") != std::string::npos);
+    CHECK(svg.find(">Unwrapped Point Text Phrase</text>") != std::string::npos);
+    CHECK(svg.find(">Wrapped Paragraph Text Line</text>") == std::string::npos);
 
     export_engine::CmykPrepressReport rep;
     export_engine::CmykPdfOptions opts;
@@ -1304,4 +1308,128 @@ OMEGA_TEST(TYPO_point_vs_paragraph_vertical_path_and_konly_export) {
     CHECK(pdf.find("(Wrapped) Tj") != std::string::npos || pdf.find("(Wrapped Paragraph) Tj") != std::string::npos);
     CHECK(pdf.find("0.000 0.000 0.000 ") != std::string::npos);
 }
+
+OMEGA_TEST(TABLE_large_cell_filling_dates_and_rotated_placements) {
+    auto cal = calendar::CalendarService::generate({2027, 1, 1}, {});
+    calendar::HolidayEntry he;
+    he.date = calendar::CivilDate{2027, 1, 26};
+    he.nameEn = "Republic Day Celebration";
+    he.category = "public";
+    std::vector<calendar::HolidayEntry> hols = {he};
+
+    calendar::LunarEntry le;
+    le.gregorianDate = calendar::CivilDate{2027, 1, 26};
+    le.displayMtei = "ꯋꯥꯛꯆꯤꯡ ꯱꯸";
+    le.displayBeng = "ওয়াকচিং ১৮";
+    le.rawLabel = "Wakching 18";
+    std::vector<calendar::LunarEntry> ths = {le};
+    calendar::CalendarService::attachDatasets(cal, hols, "h1", "hh1", ths, "t1", "th1");
+
+    // 1. Default A3 monthly table has large cell-filling centered dates (>= 45 pt)
+    document::BlankDocumentOptions bo;
+    bo.calendarPages = 1;
+    bo.autoInsertTables = true;
+    auto doc = document::CalendarTableGenerator::createBlankDocument(bo, cal);
+    double datePtDefault = 0.0;
+    for (const auto& o : doc.pages[0].objects) {
+        auto itR = o.metadata.find("calRole");
+        if (itR != o.metadata.end() && itR->second == "dateNum") {
+            datePtDefault = std::stod(o.metadata.at("fontSizePt"));
+            CHECK(o.metadata.at("textAlign") == "center");
+            CHECK(o.metadata.at("textVAlign") == "middle");
+            break;
+        }
+    }
+    CHECK(datePtDefault >= 45.0);
+
+    // 2. Rotated Left (-90 deg) Thaban + Rotated Right (+90 deg) Holiday placement
+    document::CalendarTableOptions rotOpts;
+    rotOpts.bounds = {document::mmToUm(10.0), document::mmToUm(160.0),
+                      document::mmToUm(277.0), document::mmToUm(250.0)};
+    rotOpts.tableId = "tbl-rot";
+    rotOpts.thabanPlacement = document::CellLabelPlacement::LeftRotatedCCW;
+    rotOpts.holidayPlacement = document::CellLabelPlacement::RightRotatedCW;
+    auto rotObjs = document::CalendarTableGenerator::generate(cal, rotOpts);
+    CHECK(!rotObjs.empty());
+
+    bool sawRotThaban = false;
+    bool sawRotHoliday = false;
+    double dateCx = 0.0, thRotCx = 0.0, holRotCx = 0.0;
+    for (const auto& o : rotObjs) {
+        auto itD = o.metadata.find("isoDate");
+        if (itD == o.metadata.end() || itD->second != "2027-01-26") continue;
+        const std::string& role = o.metadata.at("calRole");
+        double cx = document::umToMm(o.bounds.x) + document::umToMm(o.bounds.w) * 0.5;
+        if (role == "dateNum") {
+            dateCx = cx;
+            CHECK(std::stod(o.metadata.at("fontSizePt")) >= 40.0);
+        } else if (role == "thaban") {
+            sawRotThaban = true;
+            thRotCx = cx;
+            CHECK(o.metadata.at("rotationDeg") == "-90");
+        } else if (role == "holidayText") {
+            sawRotHoliday = true;
+            holRotCx = cx;
+            CHECK(o.metadata.at("rotationDeg") == "90");
+        }
+    }
+    CHECK(sawRotThaban);
+    CHECK(sawRotHoliday);
+    CHECK(thRotCx < dateCx - 8.0);
+    CHECK(holRotCx > dateCx + 8.0);
+
+    // 3. Same-edge rotated Left (-90 deg) assigns two distinct non-overlapping lanes
+    document::CalendarTableOptions twoLaneOpts = rotOpts;
+    twoLaneOpts.holidayPlacement = document::CellLabelPlacement::LeftRotatedCCW;
+    auto twoLaneObjs = document::CalendarTableGenerator::generate(cal, twoLaneOpts);
+    double laneThCx = 0.0, laneHolCx = 0.0;
+    for (const auto& o : twoLaneObjs) {
+        auto itD = o.metadata.find("isoDate");
+        if (itD == o.metadata.end() || itD->second != "2027-01-26") continue;
+        const std::string& role = o.metadata.at("calRole");
+        double cx = document::umToMm(o.bounds.x) + document::umToMm(o.bounds.w) * 0.5;
+        if (role == "thaban") laneThCx = cx;
+        if (role == "holidayText") laneHolCx = cx;
+    }
+    CHECK(std::abs(laneHolCx - laneThCx) >= 2.5);
+
+    // 4. Refreshing a table with rotated edge labels preserves unbloated bounds & solid cell fill
+    document::Page testPage;
+    testPage.id = "p-rot";
+    testPage.objects = rotObjs;
+    for (auto& o : testPage.objects) {
+        if (o.metadata["calRole"] == "cellBg" && o.metadata["isSunday"] != "1") {
+            o.metadata.erase("noFill");
+            o.fill = {document::ColorSpace::RGB, 0, 0, 0, 0, "", 240, 249, 255, 1.0};
+        }
+    }
+    int refreshed = document::CalendarTableGenerator::refreshTablePreserveStyles(
+        testPage, "tbl-rot", cal, document::CalendarTableOptions{});
+    CHECK(refreshed >= 60);
+
+    int64_t minCellX = std::numeric_limits<int64_t>::max();
+    int64_t maxCellX = std::numeric_limits<int64_t>::min();
+    bool checkedSolidCell = false;
+    bool keptRotThaban = false;
+    for (const auto& o : testPage.objects) {
+        const std::string& role = o.metadata.at("calRole");
+        if (role == "cellBg") {
+            minCellX = std::min(minCellX, o.bounds.x);
+            maxCellX = std::max(maxCellX, o.bounds.x + o.bounds.w);
+            if (o.metadata.find("isSunday") == o.metadata.end() || o.metadata.at("isSunday") != "1") {
+                CHECK(o.metadata.find("noFill") == o.metadata.end());
+                CHECK(o.fill.r == 240 && o.fill.g == 249 && o.fill.b == 255);
+                checkedSolidCell = true;
+            }
+        } else if (role == "thaban") {
+            CHECK(o.metadata.at("rotationDeg") == "-90");
+            keptRotThaban = true;
+        }
+    }
+    CHECK(checkedSolidCell);
+    CHECK(keptRotThaban);
+    double refreshedSpanW = document::umToMm(maxCellX - minCellX);
+    CHECK(std::abs(refreshedSpanW - 277.0) < 0.5);
+}
+
 

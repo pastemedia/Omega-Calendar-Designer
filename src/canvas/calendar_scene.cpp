@@ -25,6 +25,8 @@
 #include <QPen>
 #include <QPixmap>
 #include <QAbstractTextDocumentLayout>
+#include <QStyle>
+#include <QStyleOptionGraphicsItem>
 #include <QSvgRenderer>
 #include <QTextBlockFormat>
 #include <QTextCharFormat>
@@ -351,6 +353,36 @@ public:
     void setDragOrigin(const QPointF& origin) { dragOrigin_ = origin; hasDragOrigin_ = true; }
     void clearDragOrigin() { hasDragOrigin_ = false; }
     void setSuppressSnap(bool v) { suppressSnap_ = v; }
+    void setHollowBorderHit(bool v) { hollowBorderHit_ = v; }
+
+    QPainterPath shape() const override {
+        QRectF r = rect();
+        if (hollowBorderHit_ && r.width() > 36.0 && r.height() > 36.0) {
+            QPainterPath outer;
+            outer.addRect(r.adjusted(-3.0, -3.0, 3.0, 3.0));
+            QPainterPath inner;
+            inner.addRect(r.adjusted(10.0, 10.0, -10.0, -10.0));
+            return outer.subtracted(inner);
+        }
+        QPainterPath p;
+        p.addRect(r);
+        return p;
+    }
+
+    void paint(QPainter* painter, const QStyleOptionGraphicsItem* option, QWidget* widget) override {
+        QStyleOptionGraphicsItem opt(*option);
+        opt.state &= ~QStyle::State_Selected;
+        QGraphicsRectItem::paint(painter, &opt, widget);
+        if (isSelected() && scene() && scene()->selectedItems().size() > 1) {
+            painter->save();
+            QPen mp(QColor(96, 165, 250, 185), 1.0);
+            mp.setCosmetic(true);
+            painter->setPen(mp);
+            painter->setBrush(Qt::NoBrush);
+            painter->drawRect(rect());
+            painter->restore();
+        }
+    }
 
 protected:
     QVariant itemChange(GraphicsItemChange change, const QVariant& value) override {
@@ -369,6 +401,9 @@ protected:
             if (!multiSel && onSnapMove_ && isSelected() && QApplication::mouseButtons() == Qt::LeftButton) {
                 QRectF cand(p, rect().size());
                 return onSnapMove_(objId_, cand, disableSnap);
+            }
+            if (multiSel && lockAxis && hasDragOrigin_) {
+                return p;
             }
             if (!multiSel && snapPx_ > 0.5 && !disableSnap) {
                 p.setX(std::round(p.x() / snapPx_) * snapPx_);
@@ -405,6 +440,7 @@ private:
     QPointF dragOrigin_;
     bool hasDragOrigin_ = false;
     bool suppressSnap_ = false;
+    bool hollowBorderHit_ = false;
     std::function<QPointF(const QString&, const QRectF&, bool)> onSnapMove_;
     std::function<void(const QString&)> onDoubleClick_;
     std::function<void(const QString&, bool)> onHover_;
@@ -415,7 +451,7 @@ private:
 CalendarScene::CalendarScene(QObject* parent) : QGraphicsScene(parent) {
     setBackgroundBrush(QColor("#23262e"));
     connect(this, &QGraphicsScene::selectionChanged, this, [this]() {
-        if (rebuilding_) return;
+        if (rebuilding_ || marqueeSelecting_) return;
         auto sel = selectedItems();
         selectedObjectIds_.clear();
         for (auto* it : sel) {
@@ -910,6 +946,9 @@ void CalendarScene::renderPage(
     clear();
     itemById_.clear();
     rubberBand_ = nullptr;
+    marqueeBox_ = nullptr;
+    marqueeSelecting_ = false;
+    marqueeBaseIds_.clear();
     selBox_ = nullptr;
     hoverBox_ = nullptr;
     hoveredObjectId_.clear();
@@ -936,6 +975,10 @@ void CalendarScene::renderPage(
     imageHasAsset_.clear();
     objectRotations_.clear();
     objectGroups_.clear();
+    objectTextModes_.clear();
+    objectTextPadsMm_.clear();
+    objectTextVAligns_.clear();
+    objectIsSubLabel_.clear();
     multiResizeStartRects_.clear();
     moveStartPositions_.clear();
     moveTracking_ = false;
@@ -945,7 +988,9 @@ void CalendarScene::renderPage(
     activeHandle_ = HandleId::None;
     resizing_ = false;
     rotating_ = false;
-    snapPx_ = opts.snapMm * kPxPerMm;
+    snapPx_ = opts.showGrid
+                  ? (std::max(1.0, opts.gridStepMm) * kPxPerMm)
+                  : (opts.snapMm * kPxPerMm);
 
     if (pageIndex >= doc.pages.size()) {
         rebuilding_ = false;
@@ -1046,7 +1091,7 @@ void CalendarScene::renderPage(
         return computeSmartMoveSnap(id, cand, disableSnap);
     };
     auto onHover = [this](const QString& id, bool entered) {
-        if (rebuilding_ || resizing_ || rotating_ || moveTracking_) return;
+        if (rebuilding_ || resizing_ || rotating_ || moveTracking_ || marqueeSelecting_) return;
         if (entered) updateHoverOverlay(id);
         else if (hoveredObjectId_ == id) clearHoverOverlay();
     };
@@ -1056,8 +1101,8 @@ void CalendarScene::renderPage(
 
         double ox = document::umToMm(obj->bounds.x) * kPxPerMm;
         double oy = document::umToMm(obj->bounds.y) * kPxPerMm;
-        double ow = std::max(8.0, document::umToMm(obj->bounds.w) * kPxPerMm);
-        double oh = std::max(8.0, document::umToMm(obj->bounds.h) * kPxPerMm);
+        double ow = std::max(4.0, document::umToMm(obj->bounds.w) * kPxPerMm);
+        double oh = std::max(4.0, document::umToMm(obj->bounds.h) * kPxPerMm);
 
         QString idStr = QString::fromStdString(obj->id);
         std::function<void(const QString&)> onDbl = nullptr;
@@ -1077,10 +1122,15 @@ void CalendarScene::renderPage(
         }
         auto* wrap = new MovableDocItem(idStr, obj->locked, snapPx_, onSnapMove, onDbl, onHover);
         wrap->setData(kIsImageSlotRole, obj->kind == document::ObjectKind::Image);
-        wrap->setData(kIsTextRole, obj->kind == document::ObjectKind::Text ||
-                                   obj->kind == document::ObjectKind::VariableText);
+        bool isTextObj = (obj->kind == document::ObjectKind::Text ||
+                          obj->kind == document::ObjectKind::VariableText);
+        wrap->setData(kIsTextRole, isTextObj);
         if (obj->kind == document::ObjectKind::FinishingMark) {
             wrap->setAcceptedMouseButtons(Qt::NoButton);
+        }
+        if ((obj->kind == document::ObjectKind::Rect || obj->kind == document::ObjectKind::Ellipse) &&
+            sceneMetaStr(*obj, "noFill", "0") == "1" && ow > 150.0 && oh > 150.0) {
+            wrap->setHollowBorderHit(true);
         }
         wrap->setRect(0, 0, ow, oh);
         wrap->setPos(ox, oy);
@@ -1095,6 +1145,16 @@ void CalendarScene::renderPage(
         if (auto itG = obj->metadata.find("groupId"); itG != obj->metadata.end() && !itG->second.empty()) {
             objectGroups_.insert(idStr, QString::fromStdString(itG->second));
         }
+        if (isTextObj) {
+            objectTextModes_.insert(idStr, QString::fromStdString(sceneMetaStr(*obj, "textMode", "paragraph")));
+            objectTextPadsMm_.insert(idStr, std::clamp(sceneMetaDouble(*obj, "textPadMm", 0.0), 0.0, 20.0));
+            objectTextVAligns_.insert(idStr, QString::fromStdString(sceneMetaStr(*obj, "textVAlign", "middle")));
+        }
+        std::string calRole = sceneMetaStr(*obj, "calRole");
+        if (calRole == "thaban" || calRole == "holidayText" || calRole == "dowText" ||
+            calRole == "isoWeek" || calRole == "dateNum") {
+            objectIsSubLabel_.insert(idStr, true);
+        }
         wrap->setTransformOriginPoint(ow * 0.5, oh * 0.5);
         if (std::abs(rotDeg) > 0.05) {
             wrap->setRotation(rotDeg);
@@ -1104,9 +1164,6 @@ void CalendarScene::renderPage(
 
         if (idStr == selectedObjectId_ || selectedObjectIds_.contains(idStr)) {
             wrap->setSelected(true);
-            QPen selPen(QColor("#3b82f6"), 1.2, Qt::DashLine);
-            selPen.setCosmetic(true);
-            wrap->setPen(selPen);
         }
 
         switch (obj->kind) {
@@ -1217,7 +1274,9 @@ void CalendarScene::renderPage(
                 double innerW = std::max(8.0, ow - 2.0 * padPx);
                 double innerH = std::max(6.0, oh - 2.0 * padPx);
 
-                auto applyBlockFormat = [&](QTextDocument* td) {
+                auto applyBlockFormat = [&](QTextDocument* td, double widthPx) {
+                    td->setDocumentMargin(1.0);
+                    td->setTextWidth(widthPx);
                     QTextOption opt = td->defaultTextOption();
                     opt.setAlignment(hAlign);
                     td->setDefaultTextOption(opt);
@@ -1236,8 +1295,7 @@ void CalendarScene::renderPage(
                     shItem = new QGraphicsTextItem(displayText, wrap);
                     shItem->setFont(f);
                     shItem->setDefaultTextColor(QColor(QString::fromStdString(shadowHex)));
-                    shItem->setTextWidth(innerW);
-                    applyBlockFormat(shItem->document());
+                    applyBlockFormat(shItem->document(), innerW);
                     shItem->setAcceptedMouseButtons(Qt::NoButton);
                     shItem->setZValue(-1.0);
                 }
@@ -1257,12 +1315,7 @@ void CalendarScene::renderPage(
                     });
                 t->setDefaultTextColor(toQColor(obj->fill));
                 t->setFont(f);
-                if (isPointText) {
-                    t->setTextWidth(-1);
-                } else {
-                    t->setTextWidth(innerW);
-                }
-                applyBlockFormat(t->document());
+                applyBlockFormat(t->document(), isPointText ? -1.0 : innerW);
                 if (superSub == 1 || superSub == 2) {
                     QTextCursor sc(t->document());
                     sc.select(QTextCursor::Document);
@@ -2107,11 +2160,27 @@ void CalendarScene::clearCaches() {
 }
 
 void CalendarScene::refreshOverlayForViewport() {
-    if (!rebuilding_ && !resizing_ && !rotating_) {
-        updateSelectionOverlay();
+    if (!rebuilding_ && !resizing_ && !rotating_ && !marqueeSelecting_) {
+        syncSelectionOverlayLive();
         updateSubPartOverlay();
         if (!cropEditingId_.isEmpty()) updateCropOverlay();
     }
+}
+
+void CalendarScene::applyNudgeMm(const QStringList& ids, double dxMm, double dyMm) {
+    if (ids.isEmpty()) return;
+    double dxPx = dxMm * kPxPerMm;
+    double dyPx = dyMm * kPxPerMm;
+    for (const auto& id : ids) {
+        if (auto* it = findItemById(id)) {
+            if (!(it->flags() & QGraphicsItem::ItemIsMovable)) continue;
+            if (auto* mv = dynamic_cast<MovableDocItem*>(it)) mv->setSuppressSnap(true);
+            it->setPos(it->pos() + QPointF(dxPx, dyPx));
+            if (auto* mv = dynamic_cast<MovableDocItem*>(it)) mv->setSuppressSnap(false);
+        }
+    }
+    syncSelectionOverlayLive();
+    updateSubPartOverlay();
 }
 
 void CalendarScene::selectObjectById(const QString& id) {
@@ -2335,20 +2404,46 @@ QPointF CalendarScene::computeSmartMoveSnap(const QString& movingId, const QRect
         return out;
     }
 
-    constexpr double kTol = 7.5;
+    const double kTol = 3.5 / currentViewScale();
     QVector<double> xs = snapXTargets_;
     QVector<double> ys = snapYTargets_;
     QVector<double> cxs = centerXTargets_;
     QVector<double> cys = centerYTargets_;
 
+    const bool movingIsSub = objectIsSubLabel_.value(movingId, false);
+    const QRectF searchZone = cand.adjusted(-180.0, -180.0, 180.0, 180.0);
+    const QRectF tightSubZone = cand.adjusted(-45.0, -45.0, 45.0, 45.0);
+
     for (auto it = itemById_.cbegin(); it != itemById_.cend(); ++it) {
         if (it.key() == movingId) continue;
+        const bool targetIsSub = objectIsSubLabel_.value(it.key(), false);
+        if (targetIsSub && !movingIsSub) continue;
         QRectF r = it.value()->sceneBoundingRect();
+        if (targetIsSub) {
+            if (!tightSubZone.intersects(r)) continue;
+        } else if (!searchZone.intersects(r)) {
+            continue;
+        }
         xs.push_back(r.left()); xs.push_back(r.right());
         ys.push_back(r.top()); ys.push_back(r.bottom());
         cxs.push_back(r.center().x());
         cys.push_back(r.center().y());
     }
+
+    auto dedup = [](QVector<double>& vec) {
+        std::sort(vec.begin(), vec.end());
+        int outIdx = 0;
+        for (int i = 0; i < vec.size(); ++i) {
+            if (outIdx == 0 || std::abs(vec[i] - vec[outIdx - 1]) > 0.5) {
+                vec[outIdx++] = vec[i];
+            }
+        }
+        vec.resize(outIdx);
+    };
+    dedup(xs);
+    dedup(ys);
+    dedup(cxs);
+    dedup(cys);
 
     double bestDx = kTol + 1.0, snapX = 0.0;
     bool snapXIsCenter = false;
@@ -2408,7 +2503,7 @@ QRectF CalendarScene::computeSmartResizeSnap(const QString& /*resizingId*/, cons
     QVector<QLineF> lines;
     QVector<bool> centers;
     QRectF sr = sceneRect();
-    constexpr double kTol = 7.0;
+    const double kTol = 3.5 / currentViewScale();
 
     auto snapCoord = [&](double val, const QVector<double>& targets, bool isCenter, bool isX) -> std::pair<bool, double> {
         double bestD = kTol + 1.0, bestT = val;
@@ -2448,7 +2543,17 @@ QRectF CalendarScene::computeSmartResizeSnap(const QString& /*resizingId*/, cons
 }
 
 void CalendarScene::syncHandlesToRect(const QRectF& r) {
+    if (selBox_) {
+        selBox_->setPos(0.0, 0.0);
+        selBox_->setTransformOriginPoint(0.0, 0.0);
+        selBox_->setRotation(0.0);
+        selBox_->setTransform(QTransform());
+        selBox_->setRect(r);
+    }
     if (handles_.size() != 8) return;
+    const double vs = currentViewScale();
+    const bool showNS = (r.width() * vs >= 24.0);
+    const bool showEW = (r.height() * vs >= 24.0);
     const QPointF pts[8] = {
         {r.left(), r.top()}, {r.center().x(), r.top()}, {r.right(), r.top()},
         {r.right(), r.center().y()}, {r.right(), r.bottom()},
@@ -2456,11 +2561,55 @@ void CalendarScene::syncHandlesToRect(const QRectF& r) {
     };
     for (int i = 0; i < 8; ++i) {
         handles_[i]->setPos(pts[i]);
+        handles_[i]->setRotation(0.0);
+        bool vis = true;
+        if ((i == N || i == S) && !showNS) vis = false;
+        if ((i == E || i == W) && !showEW) vis = false;
+        handles_[i]->setVisible(vis);
     }
     if (rotStem_ && rotHandle_) {
-        double rotOffsetScene = 24.0 / currentViewScale();
+        double rotOffsetScene = 24.0 / vs;
         QPointF topMid(r.center().x(), r.top());
         QPointF rotPt(r.center().x(), r.top() - rotOffsetScene);
+        rotStem_->setLine(QLineF(topMid, rotPt));
+        rotHandle_->setPos(rotPt);
+    }
+}
+
+void CalendarScene::syncOverlayToSceneRectAndRot(const QRectF& unrotSceneRect, double rotDeg) {
+    if (!selBox_) return;
+    QRectF lr(0.0, 0.0, unrotSceneRect.width(), unrotSceneRect.height());
+    selBox_->setRect(lr);
+    selBox_->setPos(unrotSceneRect.topLeft());
+    selBox_->setTransformOriginPoint(lr.width() * 0.5, lr.height() * 0.5);
+    selBox_->setRotation(rotDeg);
+    selBox_->setTransform(QTransform());
+
+    if (handles_.size() != 8) return;
+    const double vs = currentViewScale();
+    const bool showNS = (lr.width() * vs >= 24.0);
+    const bool showEW = (lr.height() * vs >= 24.0);
+    const QPointF lpts[8] = {
+        {lr.left(), lr.top()}, {lr.center().x(), lr.top()}, {lr.right(), lr.top()},
+        {lr.right(), lr.center().y()}, {lr.right(), lr.bottom()},
+        {lr.center().x(), lr.bottom()}, {lr.left(), lr.bottom()}, {lr.left(), lr.center().y()}
+    };
+    for (int i = 0; i < 8; ++i) {
+        handles_[i]->setPos(selBox_->mapToScene(lpts[i]));
+        handles_[i]->setRotation(rotDeg);
+        bool vis = true;
+        if ((i == N || i == S) && !showNS) vis = false;
+        if ((i == E || i == W) && !showEW) vis = false;
+        handles_[i]->setVisible(vis);
+    }
+    if (rotStem_ && rotHandle_) {
+        double rotOffsetScene = 24.0 / vs;
+        QPointF topMid = selBox_->mapToScene(QPointF(lr.center().x(), lr.top()));
+        QPointF center = selBox_->mapToScene(lr.center());
+        QPointF up = topMid - center;
+        double len = std::hypot(up.x(), up.y());
+        QPointF unitUp = (len > 0.5) ? (up / len) : QPointF(0.0, -1.0);
+        QPointF rotPt = topMid + unitUp * rotOffsetScene;
         rotStem_->setLine(QLineF(topMid, rotPt));
         rotHandle_->setPos(rotPt);
     }
@@ -2469,32 +2618,41 @@ void CalendarScene::syncHandlesToRect(const QRectF& r) {
 void CalendarScene::syncOverlayToItem(QGraphicsItem* target) {
     if (!target || !selBox_) return;
     QRectF lr = target->boundingRect();
-    selBox_->setRect(lr);
-    selBox_->setPos(target->pos());
-    selBox_->setTransformOriginPoint(target->transformOriginPoint());
-    selBox_->setRotation(target->rotation());
-    selBox_->setTransform(target->transform());
+    syncOverlayToSceneRectAndRot(QRectF(target->pos(), lr.size()), target->rotation());
+}
 
-    if (handles_.size() != 8) return;
-    const QPointF lpts[8] = {
-        {lr.left(), lr.top()}, {lr.center().x(), lr.top()}, {lr.right(), lr.top()},
-        {lr.right(), lr.center().y()}, {lr.right(), lr.bottom()},
-        {lr.center().x(), lr.bottom()}, {lr.left(), lr.bottom()}, {lr.left(), lr.center().y()}
-    };
-    for (int i = 0; i < 8; ++i) {
-        handles_[i]->setPos(target->mapToScene(lpts[i]));
-        handles_[i]->setRotation(target->rotation());
+void CalendarScene::syncSelectionOverlayLive() {
+    if (!cropEditingId_.isEmpty()) return;
+    QStringList ids = selectedObjectIds();
+    if (ids.isEmpty()) {
+        clearSelectionOverlay();
+        return;
     }
-    if (rotStem_ && rotHandle_) {
-        double rotOffsetScene = 24.0 / currentViewScale();
-        QPointF topMid = target->mapToScene(QPointF(lr.center().x(), lr.top()));
-        QPointF center = target->mapToScene(lr.center());
-        QPointF up = topMid - center;
-        double len = std::hypot(up.x(), up.y());
-        QPointF unitUp = (len > 0.5) ? (up / len) : QPointF(0.0, -1.0);
-        QPointF rotPt = topMid + unitUp * rotOffsetScene;
-        rotStem_->setLine(QLineF(topMid, rotPt));
-        rotHandle_->setPos(rotPt);
+    QRectF unionRect;
+    int movableCount = 0;
+    QGraphicsItem* singleTarget = nullptr;
+    for (const auto& id : ids) {
+        auto* item = findItemById(id);
+        if (!item || !(item->flags() & QGraphicsItem::ItemIsMovable)) continue;
+        QRectF ir = item->sceneBoundingRect();
+        unionRect = (movableCount == 0) ? ir : unionRect.united(ir);
+        singleTarget = item;
+        ++movableCount;
+    }
+    if (movableCount == 0) {
+        clearSelectionOverlay();
+        return;
+    }
+    bool wantRot = (movableCount == 1 && singleTarget != nullptr);
+    bool hasRot = (rotHandle_ != nullptr && rotStem_ != nullptr);
+    if (!selBox_ || handles_.size() != 8 || wantRot != hasRot) {
+        updateSelectionOverlay();
+        return;
+    }
+    if (wantRot) {
+        syncOverlayToItem(singleTarget);
+    } else {
+        syncHandlesToRect(unionRect);
     }
 }
 
@@ -2588,20 +2746,43 @@ void CalendarScene::updateSelectionOverlay() {
 }
 
 CalendarScene::HandleId CalendarScene::hitTestHandle(const QPointF& scenePos) const {
-    double hitRad = 9.0 / currentViewScale();
-    if (rotHandle_) {
+    const double vs = currentViewScale();
+    const double hitRad = 9.5 / vs;
+    if (rotHandle_ && rotHandle_->isVisible()) {
         QPointF d = scenePos - rotHandle_->pos();
         if (std::hypot(d.x(), d.y()) <= hitRad * 1.35) {
             return HandleId::Rotate;
         }
     }
-    for (int i = 0; i < handles_.size(); ++i) {
-        QPointF d = scenePos - handles_[i]->pos();
-        if (std::abs(d.x()) <= hitRad && std::abs(d.y()) <= hitRad) {
-            return static_cast<HandleId>(i);
+    // Protect the inner center core of small selected items so clicking the middle moves instead of resizing
+    if (selBox_) {
+        QRectF lr = selBox_->rect();
+        if (lr.width() * vs < 38.0 || lr.height() * vs < 38.0) {
+            double inX = std::min(lr.width() * 0.28, 7.5 / vs);
+            double inY = std::min(lr.height() * 0.28, 7.5 / vs);
+            QRectF moveCore = lr.adjusted(inX, inY, -inX, -inY);
+            if (moveCore.width() > 1.0 && moveCore.height() > 1.0 &&
+                moveCore.contains(selBox_->mapFromScene(scenePos))) {
+                return HandleId::None;
+            }
         }
     }
-    return HandleId::None;
+    HandleId bestId = HandleId::None;
+    double bestScore = 1e18;
+    for (int i = 0; i < handles_.size(); ++i) {
+        if (!handles_[i]->isVisible()) continue;
+        QPointF d = scenePos - handles_[i]->pos();
+        if (std::abs(d.x()) <= hitRad && std::abs(d.y()) <= hitRad) {
+            double dist = std::hypot(d.x(), d.y());
+            bool isCorner = (i == NW || i == NE || i == SE || i == SW);
+            double score = dist - (isCorner ? (1.2 / vs) : 0.0);
+            if (score < bestScore) {
+                bestScore = score;
+                bestId = static_cast<HandleId>(i);
+            }
+        }
+    }
+    return bestId;
 }
 
 void CalendarScene::renderMonthPreview(const document::PageBoxes& boxes,
@@ -2651,36 +2832,57 @@ void CalendarScene::mousePressEvent(QGraphicsSceneMouseEvent* event) {
     if (event->button() == Qt::LeftButton && activeTool_ == CanvasTool::Select && !selectedObjectId_.isEmpty()) {
         HandleId h = hitTestHandle(event->scenePos());
         if (h == HandleId::Rotate && selBox_) {
-            rotating_ = true;
-            activeHandle_ = h;
             resizeTarget_ = findItemById(selectedObjectId_);
-            resizeStartRect_ = selBox_->rect();
-            resizeStartRotDeg_ = objectRotations_.value(selectedObjectId_, 0.0);
-            currentRotAngleDeg_ = resizeStartRotDeg_;
-            dragStartScene_ = event->scenePos();
-            clearHoverOverlay();
-            event->accept();
-            return;
+            if (resizeTarget_) {
+                rotating_ = true;
+                activeHandle_ = h;
+                QRectF lr = resizeTarget_->boundingRect();
+                rotateCenterScene_ = resizeTarget_->mapToScene(lr.center());
+                resizeStartRect_ = QRectF(resizeTarget_->pos(), lr.size());
+                resizeStartRotDeg_ = objectRotations_.value(selectedObjectId_, 0.0);
+                currentRotAngleDeg_ = resizeStartRotDeg_;
+                dragStartScene_ = event->scenePos();
+                clearHoverOverlay();
+                event->accept();
+                return;
+            }
         }
         if (h != HandleId::None && selBox_) {
             resizing_ = true;
             activeHandle_ = h;
+            int hi = static_cast<int>(h);
+            resizeHandleGrabOffsetScene_ = (hi >= 0 && hi < handles_.size())
+                                               ? (handles_[hi]->pos() - event->scenePos())
+                                               : QPointF(0.0, 0.0);
             QStringList ids = selectedObjectIds();
             multiResizeStartRects_.clear();
             if (ids.size() > 1) {
                 resizeTarget_ = nullptr;
+                QRectF unionR;
+                int cnt = 0;
                 for (const auto& mid : ids) {
                     if (auto* it = findItemById(mid)) {
                         if (it->flags() & QGraphicsItem::ItemIsMovable) {
                             QRectF br = it->boundingRect();
                             multiResizeStartRects_.insert(mid, QRectF(it->pos(), br.size()));
+                            QRectF sr = it->sceneBoundingRect();
+                            unionR = (cnt == 0) ? sr : unionR.united(sr);
+                            ++cnt;
                         }
                     }
                 }
+                resizeStartRect_ = unionR;
+                resizeCurrentUnrotRect_ = unionR;
             } else {
                 resizeTarget_ = findItemById(selectedObjectId_);
+                resizeStartLocalSize_ = resizeTarget_ ? resizeTarget_->boundingRect().size() : QSizeF(20.0, 20.0);
+                QPointF tPos = resizeTarget_ ? resizeTarget_->pos() : QPointF(0.0, 0.0);
+                resizeStartRect_ = QRectF(tPos, resizeStartLocalSize_);
+                resizeCurrentUnrotRect_ = resizeStartRect_;
+                resizeStartCenterScene_ = QPointF(tPos.x() + resizeStartLocalSize_.width() * 0.5,
+                                                  tPos.y() + resizeStartLocalSize_.height() * 0.5);
+                resizeStartRotDeg_ = objectRotations_.value(selectedObjectId_, 0.0);
             }
-            resizeStartRect_ = selBox_->rect();
             dragStartScene_ = event->scenePos();
             clearHoverOverlay();
             event->accept();
@@ -2753,6 +2955,88 @@ void CalendarScene::mousePressEvent(QGraphicsSceneMouseEvent* event) {
         return;
     }
 
+    // Select Tool: check whether the user clicked a selectable item or empty space (for smooth marquee)
+    if (event->button() == Qt::LeftButton && activeTool_ == CanvasTool::Select) {
+        QGraphicsItem* hitSelectable = nullptr;
+        for (auto* it : items(event->scenePos())) {
+            QGraphicsItem* cur = it;
+            while (cur && cur->data(kObjIdRole).toString().isEmpty()) {
+                cur = cur->parentItem();
+            }
+            if (cur && (cur->flags() & QGraphicsItem::ItemIsSelectable)) {
+                hitSelectable = cur;
+                break;
+            }
+        }
+
+        if (!hitSelectable) {
+            // Smooth scene-owned marquee selection (zero inspector lag while dragging)
+            bool additive = (event->modifiers() & (Qt::ShiftModifier | Qt::ControlModifier)) != 0;
+            marqueeSelecting_ = true;
+            marqueeStartScene_ = event->scenePos();
+            clearHoverOverlay();
+            if (additive) {
+                marqueeBaseIds_ = selectedObjectIds();
+            } else {
+                marqueeBaseIds_.clear();
+                activeSubPartObjId_.clear();
+                activeSubPartKey_.clear();
+                clearSubPartOverlay();
+                rebuilding_ = true;
+                clearSelection();
+                selectedObjectIds_.clear();
+                selectedObjectId_.clear();
+                rebuilding_ = false;
+                clearSelectionOverlay();
+            }
+            if (!marqueeBox_) {
+                QPen mp(QColor("#3b82f6"), 1.2);
+                mp.setCosmetic(true);
+                marqueeBox_ = addRect(QRectF(marqueeStartScene_, QSizeF(0.1, 0.1)),
+                                      mp, QBrush(QColor(59, 130, 246, 32)));
+                marqueeBox_->setZValue(510);
+                marqueeBox_->setAcceptedMouseButtons(Qt::NoButton);
+            }
+            event->accept();
+            return;
+        }
+
+        // Photoshop-style Shift+Click on an unselected item adds it to the current selection
+        // (while Shift+Drag on an already-selected item preserves selection for axis-locked move!)
+        if ((event->modifiers() & Qt::ShiftModifier) &&
+            !(event->modifiers() & Qt::ControlModifier) &&
+            !hitSelectable->isSelected()) {
+            QString hid = hitSelectable->data(kObjIdRole).toString();
+            QStringList nextIds = selectedObjectIds();
+            if (!hid.isEmpty() && !nextIds.contains(hid)) {
+                nextIds.push_back(hid);
+                QString gid = objectGroups_.value(hid);
+                if (!gid.isEmpty() && !(event->modifiers() & Qt::AltModifier)) {
+                    for (auto git = objectGroups_.cbegin(); git != objectGroups_.cend(); ++git) {
+                        if (git.value() == gid && !nextIds.contains(git.key())) {
+                            nextIds.push_back(git.key());
+                        }
+                    }
+                }
+                selectObjectsByIds(nextIds);
+            }
+            // Record drag positions so Shift+Click+Drag can immediately move the expanded selection
+            moveTracking_ = true;
+            moveDragStartScene_ = event->scenePos();
+            moveStartPositions_.clear();
+            for (const auto& id : selectedObjectIds()) {
+                if (auto* it = findItemById(id)) {
+                    moveStartPositions_.insert(id, it->pos());
+                    if (auto* mv = dynamic_cast<MovableDocItem*>(it)) {
+                        mv->setDragOrigin(it->pos());
+                    }
+                }
+            }
+            event->accept();
+            return;
+        }
+    }
+
     QGraphicsScene::mousePressEvent(event);
 
     // Record start positions for multi-select drag, Shift axis-lock, Alt clone-drag, and Calendar sub-part highlight
@@ -2822,9 +3106,8 @@ void CalendarScene::mouseMoveEvent(QGraphicsSceneMouseEvent* event) {
     }
 
     if (rotating_ && selBox_ && resizeTarget_) {
-        QPointF center = resizeStartRect_.center();
-        QPointF vStart = dragStartScene_ - center;
-        QPointF vCur = event->scenePos() - center;
+        QPointF vStart = dragStartScene_ - rotateCenterScene_;
+        QPointF vCur = event->scenePos() - rotateCenterScene_;
         constexpr double kRadToDeg = 180.0 / 3.14159265358979323846;
         double a0 = std::atan2(vStart.y(), vStart.x()) * kRadToDeg;
         double a1 = std::atan2(vCur.y(), vCur.x()) * kRadToDeg;
@@ -2844,40 +3127,38 @@ void CalendarScene::mouseMoveEvent(QGraphicsSceneMouseEvent* event) {
 
     if (resizing_ && selBox_) {
         bool disableSnap = (event->modifiers() & Qt::AltModifier) != 0;
-        bool lockAspect = (event->modifiers() & Qt::ShiftModifier) != 0;
-        QPointF cur = event->scenePos();
+        bool shiftHeld = (event->modifiers() & Qt::ShiftModifier) != 0;
+        bool ctrlHeld = (event->modifiers() & Qt::ControlModifier) != 0;
+        QPointF cur = event->scenePos() + resizeHandleGrabOffsetScene_;
         if (!disableSnap && snapPx_ > 0.5) {
             cur.setX(std::round(cur.x() / snapPx_) * snapPx_);
             cur.setY(std::round(cur.y() / snapPx_) * snapPx_);
         }
-        QRectF r = resizeStartRect_;
-        switch (activeHandle_) {
-            case NW: r.setTopLeft(cur); break;
-            case N:  r.setTop(cur.y()); break;
-            case NE: r.setTopRight(cur); break;
-            case E:  r.setRight(cur.x()); break;
-            case SE: r.setBottomRight(cur); break;
-            case S:  r.setBottom(cur.y()); break;
-            case SW: r.setBottomLeft(cur); break;
-            case W:  r.setLeft(cur.x()); break;
-            default: break;
-        }
-        r = r.normalized();
-        if (lockAspect && resizeStartRect_.height() > 1.0 &&
-            (activeHandle_ == NW || activeHandle_ == NE || activeHandle_ == SE || activeHandle_ == SW)) {
-            double aspect = resizeStartRect_.width() / resizeStartRect_.height();
-            double newH = std::max(12.0, r.width() / aspect);
-            if (activeHandle_ == NW || activeHandle_ == NE) r.setTop(r.bottom() - newH);
-            else r.setBottom(r.top() + newH);
-        }
-        if (r.width() < 12) r.setWidth(12);
-        if (r.height() < 12) r.setHeight(12);
-        r = computeSmartResizeSnap(selectedObjectId_, r, activeHandle_, disableSnap);
-        selBox_->setRect(r);
-        syncHandlesToRect(r);
 
-        // Live visual transform preview on the actual QGraphicsItem(s) while dragging
+        // Case A: Multi-selection proportional/box resize
         if (!multiResizeStartRects_.isEmpty() && resizeStartRect_.width() > 1.0 && resizeStartRect_.height() > 1.0) {
+            constexpr double kMinMultiPx = 6.0;
+            double left = resizeStartRect_.left();
+            double right = resizeStartRect_.right();
+            double top = resizeStartRect_.top();
+            double bottom = resizeStartRect_.bottom();
+            if (activeHandle_ == NW || activeHandle_ == W || activeHandle_ == SW) left = std::min(cur.x(), right - kMinMultiPx);
+            if (activeHandle_ == NE || activeHandle_ == E || activeHandle_ == SE) right = std::max(cur.x(), left + kMinMultiPx);
+            if (activeHandle_ == NW || activeHandle_ == N || activeHandle_ == NE) top = std::min(cur.y(), bottom - kMinMultiPx);
+            if (activeHandle_ == SW || activeHandle_ == S || activeHandle_ == SE) bottom = std::max(cur.y(), top + kMinMultiPx);
+
+            QRectF r(left, top, right - left, bottom - top);
+            r = computeSmartResizeSnap(selectedObjectId_, r, activeHandle_, disableSnap);
+            if (shiftHeld && resizeStartRect_.height() > 1.0 &&
+                (activeHandle_ == NW || activeHandle_ == NE || activeHandle_ == SE || activeHandle_ == SW)) {
+                double aspect = resizeStartRect_.width() / resizeStartRect_.height();
+                double newH = std::max(kMinMultiPx, r.width() / aspect);
+                if (activeHandle_ == NW || activeHandle_ == NE) r.setTop(r.bottom() - newH);
+                else r.setBottom(r.top() + newH);
+            }
+            resizeCurrentUnrotRect_ = r;
+            syncHandlesToRect(r);
+
             double sx = r.width() / resizeStartRect_.width();
             double sy = r.height() / resizeStartRect_.height();
             for (auto it = multiResizeStartRects_.cbegin(); it != multiResizeStartRects_.cend(); ++it) {
@@ -2885,28 +3166,184 @@ void CalendarScene::mouseMoveEvent(QGraphicsSceneMouseEvent* event) {
                     if (auto* mv = dynamic_cast<MovableDocItem*>(item)) mv->setSuppressSnap(true);
                     double relX = it.value().left() - resizeStartRect_.left();
                     double relY = it.value().top() - resizeStartRect_.top();
+                    item->setTransformOriginPoint(0.0, 0.0);
                     item->setPos(r.left() + relX * sx, r.top() + relY * sy);
                     item->setTransform(QTransform::fromScale(sx, sy));
                     if (auto* mv = dynamic_cast<MovableDocItem*>(item)) mv->setSuppressSnap(false);
                 }
             }
-        } else if (resizeTarget_ && resizeStartRect_.width() > 1.0 && resizeStartRect_.height() > 1.0) {
-            if (auto* mv = dynamic_cast<MovableDocItem*>(resizeTarget_)) mv->setSuppressSnap(true);
-            double sx = r.width() / resizeStartRect_.width();
-            double sy = r.height() / resizeStartRect_.height();
-            resizeTarget_->setPos(r.topLeft());
-            resizeTarget_->setTransform(QTransform::fromScale(sx, sy));
-            if (auto* mv = dynamic_cast<MovableDocItem*>(resizeTarget_)) mv->setSuppressSnap(false);
+            showGeometryHud(r.bottomRight(),
+                            QString("W %1 × H %2 mm%3")
+                                .arg(r.width() / kPxPerMm, 0, 'f', 1)
+                                .arg(r.height() / kPxPerMm, 0, 'f', 1)
+                                .arg(shiftHeld ? "  [ratio]" : ""));
+            event->accept();
+            return;
         }
 
-        showGeometryHud(r.bottomRight(),
-                        QString("W %1 × H %2 mm%3")
-                            .arg(r.width() / kPxPerMm, 0, 'f', 1)
-                            .arg(r.height() / kPxPerMm, 0, 'f', 1)
-                            .arg(lockAspect ? "  [ratio]" : ""));
+        // Case B: Single-object local-frame resize (supports 0° and any rotated angle smoothly without jumping)
+        if (resizeTarget_) {
+            const double w0 = std::max(1.0, resizeStartLocalSize_.width());
+            const double h0 = std::max(1.0, resizeStartLocalSize_.height());
+            const double rad = resizeStartRotDeg_ * (3.14159265358979323846 / 180.0);
+            const double cosT = std::cos(rad);
+            const double sinT = std::sin(rad);
+
+            QPointF d = cur - resizeStartCenterScene_;
+            double lx =  d.x() * cosT + d.y() * sinT;
+            double ly = -d.x() * sinT + d.y() * cosT;
+
+            constexpr double kMinPx = 4.0;
+            double left = -w0 * 0.5;
+            double right = w0 * 0.5;
+            double top = -h0 * 0.5;
+            double bottom = h0 * 0.5;
+
+            if (activeHandle_ == NW || activeHandle_ == W || activeHandle_ == SW) left = std::min(lx, right - kMinPx);
+            if (activeHandle_ == NE || activeHandle_ == E || activeHandle_ == SE) right = std::max(lx, left + kMinPx);
+            if (activeHandle_ == NW || activeHandle_ == N || activeHandle_ == NE) top = std::min(ly, bottom - kMinPx);
+            if (activeHandle_ == SW || activeHandle_ == S || activeHandle_ == SE) bottom = std::max(ly, top + kMinPx);
+
+            bool isPointText = (objectTextModes_.value(selectedObjectId_) == "point");
+            bool isCorner = (activeHandle_ == NW || activeHandle_ == NE || activeHandle_ == SE || activeHandle_ == SW);
+            // Point Text corners scale proportionally by default (Shift unlocks free stretch); other objects lock aspect with Shift
+            bool lockAspect = isCorner && (isPointText ? !shiftHeld : shiftHeld);
+
+            if (std::abs(resizeStartRotDeg_) < 0.1) {
+                QRectF cand(resizeStartCenterScene_.x() + left,
+                            resizeStartCenterScene_.y() + top,
+                            right - left,
+                            bottom - top);
+                cand = computeSmartResizeSnap(selectedObjectId_, cand, activeHandle_, disableSnap);
+                left = cand.left() - resizeStartCenterScene_.x();
+                right = cand.right() - resizeStartCenterScene_.x();
+                top = cand.top() - resizeStartCenterScene_.y();
+                bottom = cand.bottom() - resizeStartCenterScene_.y();
+            } else {
+                clearSmartGuides();
+            }
+
+            if (lockAspect && h0 > 1.0) {
+                double aspect = w0 / h0;
+                double curW = right - left;
+                double curH = bottom - top;
+                // Drive from whichever axis changed proportionally more so dragging either horizontally or vertically feels natural
+                if (std::abs(curW / w0 - 1.0) >= std::abs(curH / h0 - 1.0)) {
+                    double targetH = std::max(kMinPx, curW / aspect);
+                    if (activeHandle_ == NW || activeHandle_ == NE) top = bottom - targetH;
+                    else bottom = top + targetH;
+                } else {
+                    double targetW = std::max(kMinPx, curH * aspect);
+                    if (activeHandle_ == NW || activeHandle_ == SW) left = right - targetW;
+                    else right = left + targetW;
+                }
+            }
+
+            double newW = std::max(kMinPx, right - left);
+            double newH = std::max(kMinPx, bottom - top);
+            double lcx = (left + right) * 0.5;
+            double lcy = (top + bottom) * 0.5;
+            QPointF newCenter = resizeStartCenterScene_ +
+                                QPointF(lcx * cosT - lcy * sinT, lcx * sinT + lcy * cosT);
+            resizeCurrentUnrotRect_ = QRectF(newCenter.x() - newW * 0.5,
+                                             newCenter.y() - newH * 0.5,
+                                             newW,
+                                             newH);
+
+            bool isParaReflow = (objectTextModes_.value(selectedObjectId_) == "paragraph") && !ctrlHeld;
+            if (auto* mv = dynamic_cast<MovableDocItem*>(resizeTarget_)) mv->setSuppressSnap(true);
+            if (isParaReflow) {
+                if (auto* mv = dynamic_cast<MovableDocItem*>(resizeTarget_)) {
+                    mv->setRect(0.0, 0.0, newW, newH);
+                }
+                resizeTarget_->setTransform(QTransform());
+                resizeTarget_->setTransformOriginPoint(newW * 0.5, newH * 0.5);
+                resizeTarget_->setRotation(resizeStartRotDeg_);
+                resizeTarget_->setPos(resizeCurrentUnrotRect_.topLeft());
+
+                double padPx = objectTextPadsMm_.value(selectedObjectId_, 0.0) * kPxPerMm;
+                double innerW = std::max(8.0, newW - 2.0 * padPx);
+                double innerH = std::max(6.0, newH - 2.0 * padPx);
+                QString vAlign = objectTextVAligns_.value(selectedObjectId_, "middle");
+                for (auto* ch : resizeTarget_->childItems()) {
+                    if (auto* ti = dynamic_cast<InlineEditableTextItem*>(ch)) {
+                        ti->document()->setTextWidth(innerW);
+                        ti->setTextWidth(innerW);
+                        double th = ti->boundingRect().height();
+                        double vy = padPx;
+                        if (vAlign == "middle") vy = padPx + (innerH - th) * 0.5;
+                        else if (vAlign == "bottom") vy = padPx + std::max(0.0, innerH - th);
+                        ti->setPos(padPx, vy);
+                    }
+                }
+            } else {
+                double sx = newW / w0;
+                double sy = newH / h0;
+                resizeTarget_->setTransformOriginPoint(0.0, 0.0);
+                resizeTarget_->setRotation(0.0);
+                QTransform xf;
+                xf.translate(newW * 0.5, newH * 0.5);
+                if (std::abs(resizeStartRotDeg_) > 0.05) xf.rotate(resizeStartRotDeg_);
+                xf.scale(sx, sy);
+                xf.translate(-w0 * 0.5, -h0 * 0.5);
+                resizeTarget_->setTransform(xf);
+                resizeTarget_->setPos(resizeCurrentUnrotRect_.topLeft());
+            }
+            if (auto* mv = dynamic_cast<MovableDocItem*>(resizeTarget_)) mv->setSuppressSnap(false);
+
+            syncOverlayToSceneRectAndRot(resizeCurrentUnrotRect_, resizeStartRotDeg_);
+            showGeometryHud(handles_[static_cast<int>(activeHandle_)]->pos(),
+                            QString("W %1 × H %2 mm%3")
+                                .arg(newW / kPxPerMm, 0, 'f', 1)
+                                .arg(newH / kPxPerMm, 0, 'f', 1)
+                                .arg(lockAspect ? "  [ratio]" : ""));
+            event->accept();
+            return;
+        }
+    }
+
+    if (marqueeSelecting_ && marqueeBox_) {
+        QRectF mr = QRectF(marqueeStartScene_, event->scenePos()).normalized();
+        marqueeBox_->setRect(mr);
+
+        QSet<QString> nextSet;
+        for (const auto& bid : marqueeBaseIds_) nextSet.insert(bid);
+        if (mr.width() > 2.0 || mr.height() > 2.0) {
+            bool bypassGroup = (event->modifiers() & (Qt::AltModifier | Qt::ControlModifier)) != 0;
+            for (auto* it : items(mr, Qt::IntersectsItemShape)) {
+                QGraphicsItem* cur = it;
+                while (cur && cur->data(kObjIdRole).toString().isEmpty()) {
+                    cur = cur->parentItem();
+                }
+                if (!cur || !(cur->flags() & QGraphicsItem::ItemIsSelectable) ||
+                    !(cur->flags() & QGraphicsItem::ItemIsMovable)) {
+                    continue;
+                }
+                QString oid = cur->data(kObjIdRole).toString();
+                if (oid.isEmpty()) continue;
+                nextSet.insert(oid);
+                if (!bypassGroup) {
+                    QString gid = objectGroups_.value(oid);
+                    if (!gid.isEmpty()) {
+                        for (auto git = objectGroups_.cbegin(); git != objectGroups_.cend(); ++git) {
+                            if (git.value() == gid) nextSet.insert(git.key());
+                        }
+                    }
+                }
+            }
+        }
+        rebuilding_ = true;
+        for (auto it = itemById_.cbegin(); it != itemById_.cend(); ++it) {
+            QGraphicsItem* item = it.value();
+            if (!item || !(item->flags() & QGraphicsItem::ItemIsSelectable)) continue;
+            bool want = nextSet.contains(it.key());
+            if (item->isSelected() != want) item->setSelected(want);
+        }
+        rebuilding_ = false;
         event->accept();
         return;
     }
+
     if (draggingCreate_ && rubberBand_) {
         QRectF r = QRectF(dragStartScene_, event->scenePos()).normalized();
         rubberBand_->setRect(r);
@@ -2916,10 +3353,37 @@ void CalendarScene::mouseMoveEvent(QGraphicsSceneMouseEvent* event) {
                             .arg(r.height() / kPxPerMm, 0, 'f', 1));
         return;
     }
+
     QGraphicsScene::mouseMoveEvent(event);
+
+    if (moveTracking_) {
+        syncSelectionOverlayLive();
+        if (!activeSubPartObjId_.isEmpty()) updateSubPartOverlay();
+    }
 }
 
 void CalendarScene::mouseReleaseEvent(QGraphicsSceneMouseEvent* event) {
+    if (marqueeSelecting_) {
+        marqueeSelecting_ = false;
+        if (marqueeBox_) {
+            removeItem(marqueeBox_);
+            delete marqueeBox_;
+            marqueeBox_ = nullptr;
+        }
+        selectedObjectIds_.clear();
+        for (auto* it : selectedItems()) {
+            QString oid = it->data(kObjIdRole).toString();
+            if (!oid.isEmpty() && !selectedObjectIds_.contains(oid)) {
+                selectedObjectIds_.push_back(oid);
+            }
+        }
+        selectedObjectId_ = selectedObjectIds_.isEmpty() ? QString() : selectedObjectIds_.first();
+        updateSelectionOverlay();
+        emit objectSelected(selectedObjectId_);
+        event->accept();
+        return;
+    }
+
     if (cropDragging_) {
         cropDragging_ = false;
         if (cropCurL_ != cropStartL_ || cropCurT_ != cropStartT_ ||
@@ -2946,7 +3410,7 @@ void CalendarScene::mouseReleaseEvent(QGraphicsSceneMouseEvent* event) {
     }
 
     if (resizing_ && selBox_) {
-        QRectF r = selBox_->rect().normalized();
+        QRectF r = resizeCurrentUnrotRect_.normalized();
         resizing_ = false;
         activeHandle_ = HandleId::None;
         clearSmartGuides();
@@ -2960,6 +3424,8 @@ void CalendarScene::mouseReleaseEvent(QGraphicsSceneMouseEvent* event) {
             for (auto it = multiResizeStartRects_.cbegin(); it != multiResizeStartRects_.cend(); ++it) {
                 if (auto* item = findItemById(it.key())) {
                     item->setTransform(QTransform());
+                    item->setTransformOriginPoint(item->boundingRect().width() * 0.5,
+                                                  item->boundingRect().height() * 0.5);
                 }
                 double relX = it.value().left() - resizeStartRect_.left();
                 double relY = it.value().top() - resizeStartRect_.top();
@@ -2979,7 +3445,7 @@ void CalendarScene::mouseReleaseEvent(QGraphicsSceneMouseEvent* event) {
             resizeTarget_->setTransform(QTransform());
             resizeTarget_ = nullptr;
         }
-        if (!selectedObjectId_.isEmpty()) {
+        if (!selectedObjectId_.isEmpty() && r.width() >= 1.0 && r.height() >= 1.0) {
             emit objectResized(
                 selectedObjectId_,
                 document::mmToUm(r.x() / kPxPerMm),
@@ -3038,6 +3504,7 @@ void CalendarScene::mouseReleaseEvent(QGraphicsSceneMouseEvent* event) {
                 if (auto* mv = dynamic_cast<MovableDocItem*>(item)) mv->setSuppressSnap(false);
                 clearSmartGuides();
                 clearGeometryHud();
+                syncSelectionOverlayLive();
                 emit objectClonedTo(altCloneSrcId_,
                                     document::mmToUm(dropPos.x() / kPxPerMm),
                                     document::mmToUm(dropPos.y() / kPxPerMm));
@@ -3072,7 +3539,7 @@ void CalendarScene::mouseReleaseEvent(QGraphicsSceneMouseEvent* event) {
         clearSmartGuides();
         clearGeometryHud();
     }
-    updateSelectionOverlay();
+    syncSelectionOverlayLive();
 }
 
 QStringList CalendarScene::selectedObjectIds() const {

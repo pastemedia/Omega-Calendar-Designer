@@ -83,6 +83,7 @@ private:
     void* hbBlob_ = nullptr;
     void* hbFace_ = nullptr;
     void* hbFont_ = nullptr;
+    mutable void* hbBuffer_ = nullptr;
 };
 
 // Resolves a bundled font file path across preferred path, app resource dirs, and Linux Noto path.

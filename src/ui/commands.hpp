@@ -15,6 +15,7 @@ struct DocumentLayoutSnapshot {
     std::string thabanDatasetHash;
     std::vector<document::Page> masterPages;
     std::vector<document::Page> pages;
+    std::vector<document::NamedTextStyle> textStyles;
     std::map<std::string, std::map<std::string, std::string>> dateStyleOverrides;
     document::ApprovalRecord approval;
 
@@ -26,6 +27,7 @@ struct DocumentLayoutSnapshot {
             doc.thabanDatasetHash,
             doc.masterPages,
             doc.pages,
+            doc.textStyles,
             doc.dateStyleOverrides,
             doc.approval
         };
@@ -38,6 +40,7 @@ struct DocumentLayoutSnapshot {
         doc.thabanDatasetHash = thabanDatasetHash;
         doc.masterPages = masterPages;
         doc.pages = pages;
+        doc.textStyles = textStyles;
         doc.dateStyleOverrides = dateStyleOverrides;
         doc.approval = approval;
     }

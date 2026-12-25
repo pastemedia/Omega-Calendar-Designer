@@ -30,8 +30,7 @@ CanvasView::CanvasView(QGraphicsScene* scene, QWidget* parent)
     setResizeAnchor(QGraphicsView::AnchorViewCenter);
     setAcceptDrops(true);
     setFocusPolicy(Qt::StrongFocus);
-    setDragMode(QGraphicsView::RubberBandDrag);
-    setRubberBandSelectionMode(Qt::IntersectsItemShape);
+    setDragMode(QGraphicsView::NoDrag);
 }
 
 void CanvasView::wheelEvent(QWheelEvent* event) {

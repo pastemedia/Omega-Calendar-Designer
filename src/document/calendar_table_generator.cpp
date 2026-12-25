@@ -164,15 +164,56 @@ int parseMetaIntLocal(const DocObject& obj, const std::string& key, int def) {
     try { return std::stoi(it->second); } catch (...) { return def; }
 }
 
-const std::array<std::string, 25>& preservedStyleMetaKeys() {
-    static const std::array<std::string, 25> kKeys = {
-        "noFill", "cornerRadiusMm", "shapeVariant",
+double parseMetaDoubleLocal(const DocObject& obj, const std::string& key, double def) {
+    auto it = obj.metadata.find(key);
+    if (it == obj.metadata.end() || it->second.empty()) return def;
+    try { return std::stod(it->second); } catch (...) { return def; }
+}
+
+bool isTopPos(CellLabelPlacement p) {
+    return p == CellLabelPlacement::TopLeft || p == CellLabelPlacement::TopRight || p == CellLabelPlacement::TopCenter;
+}
+bool isBottomPos(CellLabelPlacement p) {
+    return p == CellLabelPlacement::BottomLeft || p == CellLabelPlacement::BottomRight || p == CellLabelPlacement::BottomCenter;
+}
+bool isLeftRotPos(CellLabelPlacement p) {
+    return p == CellLabelPlacement::LeftRotatedCCW || p == CellLabelPlacement::LeftRotatedCW;
+}
+bool isRightRotPos(CellLabelPlacement p) {
+    return p == CellLabelPlacement::RightRotatedCW || p == CellLabelPlacement::RightRotatedCCW;
+}
+
+const char* alignForPlacement(CellLabelPlacement p) {
+    switch (p) {
+        case CellLabelPlacement::TopLeft:
+        case CellLabelPlacement::BottomLeft:
+            return "left";
+        case CellLabelPlacement::TopRight:
+        case CellLabelPlacement::BottomRight:
+            return "right";
+        default:
+            return "center";
+    }
+}
+
+const char* vAlignForPlacement(CellLabelPlacement p) {
+    if (isTopPos(p)) return "top";
+    if (isBottomPos(p)) return "bottom";
+    return "middle";
+}
+
+const std::array<std::string, 33>& preservedStyleMetaKeys() {
+    static const std::array<std::string, 33> kKeys = {
+        "noFill", "cornerRadiusMm", "shapeVariant", "rotationDeg",
         "fontSizePt", "fontBold", "fontItalic", "fontUnderline", "fontStrike",
         "textUppercase", "textSmallCaps", "textSuperSub",
         "textAlign", "textVAlign",
         "letterSpacing", "lineHeightPct", "baselineShiftPt",
         "textHScale", "textVScale", "textPadMm",
         "textWarp", "textWarpBend",
+        "textPathMode", "textPathOffsetPct",
+        "textMode", "writingMode", "kOnlyBlack",
+        "styleId", "styleOverrides",
         "textStrokeColor", "textStrokeWidthMm",
         "textShadowColor", "textShadowOffsetMm"
     };
@@ -214,6 +255,9 @@ void applyStyle(DocObject& o, const StyleSnapshot& s) {
     o.stroke = s.stroke;
     o.strokeWidthUm = s.strokeWidthUm;
     o.opacity = s.opacity;
+    if (s.meta.find("noFill") == s.meta.end()) {
+        o.metadata.erase("noFill");
+    }
     for (const auto& [k, v] : s.meta) {
         o.metadata[k] = v;
     }
@@ -578,13 +622,144 @@ std::vector<DocObject> CalendarTableGenerator::generate(
             }
         }
 
-        // 4. Individual Date Cells (cellBg + dateNum + thaban + holidayText)
+        // Precompute table-consistent cell margins for large cell-filling dates
+        const bool thActive = opts.includeThaban && !isMini;
+        const bool holActive = opts.includeHolidays && !isMini;
+        const CellLabelPlacement thPos = opts.thabanPlacement;
+        const CellLabelPlacement holPos = opts.holidayPlacement;
+
+        const bool sameTop = thActive && holActive && isTopPos(thPos) && isTopPos(holPos);
+        const bool splitTopLR = sameTop &&
+            ((thPos == CellLabelPlacement::TopLeft && holPos == CellLabelPlacement::TopRight) ||
+             (thPos == CellLabelPlacement::TopRight && holPos == CellLabelPlacement::TopLeft));
+        const bool stackTop = sameTop && !splitTopLR;
+
+        const bool sameBot = thActive && holActive && isBottomPos(thPos) && isBottomPos(holPos);
+        const bool splitBotLR = sameBot &&
+            ((thPos == CellLabelPlacement::BottomLeft && holPos == CellLabelPlacement::BottomRight) ||
+             (thPos == CellLabelPlacement::BottomRight && holPos == CellLabelPlacement::BottomLeft));
+        const bool stackBot = sameBot && !splitBotLR;
+
+        const bool bothLeftRot = thActive && holActive && isLeftRotPos(thPos) && isLeftRotPos(holPos);
+        const bool bothRightRot = thActive && holActive && isRightRotPos(thPos) && isRightRotPos(holPos);
+
+        const double padX = isMini ? 0.5 : 1.1;
+        const double padY = isMini ? 0.35 : 0.9;
+        const double topStripH = (!isMini && ((thActive && isTopPos(thPos)) || (holActive && isTopPos(holPos))))
+                                     ? (stackTop ? cellH * 0.30 : cellH * 0.175)
+                                     : padY;
+        const double botStripH = (!isMini && ((thActive && isBottomPos(thPos)) || (holActive && isBottomPos(holPos))))
+                                     ? (stackBot ? cellH * 0.31 : cellH * 0.195)
+                                     : padY;
+        const double leftStripW = (!isMini && ((thActive && isLeftRotPos(thPos)) || (holActive && isLeftRotPos(holPos))))
+                                      ? (bothLeftRot ? cellW * 0.30 : (holActive && isLeftRotPos(holPos) ? cellW * 0.21 : cellW * 0.165))
+                                      : padX;
+        const double rightStripW = (!isMini && ((thActive && isRightRotPos(thPos)) || (holActive && isRightRotPos(holPos))))
+                                       ? (bothRightRot ? cellW * 0.30 : (holActive && isRightRotPos(holPos) ? cellW * 0.21 : cellW * 0.165))
+                                       : padX;
+        const double dateScale = std::clamp(opts.dateSizeScale, 0.35, 1.60);
+        double cx = 0.0;
+        double cy = 0.0;
+
+        auto assignSubLabelPlacement = [&](DocObject& lbl, CellLabelPlacement pos, int slotOrder, bool allowMultiLineGrow) {
+            const double xInner = cx + leftStripW;
+            const double wInner = std::max(3.5, cellW - leftStripW - rightStripW);
+
+            if (isTopPos(pos)) {
+                double y0 = cy + padY;
+                double hAvail = std::max(2.6, topStripH - padY * 0.5);
+                double bx = xInner;
+                double bw = wInner;
+                double by = y0;
+                double bh = hAvail;
+                if (splitTopLR) {
+                    bw = std::max(3.0, wInner * 0.49);
+                    if (pos == CellLabelPlacement::TopRight) bx = xInner + wInner - bw;
+                } else if (stackTop) {
+                    bh = std::max(2.2, hAvail * 0.50);
+                    by = y0 + slotOrder * bh;
+                } else if (allowMultiLineGrow) {
+                    bh = std::max(hAvail, cellH * 0.25);
+                }
+                lbl.bounds = {mmToUm(bx), mmToUm(by), mmToUm(bw), mmToUm(bh)};
+                lbl.metadata["textAlign"] = alignForPlacement(pos);
+                lbl.metadata["textVAlign"] = "top";
+                lbl.metadata.erase("rotationDeg");
+                return;
+            }
+
+            if (isBottomPos(pos)) {
+                double hAvail = std::max(3.0, botStripH - padY * 0.5);
+                double bx = xInner;
+                double bw = wInner;
+                double bh = hAvail;
+                double by = cy + cellH - padY * 0.6 - bh;
+                if (splitBotLR) {
+                    bw = std::max(3.0, wInner * 0.49);
+                    if (pos == CellLabelPlacement::BottomRight) bx = xInner + wInner - bw;
+                } else if (stackBot) {
+                    bh = std::max(2.2, hAvail * 0.50);
+                    by = (cy + cellH - padY * 0.6 - hAvail) + slotOrder * bh;
+                } else if (allowMultiLineGrow) {
+                    bh = std::max(hAvail, cellH * 0.28);
+                    by = cy + cellH - padY * 0.6 - bh;
+                }
+                lbl.bounds = {mmToUm(bx), mmToUm(by), mmToUm(bw), mmToUm(bh)};
+                lbl.metadata["textAlign"] = alignForPlacement(pos);
+                lbl.metadata["textVAlign"] = "bottom";
+                lbl.metadata.erase("rotationDeg");
+                return;
+            }
+
+            // Rotated vertical edge placement (-90 or +90 deg around bounds center)
+            double vTop = cy + (topStripH > padY * 1.5 ? topStripH * 0.85 : padY);
+            double vBot = cy + cellH - (botStripH > padY * 1.5 ? botStripH * 0.85 : padY);
+            double vLen = std::max(4.0, vBot - vTop);
+            double stripCy = (vTop + vBot) * 0.5;
+            double boxH = 3.0;
+            double stripCx = cx + 2.0;
+
+            if (isLeftRotPos(pos)) {
+                if (bothLeftRot) {
+                    double avail = std::max(4.5, leftStripW - 0.5);
+                    double thW = avail * 0.36;
+                    double holW = avail - thW;
+                    boxH = (slotOrder == 0) ? thW : holW;
+                    stripCx = (slotOrder == 0) ? (cx + 0.35 + thW * 0.5) : (cx + 0.35 + thW + holW * 0.5);
+                } else {
+                    boxH = std::max(2.6, leftStripW - 0.55);
+                    stripCx = cx + 0.35 + boxH * 0.5;
+                }
+            } else {
+                if (bothRightRot) {
+                    double avail = std::max(4.5, rightStripW - 0.5);
+                    double thW = avail * 0.36;
+                    double holW = avail - thW;
+                    boxH = (slotOrder == 0) ? thW : holW;
+                    double x0 = cx + cellW - rightStripW + 0.15;
+                    stripCx = (slotOrder == 0) ? (x0 + thW * 0.5) : (x0 + thW + holW * 0.5);
+                } else {
+                    boxH = std::max(2.6, rightStripW - 0.55);
+                    stripCx = cx + cellW - 0.35 - boxH * 0.5;
+                }
+            }
+
+            lbl.bounds = {mmToUm(stripCx - vLen * 0.5), mmToUm(stripCy - boxH * 0.5), mmToUm(vLen), mmToUm(boxH)};
+            lbl.metadata["textAlign"] = "center";
+            lbl.metadata["textVAlign"] = "middle";
+            lbl.metadata["rotationDeg"] =
+                (pos == CellLabelPlacement::LeftRotatedCCW || pos == CellLabelPlacement::RightRotatedCCW)
+                    ? "-90"
+                    : "90";
+        };
+
+        // 4. Individual Date Cells (cellBg + large dateNum + thaban + holidayText)
         for (const auto& cell : month.cells) {
             if (cell.isContext && !opts.includeAdjacentDates) continue;
             if (cell.row < 0 || cell.row >= gridRows || cell.col < 0 || cell.col >= 7) continue;
 
-            double cx = mx + weekColW + cell.col * cellW;
-            double cy = bodyY + cell.row * cellH;
+            cx = mx + weekColW + cell.col * cellW;
+            cy = bodyY + cell.row * cellH;
             bool isSun = (calendar::weekdaySundayZero(cell.date) == 0);
             bool isHol = (!cell.isContext && !cell.holidays.empty());
             std::string iso = cell.date.toIsoString();
@@ -615,33 +790,32 @@ std::vector<DocObject> CalendarTableGenerator::generate(
                 out.push_back(std::move(box));
             }
 
-            double padX = isMini ? 0.6 : 1.8;
-            double padY = isMini ? 0.4 : 1.2;
-
-            // 4b. Date Number
+            // 4b. Large Cell-Filling Date Number
             if (opts.includeDateNumbers) {
-                double numPt = isMini
-                                   ? std::clamp(std::min(cellH * 0.48, cellW * 0.36) / kMmPerPt, 4.2, 16.0)
-                                   : std::clamp(std::min(cellH * 0.34, cellW * 0.28) / kMmPerPt, 6.0, 36.0);
-                double numH = isMini ? std::max(2.0, cellH - padY * 2.0)
-                                     : std::max(4.0, cellH * 0.44);
-                double numW = isMini ? std::max(2.0, cellW - padX * 2.0)
-                                     : ((opts.includeThaban && !cell.isContext && !cell.thaban.empty())
-                                            ? std::max(4.0, cellW * 0.52)
-                                            : std::max(4.0, cellW - padX * 2.0));
+                double dateX = isMini ? (cx + padX) : (cx + leftStripW);
+                double dateY = isMini ? (cy + padY) : (cy + topStripH);
+                double dateW = isMini ? std::max(2.0, cellW - padX * 2.0)
+                                      : std::max(4.0, cellW - leftStripW - rightStripW);
+                double dateH = isMini ? std::max(2.0, cellH - padY * 2.0)
+                                      : std::max(4.0, cellH - topStripH - botStripH);
+                double basePt = isMini
+                                    ? std::clamp(std::min(cellH * 0.56, cellW * 0.44) / kMmPerPt, 4.5, 22.0)
+                                    : std::clamp(std::min(dateH * 0.85, dateW * 0.58) / kMmPerPt, 8.0, 88.0);
+                double numPt = std::clamp(basePt * dateScale, 4.5, 120.0);
+
                 DocObject dt;
                 dt.id = nextId("date");
                 dt.kind = ObjectKind::Text;
                 dt.name = mPrefix + "Date " + std::to_string(cell.date.day);
                 dt.text = localization::formatInt(cell.date.day, opts.numeralScript);
                 dt.fontFamily = "Noto Sans";
-                dt.bounds = {mmToUm(cx + padX), mmToUm(cy + padY), mmToUm(numW), mmToUm(numH)};
+                dt.bounds = {mmToUm(dateX), mmToUm(dateY), mmToUm(dateW), mmToUm(dateH)};
                 dt.zOrder = opts.baseZOrder + 3;
                 dt.fill = cell.isContext ? textAdj : ((isSun || isHol) ? textAccent : textDark);
                 dt.metadata["fontSizePt"] = fmtDouble(numPt);
                 dt.metadata["fontBold"] = "1";
-                dt.metadata["textAlign"] = isMini ? "center" : "left";
-                dt.metadata["textVAlign"] = isMini ? "middle" : "top";
+                dt.metadata["textAlign"] = "center";
+                dt.metadata["textVAlign"] = "middle";
                 dt.metadata["isoDate"] = iso;
                 dt.metadata["textMode"] = "point";
                 dt.metadata["styleId"] = "style-date-num";
@@ -655,63 +829,53 @@ std::vector<DocObject> CalendarTableGenerator::generate(
                 out.push_back(std::move(dt));
             }
 
-            // 4c. Thaban Lunar Label (top-right)
-            if (opts.includeThaban && !isMini && !cell.isContext && !cell.thaban.empty()) {
+            // 4c. Thaban Lunar Label (configurable Top/Bottom/Left/Right/Rotated)
+            if (thActive && !cell.isContext && !cell.thaban.empty()) {
                 std::string thText = resolveThabanText(cell.thaban[0], opts.thabanScript);
                 if (!thText.empty()) {
-                    double thPt = std::clamp((cellH * 0.125) / kMmPerPt, 4.2, 8.2);
-                    double thX = cx + cellW * 0.40;
-                    double thW = std::max(4.0, cellW * 0.60 - padX);
-                    double thH = std::max(3.0, cellH * 0.40);
+                    double thPt = std::clamp((std::min(cellH, cellW) * 0.115) / kMmPerPt, 4.2, 8.2);
                     DocObject th;
                     th.id = nextId("thaban");
                     th.kind = ObjectKind::Text;
                     th.name = "Thaban " + std::to_string(cell.date.day);
                     th.text = thText;
                     th.fontFamily = fontForLocale(opts.thabanScript);
-                    th.bounds = {mmToUm(thX), mmToUm(cy + padY + 0.4), mmToUm(thW), mmToUm(thH)};
                     th.zOrder = opts.baseZOrder + 4;
                     th.fill = textMuted;
                     th.metadata["fontSizePt"] = fmtDouble(thPt);
                     th.metadata["fontBold"] = "0";
-                    th.metadata["textAlign"] = "right";
-                    th.metadata["textVAlign"] = "top";
                     th.metadata["textMode"] = "point";
                     th.metadata["styleId"] = "style-thaban";
                     th.metadata["isoDate"] = iso;
+                    assignSubLabelPlacement(th, thPos, 0, false);
                     tagCommon(th, tableId, tableLabel, "thaban", mIdx);
                     out.push_back(std::move(th));
                 }
             }
 
-            // 4d. Holiday Label inside cell (bottom strip)
-            if (opts.includeHolidays && !isMini && !cell.isContext && !cell.holidays.empty()) {
+            // 4d. Holiday Label inside cell (configurable Top/Bottom/Left/Right/Rotated)
+            if (holActive && !cell.isContext && !cell.holidays.empty()) {
                 std::string hText = !cell.holidays[0].nameEn.empty()
                                         ? cell.holidays[0].nameEn
                                         : cell.holidays[0].nameMniMtei;
                 if (!hText.empty()) {
-                    double hPt = std::clamp((cellH * 0.115) / kMmPerPt, 4.5, 7.2);
-                    double hH = std::max(4.5, cellH * 0.42);
-                    double hY = cy + cellH - hH - padY * 0.6;
+                    double hPt = std::clamp((std::min(cellH, cellW) * 0.105) / kMmPerPt, 4.5, 7.2);
                     DocObject ht;
                     ht.id = nextId("hol");
                     ht.kind = ObjectKind::Text;
                     ht.name = "Holiday " + std::to_string(cell.date.day);
                     ht.text = hText;
                     ht.fontFamily = "Noto Sans";
-                    ht.bounds = {mmToUm(cx + padX), mmToUm(hY),
-                                 mmToUm(std::max(4.0, cellW - padX * 2.0)), mmToUm(hH)};
                     ht.zOrder = opts.baseZOrder + 4;
                     ht.fill = textAccent;
                     ht.metadata["fontSizePt"] = fmtDouble(hPt);
                     ht.metadata["fontBold"] = "1";
-                    ht.metadata["textAlign"] = "left";
-                    ht.metadata["textVAlign"] = "bottom";
-                    ht.metadata["lineHeightPct"] = "108";
+                    ht.metadata["lineHeightPct"] = "106";
                     ht.metadata["textMode"] = "paragraph";
                     ht.metadata["styleId"] = "style-holiday";
                     ht.metadata["isoDate"] = iso;
                     ht.metadata["isHoliday"] = "1";
+                    assignSubLabelPlacement(ht, holPos, 1, true);
                     tagCommon(ht, tableId, tableLabel, "holidayText", mIdx);
                     out.push_back(std::move(ht));
                 }
@@ -772,6 +936,14 @@ std::vector<DocObject> CalendarTableGenerator::generate(
         }
     }
 
+    if (!out.empty()) {
+        out.front().metadata["tableCols"] = std::to_string(cols);
+        out.front().metadata["tableRows"] = std::to_string(rows);
+        out.front().metadata["tableThabanPos"] = std::to_string(static_cast<int>(opts.thabanPlacement));
+        out.front().metadata["tableHolidayPos"] = std::to_string(static_cast<int>(opts.holidayPlacement));
+        out.front().metadata["tableDateScale"] = fmtDouble(opts.dateSizeScale, 2);
+    }
+
     return out;
 }
 
@@ -798,17 +970,23 @@ Document CalendarTableGenerator::createBlankDocument(
             st.props = std::move(props);
             return st;
         };
+        const auto thP = opts.tableOptions.thabanPlacement;
+        const auto holP = opts.tableOptions.holidayPlacement;
         doc.textStyles.push_back(mkStyle("style-month-title", "Month Header", "Noto Sans",
             makeRgb(15, 23, 42), {{"fontBold", "1"}, {"textMode", "point"}, {"textAlign", "left"}, {"textVAlign", "middle"}}));
         doc.textStyles.push_back(mkStyle("style-weekday", "Weekday Header", "Noto Sans",
             makeRgb(30, 41, 59), {{"fontBold", "1"}, {"textMode", "point"}, {"textAlign", "center"}, {"textVAlign", "middle"}}));
         doc.textStyles.push_back(mkStyle("style-date-num", "Date Number", "Noto Sans",
-            makeRgb(15, 23, 42), {{"fontBold", "1"}, {"textMode", "point"}, {"textAlign", "left"}, {"textVAlign", "top"}}));
+            makeRgb(15, 23, 42), {{"fontBold", "1"}, {"textMode", "point"}, {"textAlign", "center"}, {"textVAlign", "middle"}}));
         doc.textStyles.push_back(mkStyle("style-thaban", "Thaban Lunar",
             fontForLocale(opts.tableOptions.thabanScript),
-            makeRgb(71, 85, 105), {{"fontBold", "0"}, {"textMode", "point"}, {"textAlign", "right"}, {"textVAlign", "top"}}));
+            makeRgb(71, 85, 105), {{"fontBold", "0"}, {"textMode", "point"},
+                                  {"textAlign", alignForPlacement(thP)}, {"textVAlign", vAlignForPlacement(thP)}}));
         doc.textStyles.push_back(mkStyle("style-holiday", "Holiday Caption", "Noto Sans",
-            makeRgb(192, 0, 0), {{"fontBold", "1"}, {"textMode", "paragraph"}, {"textAlign", "left"}, {"textVAlign", "bottom"}, {"lineHeightPct", "108"}}));
+            makeRgb(192, 0, 0), {{"fontBold", "1"},
+                                 {"textMode", "paragraph"},
+                                 {"textAlign", alignForPlacement(holP)}, {"textVAlign", vAlignForPlacement(holP)},
+                                 {"lineHeightPct", "106"}}));
     }
 
     double w = std::max(50.0, opts.trimWidthMm);
@@ -944,9 +1122,14 @@ int CalendarTableGenerator::refreshTablePreserveStyles(
     if (tableId.empty()) return 0;
 
     bool foundAny = false;
+    bool foundUnrotated = false;
     Micrometre minX = 0, minY = 0, maxX = 0, maxY = 0;
+    Micrometre uMinX = 0, uMinY = 0, uMaxX = 0, uMaxY = 0;
     int minZ = opts.baseZOrder;
     int inferredStartMonth = opts.startMonthIndex;
+    int savedCols = -1, savedRows = -1;
+    int savedThPos = -1, savedHolPos = -1;
+    double savedDateScale = -1.0;
     std::set<int> monthIndices;
     std::map<std::string, StyleSnapshot> roleStyles;
 
@@ -967,6 +1150,27 @@ int CalendarTableGenerator::refreshTablePreserveStyles(
             maxY = std::max(maxY, o.bounds.y + o.bounds.h);
             minZ = std::min(minZ, o.zOrder);
         }
+        bool isRot = std::abs(parseMetaDoubleLocal(o, "rotationDeg", 0.0)) > 0.5;
+        if (!isRot) {
+            if (!foundUnrotated) {
+                uMinX = o.bounds.x;
+                uMinY = o.bounds.y;
+                uMaxX = o.bounds.x + o.bounds.w;
+                uMaxY = o.bounds.y + o.bounds.h;
+                foundUnrotated = true;
+            } else {
+                uMinX = std::min(uMinX, o.bounds.x);
+                uMinY = std::min(uMinY, o.bounds.y);
+                uMaxX = std::max(uMaxX, o.bounds.x + o.bounds.w);
+                uMaxY = std::max(uMaxY, o.bounds.y + o.bounds.h);
+            }
+        }
+        if (savedCols < 0) savedCols = parseMetaIntLocal(o, "tableCols", -1);
+        if (savedRows < 0) savedRows = parseMetaIntLocal(o, "tableRows", -1);
+        if (savedThPos < 0) savedThPos = parseMetaIntLocal(o, "tableThabanPos", -1);
+        if (savedHolPos < 0) savedHolPos = parseMetaIntLocal(o, "tableHolidayPos", -1);
+        if (savedDateScale < 0.0) savedDateScale = parseMetaDoubleLocal(o, "tableDateScale", -1.0);
+
         int mi = parseMetaIntLocal(o, "calMonthIndex", -1);
         if (mi >= 0) monthIndices.insert(mi);
 
@@ -976,6 +1180,9 @@ int CalendarTableGenerator::refreshTablePreserveStyles(
         }
     }
     if (!foundAny) return 0;
+    if (foundUnrotated) {
+        minX = uMinX; minY = uMinY; maxX = uMaxX; maxY = uMaxY;
+    }
 
     if (!monthIndices.empty()) {
         inferredStartMonth = *monthIndices.begin();
@@ -998,6 +1205,17 @@ int CalendarTableGenerator::refreshTablePreserveStyles(
     if (opts.monthCount <= 1 && !monthIndices.empty()) {
         regenOpts.startMonthIndex = inferredStartMonth;
         regenOpts.monthCount = static_cast<int>(monthIndices.size());
+        if (savedCols >= 1) regenOpts.cols = savedCols;
+        if (savedRows >= 1) regenOpts.rows = savedRows;
+    }
+    if (savedThPos >= 0 && savedThPos <= 9) {
+        regenOpts.thabanPlacement = static_cast<CellLabelPlacement>(savedThPos);
+    }
+    if (savedHolPos >= 0 && savedHolPos <= 9) {
+        regenOpts.holidayPlacement = static_cast<CellLabelPlacement>(savedHolPos);
+    }
+    if (savedDateScale > 0.2) {
+        regenOpts.dateSizeScale = savedDateScale;
     }
 
     auto fresh = generate(calendar, regenOpts);

@@ -1,6 +1,6 @@
 ; Inno Setup script for Omega Calendar Studio (Windows x64)
 #ifndef MyAppVersion
-  #define MyAppVersion "2.0.0"
+  #define MyAppVersion "2.1.0"
 #endif
 #define MyAppName "Omega Calendar Studio"
 #define MyAppPublisher "Omega Offset Printers"

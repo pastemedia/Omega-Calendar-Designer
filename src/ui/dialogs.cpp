@@ -264,11 +264,34 @@ NewProjectDialog::NewProjectDialog(QWidget* parent) : QDialog(parent) {
     gridModeCombo_->addItem("Grid Boxes (Hairline, Transparent)", static_cast<int>(document::TableGridMode::GridBoxes));
     gridModeCombo_->addItem("Horizontal Lines Only", static_cast<int>(document::TableGridMode::HorizontalLines));
     gridModeCombo_->addItem("Borderless (Text Only)", static_cast<int>(document::TableGridMode::Borderless));
+
+    auto populatePosCombo = [](QComboBox* cb, document::CellLabelPlacement defPos) {
+        using P = document::CellLabelPlacement;
+        cb->addItem("Top — Left",                     static_cast<int>(P::TopLeft));
+        cb->addItem("Top — Right",                    static_cast<int>(P::TopRight));
+        cb->addItem("Top — Center",                   static_cast<int>(P::TopCenter));
+        cb->addItem("Bottom — Left",                  static_cast<int>(P::BottomLeft));
+        cb->addItem("Bottom — Right",                 static_cast<int>(P::BottomRight));
+        cb->addItem("Bottom — Center",                static_cast<int>(P::BottomCenter));
+        cb->addItem("Left Edge — Rotated -90° (Up)",  static_cast<int>(P::LeftRotatedCCW));
+        cb->addItem("Left Edge — Rotated +90° (Down)",static_cast<int>(P::LeftRotatedCW));
+        cb->addItem("Right Edge — Rotated +90° (Down)",static_cast<int>(P::RightRotatedCW));
+        cb->addItem("Right Edge — Rotated -90° (Up)", static_cast<int>(P::RightRotatedCCW));
+        int idx = cb->findData(static_cast<int>(defPos));
+        if (idx >= 0) cb->setCurrentIndex(idx);
+    };
+    thabanPosCombo_ = new QComboBox(calBox);
+    populatePosCombo(thabanPosCombo_, document::CellLabelPlacement::TopRight);
+    holidayPosCombo_ = new QComboBox(calBox);
+    populatePosCombo(holidayPosCombo_, document::CellLabelPlacement::BottomCenter);
+
     cForm->addRow("Year:", yearSpin_);
     cForm->addRow("Start Month:", startMonthSpin_);
     cForm->addRow("Week Start:", weekStartCombo_);
     cForm->addRow("Numerals:", numeralCombo_);
     cForm->addRow("Thaban Script:", thabanScriptCombo_);
+    cForm->addRow("Thaban Position:", thabanPosCombo_);
+    cForm->addRow("Holiday Position:", holidayPosCombo_);
     cForm->addRow("Table Grid:", gridModeCombo_);
     cLay->addLayout(cForm);
     right->addWidget(calBox);
@@ -280,6 +303,8 @@ NewProjectDialog::NewProjectDialog(QWidget* parent) : QDialog(parent) {
         weekStartCombo_->setEnabled(en);
         numeralCombo_->setEnabled(en);
         thabanScriptCombo_->setEnabled(en);
+        thabanPosCombo_->setEnabled(en);
+        holidayPosCombo_->setEnabled(en);
         gridModeCombo_->setEnabled(en);
     };
     connect(autoInsertChk_, &QCheckBox::toggled, this, syncAutoEnabled);
@@ -351,6 +376,8 @@ document::BlankDocumentOptions NewProjectDialog::blankDocumentOptions() const {
 
     auto& to = o.tableOptions;
     to.gridMode = static_cast<document::TableGridMode>(gridModeCombo_->currentData().toInt());
+    to.thabanPlacement = static_cast<document::CellLabelPlacement>(thabanPosCombo_->currentData().toInt());
+    to.holidayPlacement = static_cast<document::CellLabelPlacement>(holidayPosCombo_->currentData().toInt());
     to.numeralScript = static_cast<localization::NumeralScript>(numeralCombo_->currentIndex());
     int ti = thabanScriptCombo_->currentIndex();
     to.thabanScript = (ti == 0) ? localization::LocaleId::MniMtei
@@ -1355,6 +1382,32 @@ InsertCalendarTableDialog::InsertCalendarTableDialog(
     gridModeCombo_->addItem("Horizontal Lines Only", static_cast<int>(document::TableGridMode::HorizontalLines));
     gridModeCombo_->addItem("Borderless (Text Only)", static_cast<int>(document::TableGridMode::Borderless));
 
+    dateSizeCombo_ = new QComboBox(rangeBox);
+    dateSizeCombo_->addItem("Large — Fill Cell (Default)", 1.0);
+    dateSizeCombo_->addItem("Extra Large — Hero Cell (115%)", 1.15);
+    dateSizeCombo_->addItem("Medium (75%)", 0.75);
+    dateSizeCombo_->addItem("Compact (55%)", 0.55);
+
+    auto populatePosCombo = [](QComboBox* cb, document::CellLabelPlacement defPos) {
+        using P = document::CellLabelPlacement;
+        cb->addItem("Top — Left",                      static_cast<int>(P::TopLeft));
+        cb->addItem("Top — Right",                     static_cast<int>(P::TopRight));
+        cb->addItem("Top — Center",                    static_cast<int>(P::TopCenter));
+        cb->addItem("Bottom — Left",                   static_cast<int>(P::BottomLeft));
+        cb->addItem("Bottom — Right",                  static_cast<int>(P::BottomRight));
+        cb->addItem("Bottom — Center",                 static_cast<int>(P::BottomCenter));
+        cb->addItem("Left Edge — Rotated -90° (Up)",   static_cast<int>(P::LeftRotatedCCW));
+        cb->addItem("Left Edge — Rotated +90° (Down)", static_cast<int>(P::LeftRotatedCW));
+        cb->addItem("Right Edge — Rotated +90° (Down)",static_cast<int>(P::RightRotatedCW));
+        cb->addItem("Right Edge — Rotated -90° (Up)",  static_cast<int>(P::RightRotatedCCW));
+        int idx = cb->findData(static_cast<int>(defPos));
+        if (idx >= 0) cb->setCurrentIndex(idx);
+    };
+    thabanPosCombo_ = new QComboBox(rangeBox);
+    populatePosCombo(thabanPosCombo_, document::CellLabelPlacement::TopRight);
+    holidayPosCombo_ = new QComboBox(rangeBox);
+    populatePosCombo(holidayPosCombo_, document::CellLabelPlacement::BottomCenter);
+
     targetCombo_ = new QComboBox(rangeBox);
     targetCombo_->addItem("Insert on Current Page", "current");
     targetCombo_->addItem("Generate Across All Pages", "all");
@@ -1369,7 +1422,10 @@ InsertCalendarTableDialog::InsertCalendarTableDialog(
     rf->addRow("Week Start:", weekStartCombo_);
     rf->addRow("Row Mode:", rowModeCombo_);
     rf->addRow("Numerals:", numeralCombo_);
+    rf->addRow("Date Size:", dateSizeCombo_);
     rf->addRow("Thaban Script:", thabanScriptCombo_);
+    rf->addRow("Thaban Position:", thabanPosCombo_);
+    rf->addRow("Holiday Position:", holidayPosCombo_);
     rf->addRow("Grid Structure:", gridModeCombo_);
     rf->addRow("Placement:", targetCombo_);
     lay->addWidget(rangeBox);
@@ -1403,6 +1459,10 @@ InsertCalendarTableDialog::InsertCalendarTableDialog(
     chkAdjacentDates_  = new QCheckBox("Adjacent Month Dates", incBox); chkAdjacentDates_->setChecked(false);
     chkLegend_         = new QCheckBox("Holiday Legend List", incBox); chkLegend_->setChecked(false);
 
+    connect(chkThaban_, &QCheckBox::toggled, thabanPosCombo_, &QComboBox::setEnabled);
+    connect(chkHolidays_, &QCheckBox::toggled, holidayPosCombo_, &QComboBox::setEnabled);
+    connect(chkDateNumbers_, &QCheckBox::toggled, dateSizeCombo_, &QComboBox::setEnabled);
+
     ig->addWidget(chkMonthTitle_,     0, 0); ig->addWidget(chkBilingMonth_,    0, 1);
     ig->addWidget(chkWeekdayRow_,     1, 0); ig->addWidget(chkBilingWeekdays_, 1, 1);
     ig->addWidget(chkDateNumbers_,    2, 0); ig->addWidget(chkCellBoxes_,      2, 1);
@@ -1429,6 +1489,9 @@ document::CalendarTableOptions InsertCalendarTableDialog::tableOptions() const {
     else if (lk == "4x3") { o.cols = 4; o.rows = 3; }
     else                  { o.cols = 1; o.rows = 1; }
     o.gridMode = static_cast<document::TableGridMode>(gridModeCombo_->currentData().toInt());
+    o.dateSizeScale = dateSizeCombo_ ? dateSizeCombo_->currentData().toDouble() : 1.0;
+    o.thabanPlacement = static_cast<document::CellLabelPlacement>(thabanPosCombo_->currentData().toInt());
+    o.holidayPlacement = static_cast<document::CellLabelPlacement>(holidayPosCombo_->currentData().toInt());
     o.includeMonthTitle = chkMonthTitle_->isChecked();
     o.includeBilingualMonth = chkBilingMonth_->isChecked();
     o.includeWeekdayRow = chkWeekdayRow_->isChecked();

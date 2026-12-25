@@ -103,11 +103,13 @@ TtfFont::TtfFont(TtfFont&& other) noexcept
       usedGidWidth1000_(std::move(other.usedGidWidth1000_)),
       hbBlob_(other.hbBlob_),
       hbFace_(other.hbFace_),
-      hbFont_(other.hbFont_) {
+      hbFont_(other.hbFont_),
+      hbBuffer_(other.hbBuffer_) {
     other.loaded_ = false;
     other.hbBlob_ = nullptr;
     other.hbFace_ = nullptr;
     other.hbFont_ = nullptr;
+    other.hbBuffer_ = nullptr;
     // Recreate HarfBuzz blob/face/font only if needed when rawBytes_ moved buffer changes?
     // std::string move keeps buffer pointer for heap strings; to be SSO-safe, reinit if loaded.
     if (loaded_ && hbFont_) {
@@ -138,10 +140,12 @@ TtfFont& TtfFont::operator=(TtfFont&& other) noexcept {
     hbBlob_ = other.hbBlob_;
     hbFace_ = other.hbFace_;
     hbFont_ = other.hbFont_;
+    hbBuffer_ = other.hbBuffer_;
     other.loaded_ = false;
     other.hbBlob_ = nullptr;
     other.hbFace_ = nullptr;
     other.hbFont_ = nullptr;
+    other.hbBuffer_ = nullptr;
     if (loaded_ && hbFont_) {
         releaseHarfBuzz();
         initHarfBuzz();
@@ -159,6 +163,10 @@ bool TtfFont::isHarfBuzzEnabled() {
 
 void TtfFont::releaseHarfBuzz() {
 #ifdef OMEGA_HAS_HARFBUZZ
+    if (hbBuffer_) {
+        hb_buffer_destroy(static_cast<hb_buffer_t*>(hbBuffer_));
+        hbBuffer_ = nullptr;
+    }
     if (hbFont_) {
         hb_font_destroy(static_cast<hb_font_t*>(hbFont_));
         hbFont_ = nullptr;
@@ -172,6 +180,7 @@ void TtfFont::releaseHarfBuzz() {
         hbBlob_ = nullptr;
     }
 #else
+    hbBuffer_ = nullptr;
     hbFont_ = nullptr;
     hbFace_ = nullptr;
     hbBlob_ = nullptr;
@@ -205,6 +214,7 @@ void TtfFont::initHarfBuzz() {
     hbBlob_ = blob;
     hbFace_ = face;
     hbFont_ = font;
+    hbBuffer_ = hb_buffer_create();
 #endif
 }
 
@@ -465,7 +475,11 @@ std::vector<ShapedPdfGlyph> TtfFont::shapeUtf8Run(
 
 #ifdef OMEGA_HAS_HARFBUZZ
     if (hbFont_) {
-        hb_buffer_t* buf = hb_buffer_create();
+        if (!hbBuffer_) {
+            hbBuffer_ = hb_buffer_create();
+        }
+        hb_buffer_t* buf = static_cast<hb_buffer_t*>(hbBuffer_);
+        hb_buffer_reset(buf);
         hb_buffer_add_utf8(buf, utf8.data(), static_cast<int>(utf8.size()), 0, static_cast<int>(utf8.size()));
         hb_buffer_set_direction(buf, HB_DIRECTION_LTR);
         if (effScript == "beng") {
@@ -533,7 +547,6 @@ std::vector<ShapedPdfGlyph> TtfFont::shapeUtf8Run(
             }
         }
 
-        hb_buffer_destroy(buf);
         return out;
     }
 #endif

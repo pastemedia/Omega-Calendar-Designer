@@ -9,9 +9,13 @@
 #include "localization/locale.hpp"
 #include "ui/commands.hpp"
 
+#include <QHash>
 #include <QMainWindow>
 #include <QMap>
+#include <QPair>
+#include <QPixmap>
 #include <QUndoStack>
+#include <cstdint>
 #include <vector>
 
 class QAction;
@@ -464,6 +468,9 @@ private:
     QCheckBox* calShowAdjacent_ = nullptr;
     QComboBox* tblGridMode_ = nullptr;
     QComboBox* tblLayout_ = nullptr;
+    QComboBox* tblDateSize_ = nullptr;
+    QComboBox* tblThabanPos_ = nullptr;
+    QComboBox* tblHolidayPos_ = nullptr;
     QCheckBox* tblChkMonthTitle_ = nullptr;
     QCheckBox* tblChkBilingMonth_ = nullptr;
     QCheckBox* tblChkWeekday_ = nullptr;
@@ -472,6 +479,10 @@ private:
     QCheckBox* tblChkLegend_ = nullptr;
     QLabel* calHolCountLbl_ = nullptr;
     QLabel* calThabanCountLbl_ = nullptr;
+
+    // Debounced & signature-cached page thumbnails
+    QTimer* pageThumbTimer_ = nullptr;
+    QHash<QString, QPair<uint64_t, QPixmap>> pageThumbCache_;
 
     // CMYK Soft-Proof & Canvas Print Swatches
     color::Fogra39Lut fograLut_;

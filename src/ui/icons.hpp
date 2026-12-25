@@ -394,10 +394,39 @@ inline QPixmap renderPageThumbnail(const document::Document& doc, size_t pageInd
                   std::max(1.5, document::umToMm(o->bounds.w) * scale),
                   std::max(1.2, document::umToMm(o->bounds.h) * scale));
         QColor fill(QString::fromStdString(export_engine::SvgExporter::colorToCssHex(o->fill)));
+        fill.setAlphaF(std::clamp(o->opacity * o->fill.tint, 0.0, 1.0));
+        bool noFill = false;
+        if (auto itNf = o->metadata.find("noFill"); itNf != o->metadata.end() && itNf->second == "1") {
+            noFill = true;
+        }
+        double rotDeg = 0.0;
+        if (auto itRot = o->metadata.find("rotationDeg"); itRot != o->metadata.end() && !itRot->second.empty()) {
+            try { rotDeg = std::stod(itRot->second); } catch (...) {}
+        }
+        bool hasRot = (std::abs(rotDeg) > 0.1);
+        if (hasRot) {
+            p.save();
+            p.translate(rr.center());
+            p.rotate(rotDeg);
+            p.translate(-rr.center());
+        }
+        auto applyShapeStyle = [&]() -> bool {
+            bool hasStroke = (o->stroke.has_value() && o->strokeWidthUm > 0);
+            if (noFill && !hasStroke) return false;
+            if (hasStroke) {
+                QColor sc(QString::fromStdString(export_engine::SvgExporter::colorToCssHex(*o->stroke)));
+                sc.setAlphaF(std::clamp(o->opacity * o->stroke->tint, 0.0, 1.0));
+                double sw = std::max(0.35, document::umToMm(o->strokeWidthUm) * scale);
+                p.setPen(QPen(sc, sw));
+            } else {
+                p.setPen(Qt::NoPen);
+            }
+            p.setBrush(noFill ? QBrush(Qt::NoBrush) : QBrush(fill));
+            return true;
+        };
         switch (o->kind) {
             case document::ObjectKind::Rect: {
-                p.setPen(Qt::NoPen);
-                p.setBrush(fill);
+                if (!applyShapeStyle()) break;
                 std::string sv;
                 if (auto itS = o->metadata.find("shapeVariant"); itS != o->metadata.end()) sv = itS->second;
                 if (sv == "wave-bottom" || sv == "wave-top" || sv == "ribbon-left" ||
@@ -435,9 +464,7 @@ inline QPixmap renderPageThumbnail(const document::Document& doc, size_t pageInd
                 break;
             }
             case document::ObjectKind::Ellipse:
-                p.setPen(Qt::NoPen);
-                p.setBrush(fill);
-                p.drawEllipse(rr);
+                if (applyShapeStyle()) p.drawEllipse(rr);
                 break;
             case document::ObjectKind::Image: {
                 std::string clipShape;
@@ -572,11 +599,21 @@ inline QPixmap renderPageThumbnail(const document::Document& doc, size_t pageInd
                 break;
             }
             case document::ObjectKind::Text:
-            case document::ObjectKind::VariableText:
+            case document::ObjectKind::VariableText: {
+                if (o->text.empty()) break;
                 p.setPen(Qt::NoPen);
                 p.setBrush(fill);
-                p.drawRect(QRectF(rr.left(), rr.top() + rr.height() * 0.35, std::min(rr.width(), drawW * 0.7), std::max(1.2, rr.height() * 0.3)));
+                double frac = (o->text.size() <= 3) ? 0.50 : 0.80;
+                double bw = std::clamp(rr.width() * frac, 1.3, std::min(rr.width(), drawW * 0.78));
+                double bh = std::max(1.2, rr.height() * 0.34);
+                std::string al = "left";
+                if (auto itA = o->metadata.find("textAlign"); itA != o->metadata.end()) al = itA->second;
+                double bx = rr.left();
+                if (al == "center") bx = rr.left() + (rr.width() - bw) * 0.5;
+                else if (al == "right") bx = rr.right() - bw;
+                p.drawRect(QRectF(bx, rr.top() + (rr.height() - bh) * 0.5, bw, bh));
                 break;
+            }
             case document::ObjectKind::FinishingMark:
                 p.setPen(Qt::NoPen);
                 p.setBrush(QColor("#64748b"));
@@ -585,6 +622,7 @@ inline QPixmap renderPageThumbnail(const document::Document& doc, size_t pageInd
             default:
                 break;
         }
+        if (hasRot) p.restore();
     }
 
     // Role pill badge for cover/planner/back pages

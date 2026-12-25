@@ -937,6 +937,79 @@ std::string SvgExporter::exportPage(
                 };
 
                 auto richSpans = richtext::parseSpans(parseMetaStr(*obj, "richRuns"));
+                std::string writingMode = parseMetaStr(*obj, "writingMode", "horizontal-tb");
+                std::string pathMode = parseMetaStr(*obj, "textPathMode", "none");
+                double pathOffPct = std::clamp(parseMetaDouble(*obj, "textPathOffsetPct", 0.0), -50.0, 50.0);
+                std::string textMode = parseMetaStr(*obj, "textMode", "paragraph");
+                bool hasWarp = (warpMode != "none" && !warpMode.empty() && std::abs(warpBend) > 0.4);
+
+                if (textMode != "point" && richSpans.empty() && writingMode != "vertical-rl" &&
+                    (pathMode == "none" || pathMode.empty()) && !hasWarp &&
+                    adjW > 2.0 && adjH >= fsize * 1.65) {
+                    auto estWidthMm = [&](const std::string& s) -> double {
+                        double wSum = 0.0;
+                        size_t cps = 0;
+                        for (size_t i = 0; i < s.size();) {
+                            unsigned char b = static_cast<unsigned char>(s[i]);
+                            size_t step = (b < 0x80) ? 1 : ((b & 0xE0) == 0xC0 ? 2 : ((b & 0xF0) == 0xE0 ? 3 : 4));
+                            step = std::min(step, s.size() - i);
+                            ++cps;
+                            if (step > 1) {
+                                wSum += 0.65 * effFsize;
+                            } else {
+                                char c = s[i];
+                                if (c == ' ') wSum += 0.27 * effFsize;
+                                else if (c == 'i' || c == 'l' || c == 'I' || c == 'j' || c == 't' || c == 'f' ||
+                                         c == 'r' || c == '1' || c == '.' || c == ',' || c == ':' || c == ';' ||
+                                         c == '!' || c == '\'' || c == '|' || c == '-') wSum += 0.31 * effFsize;
+                                else if (c == 'W' || c == 'M' || c == 'm' || c == '@' || c == '%') wSum += 0.70 * effFsize;
+                                else if (c >= 'A' && c <= 'Z') wSum += 0.57 * effFsize;
+                                else wSum += 0.49 * effFsize;
+                            }
+                            i += step;
+                        }
+                        if (isBold) wSum *= 1.07;
+                        wSum *= hScale;
+                        if (cps > 1 && std::abs(trackingPct) > 0.05) {
+                            wSum += static_cast<double>(cps - 1) * fsize * (trackingPct / 100.0);
+                        }
+                        return wSum;
+                    };
+
+                    std::vector<std::string> wrapped;
+                    for (const auto& para : lines) {
+                        if (para.empty() || estWidthMm(para) <= adjW * 1.02) {
+                            wrapped.push_back(para);
+                            continue;
+                        }
+                        std::string cur;
+                        size_t pos = 0;
+                        while (pos < para.size()) {
+                            while (pos < para.size() && para[pos] == ' ') ++pos;
+                            if (pos >= para.size()) break;
+                            size_t nextSp = para.find(' ', pos);
+                            std::string word = (nextSp == std::string::npos)
+                                                   ? para.substr(pos)
+                                                   : para.substr(pos, nextSp - pos);
+                            if (cur.empty()) {
+                                cur = word;
+                            } else {
+                                std::string cand = cur + " " + word;
+                                if (estWidthMm(cand) <= adjW * 1.02) {
+                                    cur = std::move(cand);
+                                } else {
+                                    wrapped.push_back(std::move(cur));
+                                    cur = word;
+                                }
+                            }
+                            if (nextSp == std::string::npos) break;
+                            pos = nextSp + 1;
+                        }
+                        if (!cur.empty()) wrapped.push_back(std::move(cur));
+                    }
+                    if (!wrapped.empty()) lines = std::move(wrapped);
+                }
+
                 double lineH = fsize * (lineHeightPct / 100.0);
                 double blockH = (lines.size() <= 1)
                                     ? fsize
@@ -947,10 +1020,6 @@ std::string SvgExporter::exportPage(
                 } else if (vAlignStr == "bottom") {
                     startY = y + h - padMm - blockH + fsize * 0.85;
                 }
-
-                std::string writingMode = parseMetaStr(*obj, "writingMode", "horizontal-tb");
-                std::string pathMode = parseMetaStr(*obj, "textPathMode", "none");
-                double pathOffPct = std::clamp(parseMetaDouble(*obj, "textPathOffsetPct", 0.0), -50.0, 50.0);
 
                 auto splitUtf8Glyphs = [](const std::string& ln) {
                     std::vector<std::string> gs;

@@ -268,6 +268,74 @@ bool isTextEditingWidget(QWidget* w) {
            qobject_cast<QPlainTextEdit*>(w) != nullptr;
 }
 
+uint64_t computePageThumbSig(const document::Page& page) {
+    uint64_t h = 14695981039346656037ULL;
+    auto mixByte = [&](uint8_t b) {
+        h ^= static_cast<uint64_t>(b);
+        h *= 1099511628211ULL;
+    };
+    auto mixU64 = [&](uint64_t v) {
+        for (int i = 0; i < 8; ++i) {
+            mixByte(static_cast<uint8_t>((v >> (i * 8)) & 0xFFu));
+        }
+    };
+    auto mixStr = [&](const std::string& s) {
+        mixU64(s.size());
+        for (unsigned char c : s) mixByte(c);
+    };
+    auto mixColor = [&](const document::Color& c) {
+        mixByte(static_cast<uint8_t>(c.space));
+        mixByte(c.r); mixByte(c.g); mixByte(c.b);
+        mixU64(static_cast<uint64_t>(c.c * 1000.0));
+        mixU64(static_cast<uint64_t>(c.m * 1000.0));
+        mixU64(static_cast<uint64_t>(c.y * 1000.0));
+        mixU64(static_cast<uint64_t>(c.k * 1000.0));
+        mixU64(static_cast<uint64_t>(c.tint * 1000.0));
+    };
+
+    mixU64(static_cast<uint64_t>(page.boxes.trimBox.w));
+    mixU64(static_cast<uint64_t>(page.boxes.trimBox.h));
+    mixStr(page.role);
+    mixU64(page.objects.size());
+
+    static constexpr const char* kThumbMetaKeys[] = {
+        "noFill", "rotationDeg", "shapeVariant", "cornerRadiusMm",
+        "clipShape", "textAlign", "monthsPerPage", "gridCols", "gridRows", "legendStyle"
+    };
+    for (const auto& o : page.objects) {
+        mixByte(o.visible ? 1 : 0);
+        if (!o.visible) continue;
+        mixByte(static_cast<uint8_t>(o.kind));
+        mixU64(static_cast<uint64_t>(static_cast<int64_t>(o.zOrder)));
+        mixU64(static_cast<uint64_t>(o.opacity * 1000.0));
+        mixU64(static_cast<uint64_t>(o.bounds.x));
+        mixU64(static_cast<uint64_t>(o.bounds.y));
+        mixU64(static_cast<uint64_t>(o.bounds.w));
+        mixU64(static_cast<uint64_t>(o.bounds.h));
+        mixColor(o.fill);
+        mixByte(o.stroke.has_value() ? 1 : 0);
+        if (o.stroke.has_value()) {
+            mixColor(*o.stroke);
+            mixU64(static_cast<uint64_t>(o.strokeWidthUm));
+        }
+        mixStr(o.assetPath);
+        mixU64(o.text.size());
+        if (!o.text.empty()) {
+            mixByte(static_cast<uint8_t>(o.text.front()));
+            mixByte(static_cast<uint8_t>(o.text.back()));
+        }
+        for (const char* mk : kThumbMetaKeys) {
+            auto it = o.metadata.find(mk);
+            if (it != o.metadata.end()) {
+                mixStr(it->second);
+            } else {
+                mixByte(0);
+            }
+        }
+    }
+    return h;
+}
+
 } // namespace
 
 MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
@@ -328,11 +396,38 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
     });
     autosave->start();
 
+    pageThumbTimer_ = new QTimer(this);
+    pageThumbTimer_->setSingleShot(true);
+    pageThumbTimer_->setInterval(60);
+    connect(pageThumbTimer_, &QTimer::timeout, this, [this]() {
+        if (sliderDragging_) {
+            pageThumbTimer_->start(60);
+            return;
+        }
+        refreshLayersList();
+        if (pagesList_ && currentPageIndex_ < doc_.pages.size() &&
+            currentPageIndex_ < static_cast<size_t>(pagesList_->count())) {
+            const auto& p = doc_.pages[currentPageIndex_];
+            QString key = QString::fromStdString(p.id);
+            uint64_t sig = computePageThumbSig(p);
+            auto cit = pageThumbCache_.find(key);
+            QPixmap pm;
+            if (cit != pageThumbCache_.end() && cit.value().first == sig) {
+                pm = cit.value().second;
+            } else {
+                pm = renderPageThumbnail(doc_, currentPageIndex_, 64, 48);
+                if (pageThumbCache_.size() > 64) pageThumbCache_.clear();
+                pageThumbCache_.insert(key, qMakePair(sig, pm));
+            }
+            pagesList_->item(static_cast<int>(currentPageIndex_))->setIcon(QIcon(pm));
+        }
+    });
+
     scene_ = new canvas::CalendarScene(this);
     scene_->setBackgroundBrush(QColor("#181818"));
     auto* cview = new canvas::CanvasView(scene_, this);
     view_ = cview;
-    view_->setDragMode(QGraphicsView::RubberBandDrag);
+    view_->setDragMode(QGraphicsView::NoDrag);
 
     // Mount live mm rulers around CanvasView
     auto* centerWrap = new QWidget(this);
@@ -369,19 +464,21 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
         QStringList ids = scene_->selectedObjectIds();
         if (ids.isEmpty()) return;
         auto before = DocumentLayoutSnapshot::capture(doc_);
-        bool movedAny = false;
+        QStringList movedIds;
         for (auto& o : doc_.pages[currentPageIndex_].objects) {
-            if (ids.contains(QString::fromStdString(o.id)) && !o.locked) {
+            QString qid = QString::fromStdString(o.id);
+            if (ids.contains(qid) && !o.locked) {
                 o.bounds.x += document::mmToUm(dxMm);
                 o.bounds.y += document::mmToUm(dyMm);
-                movedAny = true;
+                movedIds.push_back(qid);
             }
         }
-        if (!movedAny) return;
+        if (movedIds.isEmpty()) return;
         doc_.invalidateApproval();
-        pushDocMutation(ids.size() > 1 ? "Nudge Selection" : "Nudge Object", before);
-        refreshCanvas();
-        syncPropertiesPanel(ids.first());
+        pushDocMutation(movedIds.size() > 1 ? "Nudge Selection" : "Nudge Object", before);
+        scene_->applyNudgeMm(movedIds, dxMm, dyMm);
+        if (pageThumbTimer_) pageThumbTimer_->start(60);
+        syncPropertiesPanel(movedIds.first());
     });
     connect(cview, &canvas::CanvasView::deleteRequested, this, &MainWindow::deleteSelectedObject);
     connect(cview, &canvas::CanvasView::duplicateRequested, this, &MainWindow::duplicateSelectedObject);
@@ -424,10 +521,7 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
         }
         doc_.invalidateApproval();
         pushDocMutation("Move Object", std::move(before));
-        if (pagesList_ && currentPageIndex_ < static_cast<size_t>(pagesList_->count())) {
-            pagesList_->item(static_cast<int>(currentPageIndex_))
-                ->setIcon(QIcon(renderPageThumbnail(doc_, currentPageIndex_, 64, 48)));
-        }
+        if (pageThumbTimer_) pageThumbTimer_->start(60);
         syncPropertiesPanel(id);
     });
     connect(scene_, &canvas::CalendarScene::objectsMoved, this,
@@ -446,15 +540,46 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
                 }
                 doc_.invalidateApproval();
                 pushDocMutation("Move Selection", before);
-                refreshCanvas();
+                if (pageThumbTimer_) pageThumbTimer_->start(60);
                 if (!ids.isEmpty()) syncPropertiesPanel(ids.first());
             });
     connect(scene_, &canvas::CalendarScene::objectResized, this,
             [this](const QString& id, int64_t nx, int64_t ny, int64_t nw, int64_t nh) {
                 if (currentPageIndex_ >= doc_.pages.size()) return;
                 auto before = DocumentLayoutSnapshot::capture(doc_);
+                bool ctrlHeld = (QApplication::keyboardModifiers() & Qt::ControlModifier) != 0;
                 for (auto& o : doc_.pages[currentPageIndex_].objects) {
                     if (QString::fromStdString(o.id) == id) {
+                        double oldW = std::max(0.5, document::umToMm(o.bounds.w));
+                        double oldH = std::max(0.5, document::umToMm(o.bounds.h));
+                        double newW = std::max(0.5, document::umToMm(nw));
+                        double newH = std::max(0.5, document::umToMm(nh));
+                        if (o.kind == document::ObjectKind::Text || o.kind == document::ObjectKind::VariableText) {
+                            std::string tMode = parseMetaStrSafe(o, "textMode", "paragraph");
+                            if (tMode == "point" || ctrlHeld) {
+                                double hRatio = newH / oldH;
+                                double wRatio = newW / oldW;
+                                if (std::abs(hRatio - 1.0) > 0.015) {
+                                    double curPt = effectiveTextFontSizePt(o);
+                                    double nextPt = std::clamp(curPt * hRatio, 4.0, 250.0);
+                                    o.metadata["fontSizePt"] = QString::number(nextPt, 'f', 1).toStdString();
+                                    document::Document::recordStyleOverride(o, "fontSizePt");
+                                    if (std::abs(wRatio / hRatio - 1.0) > 0.04) {
+                                        double curHS = std::clamp(parseMetaDoubleSafe(o, "textHScale", 100.0), 50.0, 200.0);
+                                        int nextHS = static_cast<int>(std::clamp(std::lround(curHS * (wRatio / hRatio)), 50L, 200L));
+                                        if (nextHS == 100) o.metadata.erase("textHScale");
+                                        else o.metadata["textHScale"] = std::to_string(nextHS);
+                                        document::Document::recordStyleOverride(o, "textHScale");
+                                    }
+                                } else if (std::abs(wRatio - 1.0) > 0.02) {
+                                    double curHS = std::clamp(parseMetaDoubleSafe(o, "textHScale", 100.0), 50.0, 200.0);
+                                    int nextHS = static_cast<int>(std::clamp(std::lround(curHS * wRatio), 50L, 200L));
+                                    if (nextHS == 100) o.metadata.erase("textHScale");
+                                    else o.metadata["textHScale"] = std::to_string(nextHS);
+                                    document::Document::recordStyleOverride(o, "textHScale");
+                                }
+                            }
+                        }
                         o.bounds = {nx, ny, nw, nh};
                         break;
                     }
@@ -478,8 +603,9 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
                             if ((o.kind == document::ObjectKind::Text || o.kind == document::ObjectKind::VariableText) &&
                                 std::abs(scaleFactor - 1.0) > 0.02) {
                                 double curPt = effectiveTextFontSizePt(o);
-                                double nextPt = std::clamp(curPt * scaleFactor, 4.0, 200.0);
+                                double nextPt = std::clamp(curPt * scaleFactor, 4.0, 250.0);
                                 o.metadata["fontSizePt"] = QString::number(nextPt, 'f', 1).toStdString();
+                                document::Document::recordStyleOverride(o, "fontSizePt");
                             }
                             break;
                         }
@@ -497,12 +623,13 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
                 for (auto& o : doc_.pages[currentPageIndex_].objects) {
                     if (QString::fromStdString(o.id) == id) {
                         o.metadata["rotationDeg"] = std::to_string(angleDeg);
+                        document::Document::recordStyleOverride(o, "rotationDeg");
                         break;
                     }
                 }
                 doc_.invalidateApproval();
                 pushDocMutation("Rotate Object", before);
-                refreshCanvas();
+                if (pageThumbTimer_) pageThumbTimer_->start(60);
                 syncPropertiesPanel(id);
             });
     connect(scene_, &canvas::CalendarScene::objectClonedTo, this,
@@ -518,6 +645,8 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
                         copy.bounds.x = newXUm;
                         copy.bounds.y = newYUm;
                         copy.zOrder += 1;
+                        copy.metadata.erase("groupId");
+                        copy.metadata.erase("tableId");
                         std::string newId = copy.id;
                         objs.push_back(std::move(copy));
                         doc_.invalidateApproval();
@@ -3072,8 +3201,34 @@ void MainWindow::setupDocks() {
     tblGridMode_->addItem("Grid Boxes (Hairline)", static_cast<int>(document::TableGridMode::GridBoxes));
     tblGridMode_->addItem("Horizontal Lines", static_cast<int>(document::TableGridMode::HorizontalLines));
     tblGridMode_->addItem("Borderless (Text)", static_cast<int>(document::TableGridMode::Borderless));
+    tblDateSize_ = new QComboBox(tblBox);
+    tblDateSize_->addItem("Large — Fill Cell", 1.0);
+    tblDateSize_->addItem("Extra Large (115%)", 1.15);
+    tblDateSize_->addItem("Medium (75%)", 0.75);
+    tblDateSize_->addItem("Compact (55%)", 0.55);
+    auto populateTabPlacementCombo = [](QComboBox* cb, document::CellLabelPlacement defPos) {
+        cb->addItem("Top Left", static_cast<int>(document::CellLabelPlacement::TopLeft));
+        cb->addItem("Top Right", static_cast<int>(document::CellLabelPlacement::TopRight));
+        cb->addItem("Top Center", static_cast<int>(document::CellLabelPlacement::TopCenter));
+        cb->addItem("Bottom Left", static_cast<int>(document::CellLabelPlacement::BottomLeft));
+        cb->addItem("Bottom Right", static_cast<int>(document::CellLabelPlacement::BottomRight));
+        cb->addItem("Bottom Center", static_cast<int>(document::CellLabelPlacement::BottomCenter));
+        cb->addItem("Left — Rotated -90°", static_cast<int>(document::CellLabelPlacement::LeftRotatedCCW));
+        cb->addItem("Left — Rotated +90°", static_cast<int>(document::CellLabelPlacement::LeftRotatedCW));
+        cb->addItem("Right — Rotated +90°", static_cast<int>(document::CellLabelPlacement::RightRotatedCW));
+        cb->addItem("Right — Rotated -90°", static_cast<int>(document::CellLabelPlacement::RightRotatedCCW));
+        int idx = cb->findData(static_cast<int>(defPos));
+        if (idx >= 0) cb->setCurrentIndex(idx);
+    };
+    tblThabanPos_ = new QComboBox(tblBox);
+    populateTabPlacementCombo(tblThabanPos_, document::CellLabelPlacement::TopRight);
+    tblHolidayPos_ = new QComboBox(tblBox);
+    populateTabPlacementCombo(tblHolidayPos_, document::CellLabelPlacement::BottomCenter);
     tbForm->addRow("Layout:", tblLayout_);
     tbForm->addRow("Grid:", tblGridMode_);
+    tbForm->addRow("Date Size:", tblDateSize_);
+    tbForm->addRow("Thaban Pos:", tblThabanPos_);
+    tbForm->addRow("Holiday Pos:", tblHolidayPos_);
     tbLay->addLayout(tbForm);
 
     auto* tbChkGrid = new QGridLayout();
@@ -3858,77 +4013,94 @@ void MainWindow::applyTextToAllPages() {
 
 void MainWindow::applyCharacterPreset(const QString& presetId) {
     if (scene_) scene_->commitActiveInlineTextEdit();
-    auto* obj = findSelectedObject();
-    if (!obj || (obj->kind != document::ObjectKind::Text && obj->kind != document::ObjectKind::VariableText)) return;
+    auto objs = findSelectedObjects();
+    if (objs.empty()) return;
     auto before = DocumentLayoutSnapshot::capture(doc_);
-    obj->metadata.erase("richRuns");
-    if (presetId == "masthead") {
-        obj->fontFamily = "Noto Sans";
-        obj->fill = {document::ColorSpace::RGB, 0, 0, 0, 0, "", 255, 255, 255, 1.0};
-        obj->metadata["fontSizePt"] = "28";
-        obj->metadata["fontBold"] = "1";
-        obj->metadata["fontItalic"] = "0";
-        obj->metadata["letterSpacing"] = "8";
-        obj->metadata["textUppercase"] = "1";
-        obj->metadata["textSmallCaps"] = "0";
-        obj->metadata["textAlign"] = "center";
-        obj->metadata["textVAlign"] = "middle";
-        obj->metadata.erase("textBgColor");
-        obj->metadata["textShadowColor"] = "#0F172A";
-        obj->metadata["textShadowOffsetMm"] = "0.6";
-    } else if (presetId == "hero") {
-        obj->fontFamily = "Noto Sans";
-        obj->fill = {document::ColorSpace::RGB, 0, 0, 0, 0, "", 15, 23, 42, 1.0};
-        obj->metadata["fontSizePt"] = "34";
-        obj->metadata["fontBold"] = "1";
-        obj->metadata["letterSpacing"] = "2";
-        obj->metadata["lineHeightPct"] = "108";
-        obj->metadata["textAlign"] = "center";
-        obj->metadata["textVAlign"] = "middle";
-    } else if (presetId == "gold_foil") {
-        obj->fontFamily = "Noto Sans";
-        obj->fill = {document::ColorSpace::RGB, 0, 0, 0, 0, "", 253, 224, 71, 1.0};
-        obj->metadata["fontSizePt"] = "24";
-        obj->metadata["fontBold"] = "1";
-        obj->metadata["textSmallCaps"] = "1";
-        obj->metadata["letterSpacing"] = "12";
-        obj->metadata["textStrokeColor"] = "#78350F";
-        obj->metadata["textStrokeWidthMm"] = "0.4";
-        obj->metadata["textShadowColor"] = "#1E293B";
-        obj->metadata["textShadowOffsetMm"] = "0.7";
-    } else if (presetId == "pill_badge") {
-        obj->fontFamily = "Noto Sans";
-        obj->fill = {document::ColorSpace::RGB, 0, 0, 0, 0, "", 15, 23, 42, 1.0};
-        obj->metadata["fontSizePt"] = "11";
-        obj->metadata["fontBold"] = "1";
-        obj->metadata["textUppercase"] = "1";
-        obj->metadata["letterSpacing"] = "8";
-        obj->metadata["textBgColor"] = "#FEF08A";
-        obj->metadata["textAlign"] = "center";
-        obj->metadata["textVAlign"] = "middle";
+    bool any = false;
+    for (auto* obj : objs) {
+        if (obj->kind != document::ObjectKind::Text && obj->kind != document::ObjectKind::VariableText) continue;
+        obj->metadata.erase("richRuns");
+        if (presetId == "masthead") {
+            obj->fontFamily = "Noto Sans";
+            obj->fill = {document::ColorSpace::RGB, 0, 0, 0, 0, "", 255, 255, 255, 1.0};
+            obj->metadata["fontSizePt"] = "28";
+            obj->metadata["fontBold"] = "1";
+            obj->metadata["fontItalic"] = "0";
+            obj->metadata["letterSpacing"] = "8";
+            obj->metadata["textUppercase"] = "1";
+            obj->metadata["textSmallCaps"] = "0";
+            obj->metadata["textAlign"] = "center";
+            obj->metadata["textVAlign"] = "middle";
+            obj->metadata.erase("textBgColor");
+            obj->metadata["textShadowColor"] = "#0F172A";
+            obj->metadata["textShadowOffsetMm"] = "0.6";
+        } else if (presetId == "hero") {
+            obj->fontFamily = "Noto Sans";
+            obj->fill = {document::ColorSpace::RGB, 0, 0, 0, 0, "", 15, 23, 42, 1.0};
+            obj->metadata["fontSizePt"] = "34";
+            obj->metadata["fontBold"] = "1";
+            obj->metadata["letterSpacing"] = "2";
+            obj->metadata["lineHeightPct"] = "108";
+            obj->metadata["textAlign"] = "center";
+            obj->metadata["textVAlign"] = "middle";
+        } else if (presetId == "gold_foil") {
+            obj->fontFamily = "Noto Sans";
+            obj->fill = {document::ColorSpace::RGB, 0, 0, 0, 0, "", 253, 224, 71, 1.0};
+            obj->metadata["fontSizePt"] = "24";
+            obj->metadata["fontBold"] = "1";
+            obj->metadata["textSmallCaps"] = "1";
+            obj->metadata["letterSpacing"] = "12";
+            obj->metadata["textStrokeColor"] = "#78350F";
+            obj->metadata["textStrokeWidthMm"] = "0.4";
+            obj->metadata["textShadowColor"] = "#1E293B";
+            obj->metadata["textShadowOffsetMm"] = "0.7";
+        } else if (presetId == "pill_badge") {
+            obj->fontFamily = "Noto Sans";
+            obj->fill = {document::ColorSpace::RGB, 0, 0, 0, 0, "", 15, 23, 42, 1.0};
+            obj->metadata["fontSizePt"] = "11";
+            obj->metadata["fontBold"] = "1";
+            obj->metadata["textUppercase"] = "1";
+            obj->metadata["letterSpacing"] = "8";
+            obj->metadata["textBgColor"] = "#FEF08A";
+            obj->metadata["textAlign"] = "center";
+            obj->metadata["textVAlign"] = "middle";
+        }
+        for (const char* k : {"fontFamily", "fill", "fontSizePt", "fontBold", "fontItalic",
+                              "letterSpacing", "lineHeightPct", "textUppercase", "textSmallCaps",
+                              "textAlign", "textVAlign"}) {
+            document::Document::recordStyleOverride(*obj, k);
+        }
+        any = true;
     }
+    if (!any) return;
     doc_.invalidateApproval();
     pushDocMutation("Apply Type Preset", before);
     refreshCanvas();
-    syncPropertiesPanel(QString::fromStdString(obj->id));
+    syncPropertiesPanel(QString::fromStdString(objs.front()->id));
 }
 
 void MainWindow::setTextWarp(const QString& warp, double bendPct) {
     if (scene_) scene_->commitActiveInlineTextEdit();
-    auto* obj = findSelectedObject();
-    if (!obj || (obj->kind != document::ObjectKind::Text && obj->kind != document::ObjectKind::VariableText)) return;
+    auto objs = findSelectedObjects();
+    if (objs.empty()) return;
     auto before = DocumentLayoutSnapshot::capture(doc_);
-    if (warp.isEmpty() || warp == "none" || std::abs(bendPct) < 0.5) {
-        obj->metadata.erase("textWarp");
-        obj->metadata.erase("textWarpBend");
-    } else {
-        obj->metadata["textWarp"] = warp.toStdString();
-        obj->metadata["textWarpBend"] = QString::number(std::clamp(bendPct, -60.0, 60.0), 'f', 0).toStdString();
+    bool any = false;
+    for (auto* obj : objs) {
+        if (obj->kind != document::ObjectKind::Text && obj->kind != document::ObjectKind::VariableText) continue;
+        if (warp.isEmpty() || warp == "none" || std::abs(bendPct) < 0.5) {
+            obj->metadata.erase("textWarp");
+            obj->metadata.erase("textWarpBend");
+        } else {
+            obj->metadata["textWarp"] = warp.toStdString();
+            obj->metadata["textWarpBend"] = QString::number(std::clamp(bendPct, -60.0, 60.0), 'f', 0).toStdString();
+        }
+        any = true;
     }
+    if (!any) return;
     doc_.invalidateApproval();
     pushDocMutation("Text Warp", before);
     refreshCanvas();
-    syncPropertiesPanel(QString::fromStdString(obj->id));
+    syncPropertiesPanel(QString::fromStdString(objs.front()->id));
 }
 
 void MainWindow::setTextBaselineShiftPt(double pt) {
@@ -3937,50 +4109,65 @@ void MainWindow::setTextBaselineShiftPt(double pt) {
     bool hasPartial = activeTextSubSelection(selOid, selStart, selLen, totalLen, fromPropBox) &&
                       selLen > 0 && selLen < totalLen;
     if (scene_) scene_->commitActiveInlineTextEdit();
-    auto* obj = findSelectedObject();
-    if (!obj || (obj->kind != document::ObjectKind::Text && obj->kind != document::ObjectKind::VariableText)) return;
+    auto objs = findSelectedObjects();
+    if (objs.empty()) return;
     auto before = DocumentLayoutSnapshot::capture(doc_);
-    if (hasPartial && selOid.toStdString() == obj->id) {
-        auto spans = richtext::parseSpans(parseMetaStrSafe(*obj, "richRuns"));
-        richtext::TextSpan patch;
-        patch.baselineShiftPt = clamped;
-        auto updated = richtext::applySpanStyle(spans, richtext::utf8CodepointLength(obj->text),
-                                                selStart, selLen, patch);
-        std::string ser = richtext::serializeSpans(updated);
-        if (ser.empty()) obj->metadata.erase("richRuns");
-        else obj->metadata["richRuns"] = std::move(ser);
-    } else {
-        if (std::abs(clamped) < 0.05) obj->metadata.erase("baselineShiftPt");
-        else obj->metadata["baselineShiftPt"] = QString::number(clamped, 'f', 1).toStdString();
-        auto spans = richtext::parseSpans(parseMetaStrSafe(*obj, "richRuns"));
-        if (!spans.empty()) {
-            auto cleared = richtext::clearSpanProperty(spans, false, false, false, false, false, false, true);
-            std::string ser = richtext::serializeSpans(cleared);
+    bool any = false;
+    for (auto* obj : objs) {
+        if (obj->kind != document::ObjectKind::Text && obj->kind != document::ObjectKind::VariableText) continue;
+        if (objs.size() == 1 && hasPartial && selOid.toStdString() == obj->id) {
+            auto spans = richtext::parseSpans(parseMetaStrSafe(*obj, "richRuns"));
+            richtext::TextSpan patch;
+            patch.baselineShiftPt = clamped;
+            auto updated = richtext::applySpanStyle(spans, richtext::utf8CodepointLength(obj->text),
+                                                    selStart, selLen, patch);
+            std::string ser = richtext::serializeSpans(updated);
             if (ser.empty()) obj->metadata.erase("richRuns");
             else obj->metadata["richRuns"] = std::move(ser);
+        } else {
+            if (std::abs(clamped) < 0.05) obj->metadata.erase("baselineShiftPt");
+            else obj->metadata["baselineShiftPt"] = QString::number(clamped, 'f', 1).toStdString();
+            document::Document::recordStyleOverride(*obj, "baselineShiftPt");
+            auto spans = richtext::parseSpans(parseMetaStrSafe(*obj, "richRuns"));
+            if (!spans.empty()) {
+                auto cleared = richtext::clearSpanProperty(spans, false, false, false, false, false, false, true);
+                std::string ser = richtext::serializeSpans(cleared);
+                if (ser.empty()) obj->metadata.erase("richRuns");
+                else obj->metadata["richRuns"] = std::move(ser);
+            }
         }
+        any = true;
     }
+    if (!any) return;
     doc_.invalidateApproval();
     pushDocMutation("Baseline Shift", before);
     refreshCanvas();
-    syncPropertiesPanel(QString::fromStdString(obj->id));
+    syncPropertiesPanel(QString::fromStdString(objs.front()->id));
 }
 
 void MainWindow::setTextHVScale(int hPct, int vPct) {
     if (scene_) scene_->commitActiveInlineTextEdit();
-    auto* obj = findSelectedObject();
-    if (!obj || (obj->kind != document::ObjectKind::Text && obj->kind != document::ObjectKind::VariableText)) return;
+    auto objs = findSelectedObjects();
+    if (objs.empty()) return;
     int ch = std::clamp(hPct, 50, 200);
     int cv = std::clamp(vPct, 50, 200);
     auto before = DocumentLayoutSnapshot::capture(doc_);
-    if (ch == 100) obj->metadata.erase("textHScale");
-    else obj->metadata["textHScale"] = std::to_string(ch);
-    if (cv == 100) obj->metadata.erase("textVScale");
-    else obj->metadata["textVScale"] = std::to_string(cv);
+    bool any = false;
+    for (auto* obj : objs) {
+        if (obj->kind != document::ObjectKind::Text && obj->kind != document::ObjectKind::VariableText) continue;
+        if (ch == 100) obj->metadata.erase("textHScale");
+        else obj->metadata["textHScale"] = std::to_string(ch);
+        if (cv == 100) obj->metadata.erase("textVScale");
+        else obj->metadata["textVScale"] = std::to_string(cv);
+        document::Document::recordStyleOverride(*obj, "textHScale");
+        document::Document::recordStyleOverride(*obj, "textVScale");
+        any = true;
+    }
+    if (!any) return;
     doc_.invalidateApproval();
     pushDocMutation("Scale Text", before);
     refreshCanvas();
-    syncPropertiesPanel(QString::fromStdString(obj->id));
+    syncPropertiesPanel(QString::fromStdString(objs.front()->id));
 }
 
 void MainWindow::toggleTextSmallCaps() {
@@ -3988,12 +4175,19 @@ void MainWindow::toggleTextSmallCaps() {
     bool hasPartial = activeTextSubSelection(selOid, selStart, selLen, totalLen, fromPropBox) &&
                       selLen > 0 && selLen < totalLen;
     if (scene_) scene_->commitActiveInlineTextEdit();
-    auto* obj = findSelectedObject();
-    if (!obj || (obj->kind != document::ObjectKind::Text && obj->kind != document::ObjectKind::VariableText)) return;
-    bool cur = (parseMetaIntSafe(*obj, "textSmallCaps", 0) != 0);
+    auto objs = findSelectedObjects();
+    document::DocObject* firstTxt = nullptr;
+    for (auto* o : objs) {
+        if (o->kind == document::ObjectKind::Text || o->kind == document::ObjectKind::VariableText) {
+            firstTxt = o;
+            break;
+        }
+    }
+    if (!firstTxt) return;
+    bool cur = (parseMetaIntSafe(*firstTxt, "textSmallCaps", 0) != 0);
     auto before = DocumentLayoutSnapshot::capture(doc_);
-    if (hasPartial && selOid.toStdString() == obj->id) {
-        auto spans = richtext::parseSpans(parseMetaStrSafe(*obj, "richRuns"));
+    if (objs.size() == 1 && hasPartial && selOid.toStdString() == firstTxt->id) {
+        auto spans = richtext::parseSpans(parseMetaStrSafe(*firstTxt, "richRuns"));
         bool atSel = cur;
         for (const auto& sp : spans) {
             if (selStart >= sp.start && selStart < sp.start + sp.len && sp.smallCaps >= 0) {
@@ -4003,25 +4197,30 @@ void MainWindow::toggleTextSmallCaps() {
         }
         richtext::TextSpan patch;
         patch.smallCaps = atSel ? 0 : 1;
-        auto updated = richtext::applySpanStyle(spans, richtext::utf8CodepointLength(obj->text),
+        auto updated = richtext::applySpanStyle(spans, richtext::utf8CodepointLength(firstTxt->text),
                                                 selStart, selLen, patch);
         std::string ser = richtext::serializeSpans(updated);
-        if (ser.empty()) obj->metadata.erase("richRuns");
-        else obj->metadata["richRuns"] = std::move(ser);
+        if (ser.empty()) firstTxt->metadata.erase("richRuns");
+        else firstTxt->metadata["richRuns"] = std::move(ser);
     } else {
-        obj->metadata["textSmallCaps"] = cur ? "0" : "1";
-        auto spans = richtext::parseSpans(parseMetaStrSafe(*obj, "richRuns"));
-        if (!spans.empty()) {
-            auto cleared = richtext::clearSpanProperty(spans, false, false, false, false, false, false, false, false, true);
-            std::string ser = richtext::serializeSpans(cleared);
-            if (ser.empty()) obj->metadata.erase("richRuns");
-            else obj->metadata["richRuns"] = std::move(ser);
+        std::string nextVal = cur ? "0" : "1";
+        for (auto* obj : objs) {
+            if (obj->kind != document::ObjectKind::Text && obj->kind != document::ObjectKind::VariableText) continue;
+            obj->metadata["textSmallCaps"] = nextVal;
+            document::Document::recordStyleOverride(*obj, "textSmallCaps");
+            auto spans = richtext::parseSpans(parseMetaStrSafe(*obj, "richRuns"));
+            if (!spans.empty()) {
+                auto cleared = richtext::clearSpanProperty(spans, false, false, false, false, false, false, false, false, true);
+                std::string ser = richtext::serializeSpans(cleared);
+                if (ser.empty()) obj->metadata.erase("richRuns");
+                else obj->metadata["richRuns"] = std::move(ser);
+            }
         }
     }
     doc_.invalidateApproval();
     pushDocMutation("Toggle Small Caps", before);
     refreshCanvas();
-    syncPropertiesPanel(QString::fromStdString(obj->id));
+    syncPropertiesPanel(QString::fromStdString(firstTxt->id));
 }
 
 void MainWindow::toggleTextSuperSub(int mode) {
@@ -4029,12 +4228,19 @@ void MainWindow::toggleTextSuperSub(int mode) {
     bool hasPartial = activeTextSubSelection(selOid, selStart, selLen, totalLen, fromPropBox) &&
                       selLen > 0 && selLen < totalLen;
     if (scene_) scene_->commitActiveInlineTextEdit();
-    auto* obj = findSelectedObject();
-    if (!obj || (obj->kind != document::ObjectKind::Text && obj->kind != document::ObjectKind::VariableText)) return;
-    int cur = parseMetaIntSafe(*obj, "textSuperSub", 0);
+    auto objs = findSelectedObjects();
+    document::DocObject* firstTxt = nullptr;
+    for (auto* o : objs) {
+        if (o->kind == document::ObjectKind::Text || o->kind == document::ObjectKind::VariableText) {
+            firstTxt = o;
+            break;
+        }
+    }
+    if (!firstTxt) return;
+    int cur = parseMetaIntSafe(*firstTxt, "textSuperSub", 0);
     auto before = DocumentLayoutSnapshot::capture(doc_);
-    if (hasPartial && selOid.toStdString() == obj->id) {
-        auto spans = richtext::parseSpans(parseMetaStrSafe(*obj, "richRuns"));
+    if (objs.size() == 1 && hasPartial && selOid.toStdString() == firstTxt->id) {
+        auto spans = richtext::parseSpans(parseMetaStrSafe(*firstTxt, "richRuns"));
         int atSel = cur;
         for (const auto& sp : spans) {
             if (selStart >= sp.start && selStart < sp.start + sp.len && sp.superSub >= 0) {
@@ -4044,32 +4250,41 @@ void MainWindow::toggleTextSuperSub(int mode) {
         }
         richtext::TextSpan patch;
         patch.superSub = (atSel == mode) ? 0 : mode;
-        auto updated = richtext::applySpanStyle(spans, richtext::utf8CodepointLength(obj->text),
+        auto updated = richtext::applySpanStyle(spans, richtext::utf8CodepointLength(firstTxt->text),
                                                 selStart, selLen, patch);
         std::string ser = richtext::serializeSpans(updated);
-        if (ser.empty()) obj->metadata.erase("richRuns");
-        else obj->metadata["richRuns"] = std::move(ser);
+        if (ser.empty()) firstTxt->metadata.erase("richRuns");
+        else firstTxt->metadata["richRuns"] = std::move(ser);
     } else {
         int next = (cur == mode) ? 0 : mode;
-        if (next == 0) obj->metadata.erase("textSuperSub");
-        else obj->metadata["textSuperSub"] = std::to_string(next);
-        auto spans = richtext::parseSpans(parseMetaStrSafe(*obj, "richRuns"));
-        if (!spans.empty()) {
-            auto cleared = richtext::clearSpanProperty(spans, false, false, false, false, false, false, false, true, false);
-            std::string ser = richtext::serializeSpans(cleared);
-            if (ser.empty()) obj->metadata.erase("richRuns");
-            else obj->metadata["richRuns"] = std::move(ser);
+        for (auto* obj : objs) {
+            if (obj->kind != document::ObjectKind::Text && obj->kind != document::ObjectKind::VariableText) continue;
+            if (next == 0) obj->metadata.erase("textSuperSub");
+            else obj->metadata["textSuperSub"] = std::to_string(next);
+            auto spans = richtext::parseSpans(parseMetaStrSafe(*obj, "richRuns"));
+            if (!spans.empty()) {
+                auto cleared = richtext::clearSpanProperty(spans, false, false, false, false, false, false, false, true, false);
+                std::string ser = richtext::serializeSpans(cleared);
+                if (ser.empty()) obj->metadata.erase("richRuns");
+                else obj->metadata["richRuns"] = std::move(ser);
+            }
         }
     }
     doc_.invalidateApproval();
     pushDocMutation(mode == 1 ? "Toggle Superscript" : "Toggle Subscript", before);
     refreshCanvas();
-    syncPropertiesPanel(QString::fromStdString(obj->id));
+    syncPropertiesPanel(QString::fromStdString(firstTxt->id));
 }
 
 void MainWindow::copySelectedTextStyle() {
-    auto* obj = findSelectedObject();
-    if (!obj || (obj->kind != document::ObjectKind::Text && obj->kind != document::ObjectKind::VariableText)) return;
+    document::DocObject* obj = nullptr;
+    for (auto* o : findSelectedObjects()) {
+        if (o->kind == document::ObjectKind::Text || o->kind == document::ObjectKind::VariableText) {
+            obj = o;
+            break;
+        }
+    }
+    if (!obj) return;
     hasCopiedTextStyle_ = true;
     copiedFontFamily_ = obj->fontFamily;
     copiedTextFill_ = obj->fill;
@@ -4090,11 +4305,9 @@ void MainWindow::copySelectedTextStyle() {
 void MainWindow::pasteSelectedTextStyle() {
     if (!hasCopiedTextStyle_) return;
     if (scene_) scene_->commitActiveInlineTextEdit();
-    auto* obj = findSelectedObject();
-    if (!obj || (obj->kind != document::ObjectKind::Text && obj->kind != document::ObjectKind::VariableText)) return;
+    auto objs = findSelectedObjects();
+    if (objs.empty()) return;
     auto before = DocumentLayoutSnapshot::capture(doc_);
-    obj->fontFamily = copiedFontFamily_;
-    obj->fill = copiedTextFill_;
     static constexpr const char* kKeys[] = {
         "fontSizePt", "fontBold", "fontItalic", "fontUnderline", "fontStrike",
         "textUppercase", "textSmallCaps", "textSuperSub", "textAlign", "textVAlign",
@@ -4102,12 +4315,25 @@ void MainWindow::pasteSelectedTextStyle() {
         "textPadMm", "textWarp", "textWarpBend", "textStrokeColor", "textStrokeWidthMm",
         "textShadowColor", "textShadowOffsetMm", "textBgColor", "richRuns"
     };
-    for (const char* k : kKeys) obj->metadata.erase(k);
-    for (const auto& [k, v] : copiedTextMeta_) obj->metadata[k] = v;
+    bool any = false;
+    std::string firstId;
+    for (auto* obj : objs) {
+        if (obj->kind != document::ObjectKind::Text && obj->kind != document::ObjectKind::VariableText) continue;
+        if (firstId.empty()) firstId = obj->id;
+        obj->fontFamily = copiedFontFamily_;
+        obj->fill = copiedTextFill_;
+        for (const char* k : kKeys) obj->metadata.erase(k);
+        for (const auto& [k, v] : copiedTextMeta_) obj->metadata[k] = v;
+        document::Document::recordStyleOverride(*obj, "fontFamily");
+        document::Document::recordStyleOverride(*obj, "fill");
+        for (const char* k : kKeys) document::Document::recordStyleOverride(*obj, k);
+        any = true;
+    }
+    if (!any) return;
     doc_.invalidateApproval();
     pushDocMutation("Paste Type Style", before);
     refreshCanvas();
-    syncPropertiesPanel(QString::fromStdString(obj->id));
+    syncPropertiesPanel(QString::fromStdString(firstId));
     statusBar()->showMessage("Pasted type style.", 2000);
 }
 
@@ -4751,15 +4977,43 @@ void MainWindow::refreshCanvas() {
     opts.secondaryWeekdayLocale = secondaryWeekdayLocale_;
     opts.primaryDict = dict_;
     scene_->renderPage(doc_, currentPageIndex_, month, opts, &calendar_);
+    if (sliderDragging_) {
+        if (pageThumbTimer_) pageThumbTimer_->start(60);
+        return;
+    }
     refreshLayersList();
     if (pagesList_ && currentPageIndex_ < static_cast<size_t>(pagesList_->count())) {
-        pagesList_->item(static_cast<int>(currentPageIndex_))
-            ->setIcon(QIcon(renderPageThumbnail(doc_, currentPageIndex_, 64, 48)));
+        QString key = QString::fromStdString(page.id);
+        uint64_t sig = computePageThumbSig(page);
+        auto cit = pageThumbCache_.find(key);
+        QPixmap pm;
+        if (cit != pageThumbCache_.end() && cit.value().first == sig) {
+            pm = cit.value().second;
+        } else {
+            pm = renderPageThumbnail(doc_, currentPageIndex_, 64, 48);
+            if (pageThumbCache_.size() > 64) pageThumbCache_.clear();
+            pageThumbCache_.insert(key, qMakePair(sig, pm));
+        }
+        pagesList_->item(static_cast<int>(currentPageIndex_))->setIcon(QIcon(pm));
     }
 }
 
 void MainWindow::refreshPagesList() {
     if (!pagesList_) return;
+    auto cachedThumb = [this](size_t idx) -> QPixmap {
+        const auto& p = doc_.pages[idx];
+        QString key = QString::fromStdString(p.id);
+        uint64_t sig = computePageThumbSig(p);
+        auto cit = pageThumbCache_.find(key);
+        if (cit != pageThumbCache_.end() && cit.value().first == sig) {
+            return cit.value().second;
+        }
+        QPixmap pm = renderPageThumbnail(doc_, idx, 64, 48);
+        if (pageThumbCache_.size() > 64) pageThumbCache_.clear();
+        pageThumbCache_.insert(key, qMakePair(sig, pm));
+        return pm;
+    };
+
     bool same = (pagesList_->count() == static_cast<int>(doc_.pages.size()));
     if (same) {
         for (int i = 0; i < pagesList_->count(); ++i) {
@@ -4772,7 +5026,7 @@ void MainWindow::refreshPagesList() {
     }
     if (same) {
         for (int i = 0; i < pagesList_->count(); ++i) {
-            pagesList_->item(i)->setIcon(QIcon(renderPageThumbnail(doc_, static_cast<size_t>(i), 64, 48)));
+            pagesList_->item(i)->setIcon(QIcon(cachedThumb(static_cast<size_t>(i))));
         }
         return;
     }
@@ -4782,8 +5036,7 @@ void MainWindow::refreshPagesList() {
         const auto& p = doc_.pages[i];
         QString label = QString::fromStdString(p.name);
         if (label.size() > 11) label = label.left(10) + "…";
-        auto* item = new QListWidgetItem(
-            QIcon(renderPageThumbnail(doc_, i, 64, 48)), label);
+        auto* item = new QListWidgetItem(QIcon(cachedThumb(i)), label);
         item->setData(Qt::UserRole, QString::fromStdString(p.id));
         item->setToolTip(QString::fromStdString(p.name));
         item->setTextAlignment(Qt::AlignHCenter | Qt::AlignBottom);
@@ -5056,20 +5309,69 @@ void MainWindow::insertImagePath(const QString& path, int64_t xUm, int64_t yUm, 
 }
 
 void MainWindow::duplicateSelectedObject() {
-    auto* obj = findSelectedObject();
-    if (!obj || currentPageIndex_ >= doc_.pages.size()) return;
+    if (currentPageIndex_ >= doc_.pages.size()) return;
+    auto selPtrs = findSelectedObjects();
+    if (selPtrs.empty()) return;
+    std::vector<document::DocObject> srcCopies;
+    srcCopies.reserve(selPtrs.size());
+    std::map<std::string, int> grpCounts;
+    std::map<std::string, int> tblCounts;
+    for (auto* p : selPtrs) {
+        if (p->locked) continue;
+        srcCopies.push_back(*p);
+        std::string gid = parseMetaStrSafe(*p, "groupId");
+        if (!gid.empty()) ++grpCounts[gid];
+        std::string tid = parseMetaStrSafe(*p, "tableId");
+        if (!tid.empty()) ++tblCounts[tid];
+    }
+    if (srcCopies.empty()) return;
+
     auto before = DocumentLayoutSnapshot::capture(doc_);
-    document::DocObject copy = *obj;
-    copy.id += "-copy-" + std::to_string(doc_.pages[currentPageIndex_].objects.size() + 1);
-    copy.name += " Copy";
-    copy.bounds.x += document::mmToUm(6.0);
-    copy.bounds.y += document::mmToUm(6.0);
-    copy.zOrder += 1;
-    std::string newId = copy.id;
-    doc_.pages[currentPageIndex_].objects.push_back(std::move(copy));
-    pushDocMutation("Duplicate Object", before);
+    auto& pageObjs = doc_.pages[currentPageIndex_].objects;
+    std::map<std::string, std::string> grpRemap;
+    std::map<std::string, std::string> tblRemap;
+    QStringList newIds;
+    size_t seq = pageObjs.size() + 1;
+    for (auto& copy : srcCopies) {
+        copy.id += "-copy-" + std::to_string(seq++);
+        copy.name += " Copy";
+        copy.bounds.x += document::mmToUm(6.0);
+        copy.bounds.y += document::mmToUm(6.0);
+        copy.zOrder += 1;
+        std::string gid = parseMetaStrSafe(copy, "groupId");
+        if (!gid.empty()) {
+            if (grpCounts[gid] >= 2) {
+                auto& mapped = grpRemap[gid];
+                if (mapped.empty()) {
+                    mapped = "grp-copy-" + std::to_string(doc_.revision) + "-" + std::to_string(seq);
+                }
+                copy.metadata["groupId"] = mapped;
+            } else {
+                copy.metadata.erase("groupId");
+            }
+        }
+        std::string tid = parseMetaStrSafe(copy, "tableId");
+        if (!tid.empty()) {
+            if (tblCounts[tid] >= 2) {
+                auto& mapped = tblRemap[tid];
+                if (mapped.empty()) {
+                    mapped = "caltbl-copy-" + std::to_string(doc_.revision) + "-" + std::to_string(seq);
+                }
+                copy.metadata["tableId"] = mapped;
+            } else {
+                copy.metadata.erase("tableId");
+            }
+        }
+        newIds.push_back(QString::fromStdString(copy.id));
+        pageObjs.push_back(std::move(copy));
+    }
+    doc_.invalidateApproval();
+    pushDocMutation(newIds.size() > 1 ? "Duplicate Objects" : "Duplicate Object", before);
     refreshCanvas();
-    selectObjectById(QString::fromStdString(newId));
+    if (scene_ && !newIds.isEmpty()) {
+        scene_->selectObjectsByIds(newIds);
+        syncPropertiesPanel(newIds.first());
+    }
 }
 
 void MainWindow::copySelected() {
@@ -5090,22 +5392,60 @@ void MainWindow::cutSelected() {
 
 void MainWindow::pasteClipboard() {
     if (currentPageIndex_ >= doc_.pages.size() || clipboardObjects_.empty()) return;
+    std::map<std::string, int> grpCounts;
+    std::map<std::string, int> tblCounts;
+    for (const auto& c : clipboardObjects_) {
+        std::string gid = parseMetaStrSafe(c, "groupId");
+        if (!gid.empty()) ++grpCounts[gid];
+        std::string tid = parseMetaStrSafe(c, "tableId");
+        if (!tid.empty()) ++tblCounts[tid];
+    }
     auto before = DocumentLayoutSnapshot::capture(doc_);
     auto& objs = doc_.pages[currentPageIndex_].objects;
-    std::string lastId;
+    std::map<std::string, std::string> grpRemap;
+    std::map<std::string, std::string> tblRemap;
+    QStringList newIds;
+    size_t seq = objs.size() + 1;
     for (auto copy : clipboardObjects_) {
-        copy.id += "-p" + std::to_string(objs.size() + 1);
+        copy.id += "-p" + std::to_string(seq++);
         copy.bounds.x += document::mmToUm(6.0);
         copy.bounds.y += document::mmToUm(6.0);
         copy.zOrder += 1;
         copy.locked = false;
-        lastId = copy.id;
+        std::string gid = parseMetaStrSafe(copy, "groupId");
+        if (!gid.empty()) {
+            if (grpCounts[gid] >= 2) {
+                auto& mapped = grpRemap[gid];
+                if (mapped.empty()) {
+                    mapped = "grp-paste-" + std::to_string(doc_.revision) + "-" + std::to_string(seq);
+                }
+                copy.metadata["groupId"] = mapped;
+            } else {
+                copy.metadata.erase("groupId");
+            }
+        }
+        std::string tid = parseMetaStrSafe(copy, "tableId");
+        if (!tid.empty()) {
+            if (tblCounts[tid] >= 2) {
+                auto& mapped = tblRemap[tid];
+                if (mapped.empty()) {
+                    mapped = "caltbl-paste-" + std::to_string(doc_.revision) + "-" + std::to_string(seq);
+                }
+                copy.metadata["tableId"] = mapped;
+            } else {
+                copy.metadata.erase("tableId");
+            }
+        }
+        newIds.push_back(QString::fromStdString(copy.id));
         objs.push_back(std::move(copy));
     }
     doc_.invalidateApproval();
     pushDocMutation("Paste", before);
     refreshCanvas();
-    if (!lastId.empty()) selectObjectById(QString::fromStdString(lastId));
+    if (scene_ && !newIds.isEmpty()) {
+        scene_->selectObjectsByIds(newIds);
+        syncPropertiesPanel(newIds.first());
+    }
 }
 
 void MainWindow::stepFontSize(int deltaPt) {
@@ -5113,23 +5453,31 @@ void MainWindow::stepFontSize(int deltaPt) {
     bool hasPartial = activeTextSubSelection(selOid, selStart, selLen, totalLen, fromPropBox) &&
                       selLen > 0 && selLen < totalLen;
     if (scene_) scene_->commitActiveInlineTextEdit();
-    auto* obj = findSelectedObject();
-    if (!obj) {
+    auto objs = findSelectedObjects();
+    if (objs.empty()) {
         if (scene_ && scene_->activeTool() == canvas::CanvasTool::Text) {
             defaultTextSizePt_ = std::clamp(defaultTextSizePt_ + deltaPt, 6, 144);
             setFontSizeComboText(ctxFontSize_, defaultTextSizePt_);
         }
         return;
     }
-    if (obj->kind == document::ObjectKind::CalendarGrid || obj->kind == document::ObjectKind::Legend) {
-        double curPt = effectiveCalPartSizePt(*obj, activeCalSubPart_);
+    if (objs.size() == 1 &&
+        (objs[0]->kind == document::ObjectKind::CalendarGrid || objs[0]->kind == document::ObjectKind::Legend)) {
+        double curPt = effectiveCalPartSizePt(*objs[0], activeCalSubPart_);
         setActiveCalPartSizePt(std::clamp(std::round(curPt) + deltaPt, 6.0, 96.0));
         return;
     }
-    if (obj->kind != document::ObjectKind::Text && obj->kind != document::ObjectKind::VariableText) return;
-    double curPt = effectiveTextFontSizePt(*obj);
-    if (hasPartial && selOid.toStdString() == obj->id) {
-        auto spans = richtext::parseSpans(parseMetaStrSafe(*obj, "richRuns"));
+    document::DocObject* txtObj = nullptr;
+    for (auto* o : objs) {
+        if (o->kind == document::ObjectKind::Text || o->kind == document::ObjectKind::VariableText) {
+            txtObj = o;
+            break;
+        }
+    }
+    if (!txtObj) return;
+    double curPt = effectiveTextFontSizePt(*txtObj);
+    if (objs.size() == 1 && hasPartial && selOid.toStdString() == txtObj->id) {
+        auto spans = richtext::parseSpans(parseMetaStrSafe(*txtObj, "richRuns"));
         for (const auto& sp : spans) {
             if (selStart >= sp.start && selStart < sp.start + sp.len && sp.sizePt > 0.0) {
                 curPt = sp.sizePt;
@@ -5148,7 +5496,7 @@ void MainWindow::stepFontSize(int deltaPt) {
         }
         return;
     }
-    setActiveTextSizePt(std::clamp(std::round(curPt) + deltaPt, 6.0, 200.0));
+    setActiveTextSizePt(std::clamp(std::round(curPt) + deltaPt, 4.0, 200.0));
 }
 
 void MainWindow::toggleTextBold() {
@@ -5627,7 +5975,7 @@ void MainWindow::selectTool(canvas::CanvasTool tool) {
             view_->setDragMode(QGraphicsView::ScrollHandDrag);
             view_->setCursor(Qt::OpenHandCursor);
         } else if (tool == canvas::CanvasTool::Select) {
-            view_->setDragMode(QGraphicsView::RubberBandDrag);
+            view_->setDragMode(QGraphicsView::NoDrag);
             view_->setCursor(Qt::ArrowCursor);
         } else if (tool == canvas::CanvasTool::Text) {
             view_->setDragMode(QGraphicsView::NoDrag);
@@ -5813,21 +6161,34 @@ void MainWindow::distributeSelected(bool horizontal) {
 }
 
 void MainWindow::reorderSelected(bool toFront) {
-    auto* obj = findSelectedObject();
-    if (!obj || currentPageIndex_ >= doc_.pages.size()) return;
+    if (currentPageIndex_ >= doc_.pages.size()) return;
+    auto sel = findSelectedObjects();
+    std::vector<document::DocObject*> targets;
+    for (auto* p : sel) {
+        if (!p->locked) targets.push_back(p);
+    }
+    if (targets.empty()) return;
     auto& objs = doc_.pages[currentPageIndex_].objects;
+    if (objs.empty()) return;
     int minZ = objs.front().zOrder;
     int maxZ = objs.front().zOrder;
     for (const auto& o : objs) {
         minZ = std::min(minZ, o.zOrder);
         maxZ = std::max(maxZ, o.zOrder);
     }
+    std::stable_sort(targets.begin(), targets.end(),
+                     [](const document::DocObject* a, const document::DocObject* b) {
+                         return a->zOrder < b->zOrder;
+                     });
     auto before = DocumentLayoutSnapshot::capture(doc_);
-    obj->zOrder = toFront ? (maxZ + 1) : (minZ - 1);
+    int cnt = static_cast<int>(targets.size());
+    for (int i = 0; i < cnt; ++i) {
+        targets[static_cast<size_t>(i)]->zOrder = toFront ? (maxZ + 1 + i) : (minZ - cnt + i);
+    }
     doc_.invalidateApproval();
     pushDocMutation(toFront ? "Bring to Front" : "Send to Back", before);
     refreshCanvas();
-    syncPropertiesPanel(QString::fromStdString(obj->id));
+    syncPropertiesPanel(QString::fromStdString(targets.front()->id));
 }
 
 void MainWindow::openNewProjectDialog() {
@@ -5843,8 +6204,17 @@ void MainWindow::openNewProjectDialog() {
     thabanScript_ = bo.tableOptions.thabanScript;
     secondaryWeekdayLocale_ = bo.tableOptions.secondaryWeekdayLocale;
 
+    int totalMonths = std::max(12, bo.calendarPages * std::max(1, bo.tableOptions.monthCount));
     calendar_ = calendar::CalendarService::generate(
-        {dlg.startYear(), dlg.startMonth(), 12}, rules);
+        {dlg.startYear(), dlg.startMonth(), totalMonths}, rules);
+    if (tblThabanPos_) {
+        int ti = tblThabanPos_->findData(static_cast<int>(bo.tableOptions.thabanPlacement));
+        if (ti >= 0) tblThabanPos_->setCurrentIndex(ti);
+    }
+    if (tblHolidayPos_) {
+        int hi = tblHolidayPos_->findData(static_cast<int>(bo.tableOptions.holidayPlacement));
+        if (hi >= 0) tblHolidayPos_->setCurrentIndex(hi);
+    }
     std::string savedHolCsv = doc_.holidayCsv;
     std::string savedHolHash = doc_.holidayDatasetHash;
     std::string savedThCsv = doc_.thabanCsv;
@@ -6760,6 +7130,14 @@ document::CalendarTableOptions MainWindow::currentTableTabOptions() const {
     o.includeIsoWeeks = calIso_ ? calIso_->isChecked() : showIsoWeeks_;
     o.includeAdjacentDates = calShowAdjacent_ ? calShowAdjacent_->isChecked() : showAdjacentDates_;
     o.includeLegend = tblChkLegend_ ? tblChkLegend_->isChecked() : false;
+    o.dateSizeScale = tblDateSize_ ? tblDateSize_->currentData().toDouble() : 1.0;
+    if (o.dateSizeScale <= 0.1) o.dateSizeScale = 1.0;
+    o.thabanPlacement = tblThabanPos_
+                            ? static_cast<document::CellLabelPlacement>(tblThabanPos_->currentData().toInt())
+                            : document::CellLabelPlacement::TopRight;
+    o.holidayPlacement = tblHolidayPos_
+                             ? static_cast<document::CellLabelPlacement>(tblHolidayPos_->currentData().toInt())
+                             : document::CellLabelPlacement::BottomCenter;
     o.numeralScript = numeralScript_;
     o.thabanScript = thabanScript_;
     o.secondaryWeekdayLocale = secondaryWeekdayLocale_;
@@ -6792,6 +7170,18 @@ void MainWindow::openInsertCalendarTableDialog(int64_t xUm, int64_t yUm, int64_t
     numeralScript_ = opts.numeralScript;
     thabanScript_ = opts.thabanScript;
     secondaryWeekdayLocale_ = opts.secondaryWeekdayLocale;
+    if (tblDateSize_) {
+        int di = tblDateSize_->findData(opts.dateSizeScale);
+        if (di >= 0) tblDateSize_->setCurrentIndex(di);
+    }
+    if (tblThabanPos_) {
+        int ti = tblThabanPos_->findData(static_cast<int>(opts.thabanPlacement));
+        if (ti >= 0) tblThabanPos_->setCurrentIndex(ti);
+    }
+    if (tblHolidayPos_) {
+        int hi = tblHolidayPos_->findData(static_cast<int>(opts.holidayPlacement));
+        if (hi >= 0) tblHolidayPos_->setCurrentIndex(hi);
+    }
 
     if (dlg.applyAllPages()) {
         auto before = DocumentLayoutSnapshot::capture(doc_);
@@ -7133,6 +7523,7 @@ bool MainWindow::fitSelectedTextToFrame() {
                 QString::fromStdString(obj->fontFamily), px, isBold, isItalic, tracking);
             if (std::abs(hSc - 1.0) > 0.01) f.setStretch(static_cast<int>(std::lround(hSc * 100.0)));
             QTextDocument td;
+            td.setDocumentMargin(1.0);
             td.setDefaultFont(f);
             td.setPlainText(text);
             td.setTextWidth(innerW);

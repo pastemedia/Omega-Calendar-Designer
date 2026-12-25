@@ -11,6 +11,8 @@
 #include <QList>
 #include <QPixmap>
 #include <QPointF>
+#include <QRectF>
+#include <QSizeF>
 #include <QString>
 #include <QStringList>
 #include <array>
@@ -46,7 +48,7 @@ struct CanvasRenderOptions {
     bool bilingualWeekdays = true;
     bool softProofCmyk = false;
     const color::Fogra39Lut* fograLut = nullptr;
-    double snapMm = 2.0;
+    double snapMm = 0.0;
     localization::NumeralScript numeralScript = localization::NumeralScript::Latin;
     localization::LocaleId thabanScript = localization::LocaleId::MniMtei;
     localization::LocaleId secondaryWeekdayLocale = localization::LocaleId::MniBeng;
@@ -92,6 +94,7 @@ public:
     void setActiveSubPart(const QString& objectId, const QString& subPartKey);
     bool isCropEditing() const { return !cropEditingId_.isEmpty(); }
     void refreshOverlayForViewport();
+    void applyNudgeMm(const QStringList& ids, double dxMm, double dyMm);
     void clearCaches();
     QString findImageSlotAt(const QPointF& scenePos) const;
     void highlightDropTarget(const QString& objectId);
@@ -124,9 +127,11 @@ private:
     double currentViewScale() const;
     QGraphicsItem* findItemById(const QString& id) const;
     void updateSelectionOverlay();
+    void syncSelectionOverlayLive();
     void clearSelectionOverlay();
     void syncHandlesToRect(const QRectF& r);
     void syncOverlayToItem(QGraphicsItem* target);
+    void syncOverlayToSceneRectAndRot(const QRectF& unrotSceneRect, double rotDeg);
     void updateHoverOverlay(const QString& objectId);
     void clearHoverOverlay();
     void enterCropMode(const QString& objectId);
@@ -153,6 +158,12 @@ private:
     QPointF dragStartScene_;
     class QGraphicsRectItem* rubberBand_ = nullptr;
 
+    // Smooth scene-owned marquee selection (replaces laggy QGraphicsView::RubberBandDrag)
+    bool marqueeSelecting_ = false;
+    QPointF marqueeStartScene_;
+    QStringList marqueeBaseIds_;
+    class QGraphicsRectItem* marqueeBox_ = nullptr;
+
     // Hover outline
     class QGraphicsRectItem* hoverBox_ = nullptr;
     QString hoveredObjectId_;
@@ -175,6 +186,11 @@ private:
     HandleId activeHandle_ = HandleId::None;
     QGraphicsItem* resizeTarget_ = nullptr;
     QRectF resizeStartRect_;
+    QSizeF resizeStartLocalSize_;
+    QPointF resizeStartCenterScene_;
+    QRectF resizeCurrentUnrotRect_;
+    QPointF resizeHandleGrabOffsetScene_;
+    QPointF rotateCenterScene_;
     QHash<QString, QRectF> multiResizeStartRects_;
     double resizeStartRotDeg_ = 0.0;
     double currentRotAngleDeg_ = 0.0;
@@ -203,6 +219,10 @@ private:
     QHash<QString, bool> imageHasAsset_;
     QHash<QString, double> objectRotations_;
     QHash<QString, QString> objectGroups_;
+    QHash<QString, QString> objectTextModes_;
+    QHash<QString, double> objectTextPadsMm_;
+    QHash<QString, QString> objectTextVAligns_;
+    QHash<QString, bool> objectIsSubLabel_;
 
     // Smart alignment guides & live geometry HUD
     QVector<class QGraphicsLineItem*> smartGuideLines_;

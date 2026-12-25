@@ -15,6 +15,19 @@ enum class TableGridMode {
     Borderless = 2
 };
 
+enum class CellLabelPlacement : int {
+    TopLeft = 0,
+    TopRight = 1,
+    TopCenter = 2,
+    BottomLeft = 3,
+    BottomRight = 4,
+    BottomCenter = 5,
+    LeftRotatedCCW = 6,   // Left edge, rotated -90 deg (bottom-to-top)
+    LeftRotatedCW = 7,    // Left edge, rotated +90 deg (top-to-bottom)
+    RightRotatedCW = 8,   // Right edge, rotated +90 deg (top-to-bottom)
+    RightRotatedCCW = 9   // Right edge, rotated -90 deg (bottom-to-top)
+};
+
 struct CalendarTableOptions {
     int startMonthIndex = 0; // index into calendar.months
     int monthCount = 1;      // 1..12
@@ -24,7 +37,12 @@ struct CalendarTableOptions {
     RectUm bounds;           // target placement rect; defaults if invalid
     TableGridMode gridMode = TableGridMode::GridBoxes;
 
-    // Data inclusion options (no visual styling parameters)
+    // Cell typography layout (large cell-filling dates + configurable Thaban & Holiday placement)
+    CellLabelPlacement thabanPlacement = CellLabelPlacement::TopRight;
+    CellLabelPlacement holidayPlacement = CellLabelPlacement::BottomCenter;
+    double dateSizeScale = 1.0;
+
+    // Data inclusion options
     bool includeMonthTitle = true;
     bool includeBilingualMonth = true;
     bool includeWeekdayRow = true;
