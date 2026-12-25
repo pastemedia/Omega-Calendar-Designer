@@ -7,6 +7,7 @@
 #include "export/svg_exporter.hpp"
 #include "export/ttf_embedder.hpp"
 #include "localization/locale.hpp"
+#include "localization/mayek_script.hpp"
 #include "preflight/preflight_service.hpp"
 #include "test_harness.hpp"
 
@@ -1431,5 +1432,166 @@ OMEGA_TEST(TABLE_large_cell_filling_dates_and_rotated_placements) {
     double refreshedSpanW = document::umToMm(maxCellX - minCellX);
     CHECK(std::abs(refreshedSpanW - 277.0) < 0.5);
 }
+
+OMEGA_TEST(THABAN_three_way_bidirectional_conversion_and_table_refresh) {
+    // 1. All 6 directions among Meitei Mayek <-> Bengali <-> English
+    CHECK(localization::convertManipuriScript("ꯄꯣꯏꯅꯨ ꯲꯴", localization::LocaleId::MniBeng) == "পোইনু ২৪");
+    CHECK(localization::convertManipuriScript("ꯄꯣꯏꯅꯨ ꯲꯴", localization::LocaleId::En) == "Poinu 24");
+    CHECK(localization::convertManipuriScript("পোইনু ২৪", localization::LocaleId::MniMtei) == "ꯄꯣꯏꯅꯨ ꯲꯴");
+    CHECK(localization::convertManipuriScript("পোইনু ২৪", localization::LocaleId::En) == "Poinu 24");
+    CHECK(localization::convertManipuriScript("Poinu 24", localization::LocaleId::MniMtei) == "ꯄꯣꯏꯅꯨ ꯲꯴");
+    CHECK(localization::convertManipuriScript("Poinu 24", localization::LocaleId::MniBeng) == "পোইনু ২৪");
+
+    // Combined lunar month boundary with Bengali danda '।' <-> '/'
+    CHECK(localization::convertManipuriScript("লমতা ৩০।শজিবু ১", localization::LocaleId::En) == "Lamta 30/Sajibu 1");
+    CHECK(localization::convertManipuriScript("লমতা ৩০।শজিবু ১", localization::LocaleId::MniMtei) == "ꯂꯝꯇꯥ ꯳꯰/ꯁꯖꯤꯕꯨ ꯱");
+    CHECK(localization::convertManipuriScript("Lamta 30/Sajibu 1", localization::LocaleId::MniMtei) == "ꯂꯝꯇꯥ ꯳꯰/ꯁꯖꯤꯕꯨ ꯱");
+    CHECK(localization::convertManipuriScript("Lamta 30/Sajibu 1", localization::LocaleId::MniBeng) == "লমতা ৩০/শজিবু ১");
+
+    // 2. Single-script lunar dataset fallback & 3-way table refresh preserving custom color + updating font & placement
+    auto cal = calendar::CalendarService::generate({2027, 1, 1}, {});
+    calendar::LunarEntry l1;
+    l1.gregorianDate = calendar::CivilDate{2027, 1, 1};
+    l1.displayMtei = "ꯄꯣꯏꯅꯨ ꯲꯴"; // Only Meitei Mayek populated to verify auto conversion fallback too!
+    calendar::LunarEntry l2;
+    l2.gregorianDate = calendar::CivilDate{2027, 1, 15};
+    l2.displayMtei = "ꯋꯥꯛꯆꯤꯡ ꯸";
+    std::vector<calendar::HolidayEntry> emptyHols;
+    std::vector<calendar::LunarEntry> thEntries = {l1, l2};
+    calendar::CalendarService::attachDatasets(cal, emptyHols, "h1", "hh1", thEntries, "t1", "th1");
+
+    document::CalendarTableOptions opts;
+    opts.tableId = "tbl-tri";
+    opts.bounds = {document::mmToUm(10.0), document::mmToUm(120.0), document::mmToUm(277.0), document::mmToUm(260.0)};
+    opts.thabanScript = localization::LocaleId::MniMtei;
+    opts.thabanPlacement = document::CellLabelPlacement::LeftRotatedCCW;
+
+    document::Page page;
+    page.id = "page-jan";
+    page.objects = document::CalendarTableGenerator::generate(cal, opts);
+
+    // Customize user fill color on Thaban layers; ensure refresh preserves color while updating script font & placement
+    for (auto& o : page.objects) {
+        if (o.metadata["calRole"] == "thaban") {
+            o.fill = {document::ColorSpace::RGB, 0, 0, 0, 0, "", 16, 122, 87, 1.0};
+        }
+    }
+
+    // Switch Meitei Mayek -> Bengali AND rotated placement -> TopRight via overrideTableLayout = true
+    opts.overrideTableLayout = true;
+    opts.thabanScript = localization::LocaleId::MniBeng;
+    opts.thabanPlacement = document::CellLabelPlacement::TopRight;
+    int cntBeng = document::CalendarTableGenerator::refreshTablePreserveStyles(page, "tbl-tri", cal, opts);
+    CHECK(cntBeng >= 50);
+
+    bool foundBengCell = false, foundBengHdr = false;
+    for (const auto& o : page.objects) {
+        const std::string& role = o.metadata.at("calRole");
+        if (role == "thaban" && o.metadata.at("isoDate") == "2027-01-01") {
+            CHECK(o.text == "পোইনু ২৪");
+            CHECK(o.fontFamily == "Noto Sans Bengali");
+            CHECK(o.fill.r == 16 && o.fill.g == 122 && o.fill.b == 87);
+            CHECK(o.metadata.find("rotationDeg") == o.metadata.end());
+            CHECK(o.metadata.at("textAlign") == "right");
+            foundBengCell = true;
+        } else if (role == "subMonth") {
+            CHECK(o.text.find("পোইনু / ৱাকচিং") != std::string::npos);
+            CHECK(o.fontFamily == "Noto Sans Bengali");
+            foundBengHdr = true;
+        }
+    }
+    CHECK(foundBengCell);
+    CHECK(foundBengHdr);
+
+    // Switch Bengali -> English AND scale dates down to Compact (0.55)
+    opts.thabanScript = localization::LocaleId::En;
+    opts.dateSizeScale = 0.55;
+    document::CalendarTableGenerator::refreshTablePreserveStyles(page, "tbl-tri", cal, opts);
+
+    bool foundEnCell = false, foundEnHdr = false, foundScaledDate = false;
+    for (const auto& o : page.objects) {
+        const std::string& role = o.metadata.at("calRole");
+        if (role == "thaban" && o.metadata.at("isoDate") == "2027-01-01") {
+            CHECK(o.text == "Poinu 24");
+            CHECK(o.fontFamily == "Noto Sans");
+            CHECK(o.fill.r == 16 && o.fill.g == 122 && o.fill.b == 87);
+            foundEnCell = true;
+        } else if (role == "subMonth") {
+            CHECK(o.text == "Poinu / Wakching");
+            CHECK(o.fontFamily == "Noto Sans");
+            foundEnHdr = true;
+        } else if (role == "dateNum" && o.metadata.at("isoDate") == "2027-01-01") {
+            double pt = std::stod(o.metadata.at("fontSizePt"));
+            CHECK(pt > 20.0 && pt < 40.0); // ~30 pt instead of ~55 pt
+            foundScaledDate = true;
+        }
+    }
+    CHECK(foundEnCell);
+    CHECK(foundEnHdr);
+    CHECK(foundScaledDate);
+}
+
+OMEGA_TEST(NEW_PROJECT_and_INSERT_TABLE_thaban_and_holiday_all_layouts_and_csv_formats) {
+    // 1. Verify New Project (1-page Annual Poster, 2-page 6-up, 6-page 2-up, and 12-page) ALL insert Thaban & Holidays
+    std::string holCsv = readFixture("resources/datasets/manipur_holiday_list_2027.csv");
+    std::string thCsv = readFixture("resources/datasets/manipur_thaban_list_2027.csv");
+    CHECK(!holCsv.empty() && !thCsv.empty());
+    auto holRep = datasets::DatasetService::previewImport(holCsv, {}, datasets::DatasetKind::Holiday, 2027, "hol.csv");
+    auto thRep = datasets::DatasetService::previewImport(thCsv, {}, datasets::DatasetKind::Thaban, 2027, "th.csv");
+    CHECK(holRep.holidays.size() == 65);
+    CHECK(thRep.thaban.size() == 365);
+
+    auto cal = calendar::CalendarService::generate({2027, 1, 12}, {});
+    calendar::CalendarService::attachDatasets(cal, holRep.holidays, "h", holRep.sha256, thRep.thaban, "t", thRep.sha256);
+
+    for (int calPages : {1, 2, 3, 4, 6, 12}) {
+        document::BlankDocumentOptions bo;
+        bo.calendarPages = calPages;
+        bo.autoInsertTables = true;
+        bo.trimWidthMm = (calPages == 1) ? 457.0 : 297.0;
+        bo.trimHeightMm = (calPages == 1) ? 584.0 : 420.0;
+        bo.tableOptions.includeHolidays = true;
+        bo.tableOptions.includeThaban = true;
+        auto doc = document::CalendarTableGenerator::createBlankDocument(bo, cal);
+        CHECK(static_cast<int>(doc.pages.size()) == calPages);
+
+        int totalThaban = 0;
+        int totalHolidays = 0;
+        for (const auto& p : doc.pages) {
+            int pageTh = 0;
+            for (const auto& o : p.objects) {
+                auto itR = o.metadata.find("calRole");
+                if (itR == o.metadata.end()) continue;
+                if (itR->second == "thaban") { ++totalThaban; ++pageTh; }
+                else if (itR->second == "holidayText") ++totalHolidays;
+            }
+            CHECK(pageTh >= 28); // Every page has Thaban entries
+        }
+        CHECK(totalThaban == 365);
+        CHECK(totalHolidays >= 50); // All distinct holiday dates across 12 months rendered
+    }
+
+    // 2. Verify flexible Excel CSV formats (DD/MM/YYYY, DD-Jan-2028, case-insensitive headers, 2-column CSVs)
+    std::string excelHolCsv = "DATE,Holiday Name\n"
+                              "26/01/2028,Republic Day 2028\n"
+                              "15-Aug-2028,Independence Day 2028\n";
+    auto excelHolRep = datasets::DatasetService::previewImport(
+        excelHolCsv, {}, datasets::DatasetKind::Holiday, 2028, "excel_hol.csv");
+    CHECK(!excelHolRep.hasErrors());
+    CHECK(excelHolRep.holidays.size() == 2);
+    CHECK(excelHolRep.holidays[0].date.toIsoString() == "2028-01-26");
+    CHECK(excelHolRep.holidays[1].date.toIsoString() == "2028-08-15");
+
+    std::string twoColThabanCsv = "Date,Lunar Label\n"
+                                  "01/01/2028,Wakching 3\n"
+                                  "26/01/2028,Wakching 28\n";
+    auto excelThRep = datasets::DatasetService::previewImport(
+        twoColThabanCsv, {}, datasets::DatasetKind::Thaban, 2028, "excel_th.csv");
+    CHECK(!excelThRep.hasErrors());
+    CHECK(excelThRep.thaban.size() == 2);
+    CHECK(excelThRep.thaban[0].rawLabel == "Wakching 3");
+}
+
+
 
 

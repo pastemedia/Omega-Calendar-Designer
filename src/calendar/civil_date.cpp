@@ -105,8 +105,8 @@ CalendarModel CalendarService::generate(const DateRange& range, const WeekRules&
     if (range.startMonth < 1 || range.startMonth > 12) {
         throw std::invalid_argument("startMonth must be in 1..12");
     }
-    if (range.monthCount < 1 || range.monthCount > 36) {
-        throw std::invalid_argument("monthCount must be in 1..36");
+    if (range.monthCount < 1 || range.monthCount > 240) {
+        throw std::invalid_argument("monthCount must be in 1..240");
     }
 
     CalendarModel model;

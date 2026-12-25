@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.24)
 
 project(OmegaCalendarStudio
-    VERSION 2.1.0
+    VERSION 2.2.0
     DESCRIPTION "Offline-first desktop calendar designer and print production studio"
     LANGUAGES CXX
 )
@@ -104,6 +104,7 @@ if(OMEGA_BUILD_GUI)
         src/canvas/rulers.cpp
         src/export/pdf_exporter.cpp
         src/typography/text_shaper.cpp
+        resources/omega_resources.qrc
     )
     target_link_libraries(omega-calendar-studio PRIVATE
         omega_core

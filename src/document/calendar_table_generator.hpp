@@ -63,6 +63,8 @@ struct CalendarTableOptions {
 
     std::string tableId;
     int baseZOrder = 10;
+    bool overrideTableLayout = false;
+    bool overrideMonthGrid = false;
 };
 
 struct BlankDocumentOptions {

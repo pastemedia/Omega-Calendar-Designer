@@ -112,36 +112,125 @@ bool isValidHexColor(std::string_view s) {
     return true;
 }
 
+std::string normalizeHeaderKey(std::string_view sv) {
+    std::string t = trim(sv);
+    std::string out;
+    out.reserve(t.size());
+    bool lastSep = false;
+    for (unsigned char c : t) {
+        if (c == ' ' || c == '-' || c == '_' || c == '.' || c == '/') {
+            if (!out.empty() && !lastSep) {
+                out.push_back('_');
+                lastSep = true;
+            }
+        } else {
+            out.push_back(static_cast<char>(std::tolower(c)));
+            lastSep = false;
+        }
+    }
+    if (!out.empty() && out.back() == '_') out.pop_back();
+    return out;
+}
+
+int parseMonthNameAbbrev(std::string_view tok) {
+    static constexpr const char* kMonths[12] = {
+        "jan", "feb", "mar", "apr", "may", "jun",
+        "jul", "aug", "sep", "oct", "nov", "dec"
+    };
+    if (tok.size() < 3) return 0;
+    char low[3] = {
+        static_cast<char>(std::tolower(static_cast<unsigned char>(tok[0]))),
+        static_cast<char>(std::tolower(static_cast<unsigned char>(tok[1]))),
+        static_cast<char>(std::tolower(static_cast<unsigned char>(tok[2])))
+    };
+    for (int i = 0; i < 12; ++i) {
+        if (low[0] == kMonths[i][0] && low[1] == kMonths[i][1] && low[2] == kMonths[i][2]) {
+            return i + 1;
+        }
+    }
+    return 0;
+}
+
 std::optional<calendar::CivilDate> parseDateWithFormat(std::string_view s, DateFormat fmt) {
     std::string t = trim(s);
+    if (t.empty()) return std::nullopt;
     if (fmt == DateFormat::IsoYmd) {
-        return calendar::CivilDate::parseIso(t);
+        if (auto iso = calendar::CivilDate::parseIso(t)) return iso;
     }
-    // Explicit DD/MM/YYYY or MM/DD/YYYY (never guessed)
-    if (t.size() != 10 || t[2] != '/' || t[5] != '/') return std::nullopt;
-    auto parseInt = [&](size_t pos, size_t len) -> std::optional<int> {
+
+    // Split on '-', '/', or '.' into 3 tokens
+    std::vector<std::string> parts;
+    std::string cur;
+    for (char c : t) {
+        if (c == '-' || c == '/' || c == '.' || c == ' ') {
+            if (!cur.empty()) {
+                parts.push_back(cur);
+                cur.clear();
+            }
+        } else {
+            cur.push_back(c);
+        }
+    }
+    if (!cur.empty()) parts.push_back(cur);
+    if (parts.size() != 3) return std::nullopt;
+
+    auto toPositiveInt = [](const std::string& p) -> std::optional<int> {
+        if (p.empty() || p.size() > 4) return std::nullopt;
         int val = 0;
-        for (size_t i = 0; i < len; ++i) {
-            char c = t[pos + i];
+        for (char c : p) {
             if (c < '0' || c > '9') return std::nullopt;
             val = val * 10 + (c - '0');
         }
         return val;
     };
-    auto p1 = parseInt(0, 2);
-    auto p2 = parseInt(3, 2);
-    auto y = parseInt(6, 4);
-    if (!p1 || !p2 || !y) return std::nullopt;
-    calendar::CivilDate d;
-    d.year = *y;
-    if (fmt == DateFormat::ExplicitDmy) {
-        d.day = *p1;
-        d.month = *p2;
-    } else {
-        d.month = *p1;
-        d.day = *p2;
+
+    // Case 1: 4-digit year first (YYYY-M-D or YYYY/MM/DD or YYYY-Jan-01)
+    if (parts[0].size() == 4) {
+        auto y = toPositiveInt(parts[0]);
+        auto m = toPositiveInt(parts[1]);
+        if (!m) {
+            int mn = parseMonthNameAbbrev(parts[1]);
+            if (mn > 0) m = mn;
+        }
+        auto d = toPositiveInt(parts[2]);
+        if (!y || !m || !d) return std::nullopt;
+        calendar::CivilDate dt{*y, *m, *d};
+        return calendar::isValidCivilDate(dt) ? std::optional<calendar::CivilDate>(dt) : std::nullopt;
     }
-    return calendar::isValidCivilDate(d) ? std::optional<calendar::CivilDate>(d) : std::nullopt;
+
+    // Case 2: 4-digit year last (DD/MM/YYYY, DD-MM-YYYY, DD-Jan-2027, or explicit MM/DD/YYYY)
+    if (parts[2].size() == 4) {
+        auto y = toPositiveInt(parts[2]);
+        if (!y) return std::nullopt;
+        int namedMonth = parseMonthNameAbbrev(parts[1]);
+        if (namedMonth > 0) {
+            auto d = toPositiveInt(parts[0]);
+            if (!d) return std::nullopt;
+            calendar::CivilDate dt{*y, namedMonth, *d};
+            return calendar::isValidCivilDate(dt) ? std::optional<calendar::CivilDate>(dt) : std::nullopt;
+        }
+        auto p1 = toPositiveInt(parts[0]);
+        auto p2 = toPositiveInt(parts[1]);
+        if (!p1 || !p2) return std::nullopt;
+        calendar::CivilDate dt;
+        dt.year = *y;
+        if (fmt == DateFormat::ExplicitMdy) {
+            dt.month = *p1;
+            dt.day = *p2;
+        } else {
+            // Default to DD/MM/YYYY (standard Indian & international format); fall back to MM/DD if p2 > 12
+            if (*p2 <= 12) {
+                dt.day = *p1;
+                dt.month = *p2;
+            } else {
+                dt.month = *p1;
+                dt.day = *p2;
+            }
+        }
+        return calendar::isValidCivilDate(dt) ? std::optional<calendar::CivilDate>(dt) : std::nullopt;
+    }
+
+    return std::nullopt;
 }
 
 std::string serializeColumnMap(const ColumnMap& m) {
@@ -267,22 +356,30 @@ ImportReport DatasetService::previewImport(
     }
 
     std::map<std::string, size_t> headerIdx;
+    std::map<std::string, size_t> normHeaderIdx;
     for (size_t i = 0; i < parsed.headers.size(); ++i) {
-        headerIdx[trim(parsed.headers[i])] = i;
+        std::string exact = trim(parsed.headers[i]);
+        headerIdx[exact] = i;
+        std::string norm = normalizeHeaderKey(exact);
+        if (!norm.empty() && normHeaderIdx.find(norm) == normHeaderIdx.end()) {
+            normHeaderIdx[norm] = i;
+        }
     }
 
     auto resolveCol = [&](const std::string& canonical) -> std::optional<size_t> {
         if (auto it = mapping.canonicalToSource.find(canonical); it != mapping.canonicalToSource.end()) {
             if (auto hi = headerIdx.find(it->second); hi != headerIdx.end()) return hi->second;
+            if (auto ni = normHeaderIdx.find(normalizeHeaderKey(it->second)); ni != normHeaderIdx.end()) return ni->second;
         }
         if (auto hi = headerIdx.find(canonical); hi != headerIdx.end()) return hi->second;
+        if (auto ni = normHeaderIdx.find(normalizeHeaderKey(canonical)); ni != normHeaderIdx.end()) return ni->second;
         return std::nullopt;
     };
 
     auto getField = [&](const CsvRow& row, const std::string& canonical) -> std::string {
         auto idx = resolveCol(canonical);
         if (!idx || *idx >= row.fields.size()) return "";
-        return row.fields[*idx];
+        return trim(row.fields[*idx]);
     };
 
     auto resolveColAny = [&](std::initializer_list<const char*> candidates) -> std::optional<size_t> {
@@ -295,17 +392,33 @@ ImportReport DatasetService::previewImport(
     auto getFieldAny = [&](const CsvRow& row, std::initializer_list<const char*> candidates) -> std::string {
         auto idx = resolveColAny(candidates);
         if (!idx || *idx >= row.fields.size()) return "";
-        return row.fields[*idx];
+        return trim(row.fields[*idx]);
+    };
+
+    auto isBlankCsvRow = [](const CsvRow& row) -> bool {
+        for (const auto& f : row.fields) {
+            if (!trim(f).empty()) return false;
+        }
+        return true;
     };
 
     if (kind == DatasetKind::Holiday) {
-        if (!resolveColAny({"date", "Date"})) {
+        auto dateCol = resolveColAny({"date", "Date", "gregorian_date", "cal_date", "day_date"});
+        if (!dateCol && parsed.headers.size() >= 2 && parseDateWithFormat(parsed.headers[0], mapping.dateFormat).has_value() == false) {
+            // Check if first row's column 0 parses as a valid date
+            if (!parsed.rows.empty() && !parsed.rows[0].fields.empty() &&
+                parseDateWithFormat(parsed.rows[0].fields[0], mapping.dateFormat).has_value()) {
+                dateCol = size_t(0);
+            }
+        }
+        if (!dateCol) {
             report.findings.push_back({1, Severity::Error, "MISSING_COL", "Missing required 'date' / 'Date' column"});
             return report;
         }
         std::set<std::string> seenExact;
         for (const auto& row : parsed.rows) {
-            std::string dateStr = getFieldAny(row, {"date", "Date"});
+            if (isBlankCsvRow(row)) continue;
+            std::string dateStr = (*dateCol < row.fields.size()) ? trim(row.fields[*dateCol]) : "";
             auto dt = parseDateWithFormat(dateStr, mapping.dateFormat);
             if (!dt) {
                 report.findings.push_back({row.lineNumber, Severity::Error, "INVALID_DATE",
@@ -314,15 +427,20 @@ ImportReport DatasetService::previewImport(
             }
             calendar::HolidayEntry e;
             e.date = *dt;
-            e.nameEn = getFieldAny(row, {"name_en", "Holiday_Name", "holiday_name", "name"});
-            e.nameMniMtei = getFieldAny(row, {"name_mni_mtei", "Thaban_Meitei_Mayek"});
-            e.nameMniBeng = getFieldAny(row, {"name_mni_beng", "Thaban_Bengali"});
-            e.nameHi = getFieldAny(row, {"name_hi", "name_hindi"});
-            e.category = getFieldAny(row, {"category", "Category"});
+            e.nameEn = getFieldAny(row, {"name_en", "Holiday_Name", "holiday_name", "holiday", "name",
+                                         "event", "event_name", "title", "occasion", "festival", "observance"});
+            e.nameMniMtei = getFieldAny(row, {"name_mni_mtei", "holiday_meitei_mayek", "meitei_mayek", "mayek", "Thaban_Meitei_Mayek"});
+            e.nameMniBeng = getFieldAny(row, {"name_mni_beng", "holiday_bengali", "bengali", "bangla", "Thaban_Bengali"});
+            e.nameHi = getFieldAny(row, {"name_hi", "name_hindi", "hindi"});
+            if (e.nameEn.empty() && e.nameMniMtei.empty() && e.nameMniBeng.empty() && e.nameHi.empty() &&
+                parsed.headers.size() == 2 && row.fields.size() >= 2 && *dateCol == 0) {
+                e.nameEn = trim(row.fields[1]);
+            }
+            e.category = getFieldAny(row, {"category", "Category", "type"});
             e.color = trim(getFieldAny(row, {"color", "Color"}));
             e.region = getFieldAny(row, {"region", "Region"});
             if (e.region.empty() && !report.source.empty()) e.region = "Manipur";
-            e.source = getFieldAny(row, {"source", "Source", "Notes"});
+            e.source = getFieldAny(row, {"source", "Source", "Notes", "notes"});
             e.eventId = getFieldAny(row, {"event_id", "eventId"});
             e.rowNumber = row.lineNumber;
             std::string prio = trim(getFieldAny(row, {"priority", "Priority"}));
@@ -363,7 +481,13 @@ ImportReport DatasetService::previewImport(
             report.holidays.push_back(std::move(e));
         }
     } else {
-        if (!resolveColAny({"gregorian_date", "Date", "date"})) {
+        auto dateCol = resolveColAny({"gregorian_date", "Date", "date", "cal_date", "day_date"});
+        if (!dateCol && parsed.headers.size() >= 2 &&
+            !parsed.rows.empty() && !parsed.rows[0].fields.empty() &&
+            parseDateWithFormat(parsed.rows[0].fields[0], mapping.dateFormat).has_value()) {
+            dateCol = size_t(0);
+        }
+        if (!dateCol) {
             report.findings.push_back({1, Severity::Error, "MISSING_COL",
                                        "Missing required 'gregorian_date' / 'Date' column"});
             return report;
@@ -371,7 +495,8 @@ ImportReport DatasetService::previewImport(
         std::set<std::string> seenExact;
         std::map<calendar::CivilDate, int> dateOrderCounter;
         for (const auto& row : parsed.rows) {
-            std::string dateStr = getFieldAny(row, {"gregorian_date", "Date", "date"});
+            if (isBlankCsvRow(row)) continue;
+            std::string dateStr = (*dateCol < row.fields.size()) ? trim(row.fields[*dateCol]) : "";
             auto dt = parseDateWithFormat(dateStr, mapping.dateFormat);
             if (!dt) {
                 report.findings.push_back({row.lineNumber, Severity::Error, "INVALID_DATE",
@@ -380,15 +505,19 @@ ImportReport DatasetService::previewImport(
             }
             calendar::LunarEntry e;
             e.gregorianDate = *dt;
-            e.lunarMonthId = getFieldAny(row, {"lunar_month_id"});
+            e.lunarMonthId = getFieldAny(row, {"lunar_month_id", "lunar_month", "thaban_month"});
             e.lunarMonthMtei = getFieldAny(row, {"lunar_month_mtei"});
             e.lunarMonthBeng = getFieldAny(row, {"lunar_month_beng"});
-            e.lunarDay = getFieldAny(row, {"lunar_day"});
+            e.lunarDay = getFieldAny(row, {"lunar_day", "thaban_day", "tithi_day"});
             e.phase = getFieldAny(row, {"phase", "Lunar_Event", "lunar_event"});
-            e.displayMtei = getFieldAny(row, {"display_mtei", "Thaban_Meitei_Mayek"});
-            e.displayBeng = getFieldAny(row, {"display_beng", "Thaban_Bengali"});
-            e.rawLabel = getFieldAny(row, {"raw_label", "Thaban_English", "thaban"});
-            e.remarks = getFieldAny(row, {"remarks", "Calendar_Observance", "calendar_observance"});
+            e.displayMtei = getFieldAny(row, {"display_mtei", "Thaban_Meitei_Mayek", "meitei_mayek", "mayek", "mtei"});
+            e.displayBeng = getFieldAny(row, {"display_beng", "Thaban_Bengali", "bengali", "bangla", "beng"});
+            e.rawLabel = getFieldAny(row, {"raw_label", "Thaban_English", "thaban", "english", "lunar_date", "tithi", "label"});
+            if (e.rawLabel.empty() && e.displayMtei.empty() && e.displayBeng.empty() &&
+                parsed.headers.size() == 2 && row.fields.size() >= 2 && *dateCol == 0) {
+                e.rawLabel = trim(row.fields[1]);
+            }
+            e.remarks = getFieldAny(row, {"remarks", "Calendar_Observance", "calendar_observance", "notes"});
             e.source = getFieldAny(row, {"source", "Source"});
             e.rowNumber = row.lineNumber;
 

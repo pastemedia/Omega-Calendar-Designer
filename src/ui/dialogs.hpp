@@ -19,6 +19,7 @@ class QDoubleSpinBox;
 class QLabel;
 class QLineEdit;
 class QListWidget;
+class QPushButton;
 class QSpinBox;
 class QTableWidget;
 
@@ -27,7 +28,11 @@ namespace omega::ui {
 class NewProjectDialog : public QDialog {
     Q_OBJECT
 public:
-    explicit NewProjectDialog(QWidget* parent = nullptr);
+    explicit NewProjectDialog(
+        QWidget* parent = nullptr,
+        size_t activeHolidayCount = 0,
+        size_t activeThabanCount = 0
+    );
 
     document::BlankDocumentOptions blankDocumentOptions() const;
     int startYear() const;
@@ -35,6 +40,13 @@ public:
     calendar::WeekStart weekStart() const;
     bool fixedSixRows() const;
     bool compactFiveRowWrap() const;
+
+    bool loadHolidayCsvBytes(const std::string& csvBytes, const QString& sourceName, QString* errOut = nullptr);
+    bool loadThabanCsvBytes(const std::string& csvBytes, const QString& sourceName, QString* errOut = nullptr);
+    bool hasCustomHolidayCsv() const { return hasCustomHolidays_; }
+    const datasets::ImportReport& customHolidayReport() const { return customHolidayRep_; }
+    bool hasCustomThabanCsv() const { return hasCustomThaban_; }
+    const datasets::ImportReport& customThabanReport() const { return customThabanRep_; }
 
     // Compatibility getters
     QString selectedTemplateId() const;
@@ -46,6 +58,17 @@ public:
     localization::NumeralScript numeralScript() const;
 
 private:
+    void browseHolidayCsv();
+    void browseThabanCsv();
+    void refreshDatasetStatus();
+
+    size_t activeHolCount_ = 0;
+    size_t activeThabanCount_ = 0;
+    bool hasCustomHolidays_ = false;
+    bool hasCustomThaban_ = false;
+    datasets::ImportReport customHolidayRep_;
+    datasets::ImportReport customThabanRep_;
+
     QListWidget* presetList_ = nullptr;
     QDoubleSpinBox* widthMmSpin_ = nullptr;
     QDoubleSpinBox* heightMmSpin_ = nullptr;
@@ -65,6 +88,12 @@ private:
     QComboBox* gridModeCombo_ = nullptr;
     QComboBox* thabanPosCombo_ = nullptr;
     QComboBox* holidayPosCombo_ = nullptr;
+    QCheckBox* chkHolidays_ = nullptr;
+    QCheckBox* chkThaban_ = nullptr;
+    QCheckBox* chkLegend_ = nullptr;
+    QPushButton* holCsvBtn_ = nullptr;
+    QPushButton* thabanCsvBtn_ = nullptr;
+    QLabel* datasetStatusLbl_ = nullptr;
     QLabel* pageSummaryLabel_ = nullptr;
 };
 
@@ -221,7 +250,9 @@ public:
         int defaultYear = 2027,
         int defaultStartMonth = 1,
         int defaultMonthCount = 1,
-        QWidget* parent = nullptr
+        QWidget* parent = nullptr,
+        size_t activeHolidayCount = 0,
+        size_t activeThabanCount = 0
     );
 
     document::CalendarTableOptions tableOptions() const;
@@ -232,7 +263,25 @@ public:
     bool compactFiveRowWrap() const;
     bool applyAllPages() const;
 
+    bool loadHolidayCsvBytes(const std::string& csvBytes, const QString& sourceName, QString* errOut = nullptr);
+    bool loadThabanCsvBytes(const std::string& csvBytes, const QString& sourceName, QString* errOut = nullptr);
+    bool hasCustomHolidayCsv() const { return hasCustomHolidays_; }
+    const datasets::ImportReport& customHolidayReport() const { return customHolidayRep_; }
+    bool hasCustomThabanCsv() const { return hasCustomThaban_; }
+    const datasets::ImportReport& customThabanReport() const { return customThabanRep_; }
+
 private:
+    void browseHolidayCsv();
+    void browseThabanCsv();
+    void refreshDatasetStatus();
+
+    size_t activeHolCount_ = 0;
+    size_t activeThabanCount_ = 0;
+    bool hasCustomHolidays_ = false;
+    bool hasCustomThaban_ = false;
+    datasets::ImportReport customHolidayRep_;
+    datasets::ImportReport customThabanRep_;
+
     QSpinBox* yearSpin_ = nullptr;
     QSpinBox* startMonthSpin_ = nullptr;
     QComboBox* monthCountCombo_ = nullptr;
@@ -258,6 +307,9 @@ private:
     QCheckBox* chkIsoWeeks_ = nullptr;
     QCheckBox* chkAdjacentDates_ = nullptr;
     QCheckBox* chkLegend_ = nullptr;
+    QPushButton* holCsvBtn_ = nullptr;
+    QPushButton* thabanCsvBtn_ = nullptr;
+    QLabel* datasetStatusLbl_ = nullptr;
 };
 
 } // namespace omega::ui

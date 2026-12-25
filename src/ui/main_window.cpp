@@ -771,6 +771,7 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
     setupToolRail();
     setupOptionsBar();
     setupDocks();
+    syncCalendarDataTabControls();
     refreshPagesList();
     refreshCanvas();
     syncPropertiesPanel("");
@@ -857,16 +858,36 @@ void MainWindow::setupMenus() {
     typeMenu->addAction("Redefine Linked Style Across Document", this, &MainWindow::redefineSelectedTextStyle);
     typeMenu->addSeparator();
     auto* scriptMenu = typeMenu->addMenu("Script Converter (MayekScript)");
-    scriptMenu->addAction("Convert Selected: Bengali → Meitei Mayek", this, [this]() { convertSelectedTextScript("mayek"); });
-    scriptMenu->addAction("Convert Selected: Meitei Mayek → বাংলা", this, [this]() { convertSelectedTextScript("bengali"); });
-    scriptMenu->addAction("Convert Selected: Latin → Meitei Mayek", this, [this]() { convertSelectedTextScript("latin"); });
+    scriptMenu->addAction("Convert Selected → Meitei Mayek", this, [this]() { convertSelectedTextScript("mayek"); });
+    scriptMenu->addAction("Convert Selected → বাংলা (Bengali)", this, [this]() { convertSelectedTextScript("bengali"); });
+    scriptMenu->addAction("Convert Selected → English (Latin)", this, [this]() { convertSelectedTextScript("english"); });
     scriptMenu->addAction("Swap Scripts in Selected (বাংলা ↔ Mayek)", this, [this]() { convertSelectedTextScript("swap"); });
     scriptMenu->addSeparator();
-    scriptMenu->addAction("Swap All Text on Page (বাংলা ↔ Mayek)", this, &MainWindow::convertAllPageTextScripts);
+    scriptMenu->addAction("Convert All Thaban (All Pages) → Meitei Mayek", this, [this]() {
+        convertAllThabanScript(localization::LocaleId::MniMtei);
+    });
+    scriptMenu->addAction("Convert All Thaban (All Pages) → বাংলা (Bengali)", this, [this]() {
+        convertAllThabanScript(localization::LocaleId::MniBeng);
+    });
+    scriptMenu->addAction("Convert All Thaban (All Pages) → English", this, [this]() {
+        convertAllThabanScript(localization::LocaleId::En);
+    });
+    scriptMenu->addSeparator();
+    scriptMenu->addAction("Swap All Text on Current Page (বাংলা ↔ Mayek)", this, &MainWindow::convertAllPageTextScripts);
 
     auto* dataMenu = menuBar()->addMenu("&Data");
     dataMenu->addAction("Holiday CSV Manager…", this, [this]() { openDatasetManager(datasets::DatasetKind::Holiday); });
     dataMenu->addAction("Manipuri Thaban CSV Manager…", this, [this]() { openDatasetManager(datasets::DatasetKind::Thaban); });
+    auto* thabanConvMenu = dataMenu->addMenu("Convert All Thaban Script (All Pages)");
+    thabanConvMenu->addAction("Meitei Mayek (ꯄꯣꯏꯅꯨ)", this, [this]() {
+        convertAllThabanScript(localization::LocaleId::MniMtei);
+    });
+    thabanConvMenu->addAction("বাংলা Bengali (পোইনু)", this, [this]() {
+        convertAllThabanScript(localization::LocaleId::MniBeng);
+    });
+    thabanConvMenu->addAction("English (Poinu)", this, [this]() {
+        convertAllThabanScript(localization::LocaleId::En);
+    });
     dataMenu->addAction("Language & Numerals Manager…", this, &MainWindow::openLanguageDialog);
     dataMenu->addAction("Bulk Client Branding…", this, &MainWindow::openBatchDialog);
 
@@ -2185,9 +2206,9 @@ void MainWindow::setupDocks() {
         connect(b, &QToolButton::clicked, this, [this, mode]() { convertSelectedTextScript(mode); });
         return b;
     };
-    scriptRow->addWidget(makeScriptBtn("→ Mayek", "mayek", "Convert Bengali-script Manipuri to Meitei Mayek"));
-    scriptRow->addWidget(makeScriptBtn("→ বাংলা", "bengali", "Convert Meitei Mayek to Bengali script"));
-    scriptRow->addWidget(makeScriptBtn("Lat→M", "latin", "Transliterate Romanized Manipuri to Meitei Mayek"));
+    scriptRow->addWidget(makeScriptBtn("→ Mayek", "mayek", "Convert Bengali or English Manipuri text to Meitei Mayek"));
+    scriptRow->addWidget(makeScriptBtn("→ বাংলা", "bengali", "Convert Meitei Mayek or English Manipuri text to Bengali"));
+    scriptRow->addWidget(makeScriptBtn("→ Eng", "english", "Convert Meitei Mayek or Bengali Manipuri text to English"));
     scriptRow->addWidget(makeScriptBtn("Swap", "swap", "Swap Bengali ↔ Meitei Mayek in one pass"));
 
     auto makeCompactSpin = [&](double minV, double maxV, const QString& sfx) {
@@ -3107,24 +3128,55 @@ void MainWindow::setupDocks() {
     calLay->setSpacing(6);
 
     auto* dataNote = new QLabel(
-        "Generates independent Text & Shape layers. Style fonts, colors, strokes & layout freely in Properties.",
+        "Live Document Data — Any change below updates all calendar pages while preserving your custom layer colors & fonts.",
         calWidget);
     dataNote->setWordWrap(true);
     dataNote->setStyleSheet("color: #60a5fa; font-size: 10px; background: rgba(59,130,246,0.09); border: 1px solid rgba(96,165,250,0.25); border-radius: 5px; padding: 5px;");
     calLay->addWidget(dataNote);
 
-    auto* srcBox = new QGroupBox("DATE & DATASET SOURCE", calWidget);
+    auto* srcBox = new QGroupBox("DATE && DATASET SOURCE (ALL PAGES)", calWidget);
     auto* cForm = new QFormLayout(srcBox);
     cForm->setContentsMargins(6, 8, 6, 6);
     cForm->setSpacing(4);
     calYear_ = new QSpinBox(srcBox); calYear_->setRange(1900, 2199); calYear_->setValue(2027);
+    calYear_->setKeyboardTracking(false);
     calStartMonth_ = new QSpinBox(srcBox); calStartMonth_->setRange(1, 12); calStartMonth_->setValue(1);
+    calStartMonth_->setKeyboardTracking(false);
     calCount_ = new QSpinBox(srcBox); calCount_->setRange(1, 24); calCount_->setValue(12);
+    calCount_->setKeyboardTracking(false);
     calWeekStart_ = new QComboBox(srcBox); calWeekStart_->addItems({"Sunday", "Monday"});
     calNumeral_ = new QComboBox(srcBox);
     calNumeral_->addItems({"Latin (0-9)", "Meitei Mayek", "Bengali", "Devanagari"});
     calThabanScript_ = new QComboBox(srcBox);
     calThabanScript_->addItems({"Meitei Mayek (ꯄꯣꯏꯅꯨ)", "Bengali (পোইনু)", "English (Poinu)"});
+
+    auto* thabanQuickRow = new QHBoxLayout();
+    thabanQuickRow->setSpacing(3);
+    auto makeThabanQuickBtn = [&](const QString& label, localization::LocaleId loc, const QString& tip) {
+        auto* btn = new QToolButton(srcBox);
+        btn->setObjectName("ctxToggle");
+        btn->setCheckable(true);
+        btn->setText(label);
+        btn->setToolTip(tip);
+        btn->setFocusPolicy(Qt::NoFocus);
+        btn->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+        connect(btn, &QToolButton::clicked, this, [this, loc]() {
+            if (updatingProps_) return;
+            convertAllThabanScript(loc);
+        });
+        return btn;
+    };
+    calThabanMteiBtn_ = makeThabanQuickBtn("Meitei Mayek", localization::LocaleId::MniMtei,
+        "Convert all Thaban data across all pages to Meitei Mayek (ꯄꯣꯏꯅꯨ)");
+    calThabanBengBtn_ = makeThabanQuickBtn("বাংলা", localization::LocaleId::MniBeng,
+        "Convert all Thaban data across all pages to Bengali script (পোইনু)");
+    calThabanEnBtn_ = makeThabanQuickBtn("English", localization::LocaleId::En,
+        "Convert all Thaban data across all pages to English (Poinu)");
+    calThabanMteiBtn_->setChecked(true);
+    thabanQuickRow->addWidget(calThabanMteiBtn_);
+    thabanQuickRow->addWidget(calThabanBengBtn_);
+    thabanQuickRow->addWidget(calThabanEnBtn_);
+
     calFixed6_ = new QCheckBox("Fixed 6-row grid", srcBox);
     calCompact5_ = new QCheckBox("Compact 5-row wrap (24/31)", srcBox);
     calBilingualDow_ = new QCheckBox("Bilingual weekday headers", srcBox); calBilingualDow_->setChecked(true);
@@ -3150,20 +3202,65 @@ void MainWindow::setupDocks() {
     calThabanCountLbl_ = new QLabel(QString("Loaded: %1 thaban entries").arg(thaban_.size()), srcBox);
     calThabanCountLbl_->setStyleSheet("color: #94a3b8; font-size: 10px;");
 
-    connect(calShowHol_, &QCheckBox::toggled, this, [this](bool v) { showHolidays_ = v; refreshCanvas(); });
-    connect(calShowThaban_, &QCheckBox::toggled, this, [this](bool v) { showThaban_ = v; refreshCanvas(); });
-    connect(calShowAdjacent_, &QCheckBox::toggled, this, [this](bool v) { showAdjacentDates_ = v; refreshCanvas(); });
-    connect(calBilingualDow_, &QCheckBox::toggled, this, [this](bool v) { bilingualWeekdays_ = v; refreshCanvas(); });
-    connect(calIso_, &QCheckBox::toggled, this, [this](bool v) { showIsoWeeks_ = v; refreshCanvas(); });
+    connect(calYear_, QOverload<int>::of(&QSpinBox::valueChanged), this, [this](int) {
+        if (updatingProps_) return;
+        applyCalendarDataTabToAllPages("Change Calendar Year", false);
+    });
+    connect(calStartMonth_, QOverload<int>::of(&QSpinBox::valueChanged), this, [this](int) {
+        if (updatingProps_) return;
+        applyCalendarDataTabToAllPages("Change Start Month", false);
+    });
+    connect(calCount_, QOverload<int>::of(&QSpinBox::valueChanged), this, [this](int) {
+        if (updatingProps_) return;
+        applyCalendarDataTabToAllPages("Change Month Count", false);
+    });
+    connect(calWeekStart_, QOverload<int>::of(&QComboBox::currentIndexChanged), this, [this](int) {
+        if (updatingProps_) return;
+        applyCalendarDataTabToAllPages("Change Week Start", false);
+    });
     connect(calNumeral_, QOverload<int>::of(&QComboBox::currentIndexChanged), this, [this](int idx) {
+        if (updatingProps_) return;
         numeralScript_ = static_cast<localization::NumeralScript>(idx);
-        refreshCanvas();
+        applyCalendarDataTabToAllPages("Change Numeral Script", false);
     });
     connect(calThabanScript_, QOverload<int>::of(&QComboBox::currentIndexChanged), this, [this](int ti) {
-        thabanScript_ = (ti == 0) ? localization::LocaleId::MniMtei
-                                  : (ti == 1 ? localization::LocaleId::MniBeng : localization::LocaleId::En);
-        secondaryWeekdayLocale_ = (ti == 0) ? localization::LocaleId::MniMtei : localization::LocaleId::MniBeng;
-        refreshCanvas();
+        if (updatingProps_) return;
+        const auto target = (ti == 0) ? localization::LocaleId::MniMtei
+                                      : (ti == 1 ? localization::LocaleId::MniBeng : localization::LocaleId::En);
+        convertAllThabanScript(target);
+    });
+    connect(calFixed6_, &QCheckBox::toggled, this, [this](bool) {
+        if (updatingProps_) return;
+        applyCalendarDataTabToAllPages("Toggle Fixed 6-Row Grid", false);
+    });
+    connect(calCompact5_, &QCheckBox::toggled, this, [this](bool) {
+        if (updatingProps_) return;
+        applyCalendarDataTabToAllPages("Toggle Compact 5-Row Wrap", false);
+    });
+    connect(calBilingualDow_, &QCheckBox::toggled, this, [this](bool v) {
+        if (updatingProps_) return;
+        bilingualWeekdays_ = v;
+        applyCalendarDataTabToAllPages("Toggle Bilingual Weekdays", false);
+    });
+    connect(calIso_, &QCheckBox::toggled, this, [this](bool v) {
+        if (updatingProps_) return;
+        showIsoWeeks_ = v;
+        applyCalendarDataTabToAllPages("Toggle ISO Week Numbers", false);
+    });
+    connect(calShowHol_, &QCheckBox::toggled, this, [this](bool v) {
+        if (updatingProps_) return;
+        showHolidays_ = v;
+        applyCalendarDataTabToAllPages("Toggle Holidays", false);
+    });
+    connect(calShowThaban_, &QCheckBox::toggled, this, [this](bool v) {
+        if (updatingProps_) return;
+        showThaban_ = v;
+        applyCalendarDataTabToAllPages("Toggle Thaban Labels", false);
+    });
+    connect(calShowAdjacent_, &QCheckBox::toggled, this, [this](bool v) {
+        if (updatingProps_) return;
+        showAdjacentDates_ = v;
+        applyCalendarDataTabToAllPages("Toggle Adjacent Month Dates", false);
     });
 
     cForm->addRow("Year:", calYear_);
@@ -3172,6 +3269,7 @@ void MainWindow::setupDocks() {
     cForm->addRow("Week Start:", calWeekStart_);
     cForm->addRow("Numerals:", calNumeral_);
     cForm->addRow("Thaban:", calThabanScript_);
+    cForm->addRow("Convert All:", thabanQuickRow);
     cForm->addRow("", calFixed6_);
     cForm->addRow("", calCompact5_);
     cForm->addRow("", calBilingualDow_);
@@ -3184,7 +3282,7 @@ void MainWindow::setupDocks() {
     cForm->addRow(calThabanCountLbl_);
     calLay->addWidget(srcBox);
 
-    auto* tblBox = new QGroupBox("INSERT CALENDAR TABLE", calWidget);
+    auto* tblBox = new QGroupBox("TABLE LAYOUT && ELEMENTS (ALL PAGES)", calWidget);
     auto* tbLay = new QVBoxLayout(tblBox);
     tbLay->setContentsMargins(6, 8, 6, 6);
     tbLay->setSpacing(4);
@@ -3244,25 +3342,72 @@ void MainWindow::setupDocks() {
     tbChkGrid->addWidget(tblChkCellBoxes_,   2, 0); tbChkGrid->addWidget(tblChkLegend_,      2, 1);
     tbLay->addLayout(tbChkGrid);
 
-    auto* insPageBtn = new QPushButton("Insert Calendar Table on Page", tblBox);
-    insPageBtn->setObjectName("accentToolBtn");
+    connect(tblLayout_, QOverload<int>::of(&QComboBox::currentIndexChanged), this, [this](int) {
+        if (updatingProps_) return;
+        applyCalendarDataTabToAllPages("Change Calendar Layout", true);
+    });
+    connect(tblGridMode_, QOverload<int>::of(&QComboBox::currentIndexChanged), this, [this](int) {
+        if (updatingProps_) return;
+        applyCalendarDataTabToAllPages("Change Grid Style", false);
+    });
+    connect(tblDateSize_, QOverload<int>::of(&QComboBox::currentIndexChanged), this, [this](int) {
+        if (updatingProps_) return;
+        applyCalendarDataTabToAllPages("Change Date Size", false);
+    });
+    connect(tblThabanPos_, QOverload<int>::of(&QComboBox::currentIndexChanged), this, [this](int) {
+        if (updatingProps_) return;
+        applyCalendarDataTabToAllPages("Change Thaban Position", false);
+    });
+    connect(tblHolidayPos_, QOverload<int>::of(&QComboBox::currentIndexChanged), this, [this](int) {
+        if (updatingProps_) return;
+        applyCalendarDataTabToAllPages("Change Holiday Position", false);
+    });
+    connect(tblChkMonthTitle_, &QCheckBox::toggled, this, [this](bool) {
+        if (updatingProps_) return;
+        applyCalendarDataTabToAllPages("Toggle Month Header", false);
+    });
+    connect(tblChkBilingMonth_, &QCheckBox::toggled, this, [this](bool) {
+        if (updatingProps_) return;
+        applyCalendarDataTabToAllPages("Toggle Lunar Month Header", false);
+    });
+    connect(tblChkWeekday_, &QCheckBox::toggled, this, [this](bool) {
+        if (updatingProps_) return;
+        applyCalendarDataTabToAllPages("Toggle Weekday Row", false);
+    });
+    connect(tblChkDateNum_, &QCheckBox::toggled, this, [this](bool) {
+        if (updatingProps_) return;
+        applyCalendarDataTabToAllPages("Toggle Date Numbers", false);
+    });
+    connect(tblChkCellBoxes_, &QCheckBox::toggled, this, [this](bool) {
+        if (updatingProps_) return;
+        applyCalendarDataTabToAllPages("Toggle Cell Boxes", false);
+    });
+    connect(tblChkLegend_, &QCheckBox::toggled, this, [this](bool) {
+        if (updatingProps_) return;
+        applyCalendarDataTabToAllPages("Toggle Holiday List", false);
+    });
+
+    auto* refreshTblBtn = new QPushButton("Update All Pages (Keep Styles)", tblBox);
+    refreshTblBtn->setObjectName("accentToolBtn");
+    refreshTblBtn->setToolTip("Apply all Calendar Data settings across every page while keeping your custom fonts, colors & strokes");
+    connect(refreshTblBtn, &QPushButton::clicked, this, [this]() {
+        applyCalendarDataTabToAllPages("Refresh All Calendar Pages", false);
+    });
+    auto* insPageBtn = new QPushButton("Insert New Table on Current Page", tblBox);
+    insPageBtn->setObjectName("secondaryBtn");
     connect(insPageBtn, &QPushButton::clicked, this, [this]() {
         insertCalendarTableOnCurrentPage(currentTableTabOptions(), false);
     });
     auto* genAllBtn = new QPushButton("Generate Tables Across All Pages", tblBox);
     genAllBtn->setObjectName("secondaryBtn");
     connect(genAllBtn, &QPushButton::clicked, this, &MainWindow::generateTablesAcrossAllPages);
-    auto* refreshTblBtn = new QPushButton("Refresh Table Data (Keep Styles)", tblBox);
-    refreshTblBtn->setObjectName("secondaryBtn");
-    refreshTblBtn->setToolTip("Update dates/holidays/thaban for the selected table while keeping your custom fonts, colors & strokes");
-    connect(refreshTblBtn, &QPushButton::clicked, this, &MainWindow::refreshTableDataPreserveStyles);
     auto* openDlgBtn = new QPushButton("Open Table Insert Dialog…", tblBox);
     openDlgBtn->setObjectName("secondaryBtn");
     connect(openDlgBtn, &QPushButton::clicked, this, [this]() { openInsertCalendarTableDialog(); });
 
+    tbLay->addWidget(refreshTblBtn);
     tbLay->addWidget(insPageBtn);
     tbLay->addWidget(genAllBtn);
-    tbLay->addWidget(refreshTblBtn);
     tbLay->addWidget(openDlgBtn);
     calLay->addWidget(tblBox);
     calLay->addStretch(1);
@@ -5194,35 +5339,374 @@ void MainWindow::setPanelsHidden(bool hidden) {
     fitPage();
 }
 
-void MainWindow::regenerateCalendarFromInspector() {
-    auto before = DocumentLayoutSnapshot::capture(doc_);
+void MainWindow::syncCalendarDataTabControls() {
+    bool prevUpdating = updatingProps_;
+    updatingProps_ = true;
+
+    // Infer live table metadata & Thaban script from document pages if present
+    int foundCols = -1, foundRows = -1, foundGridMode = -1;
+    int foundThPos = -1, foundHolPos = -1;
+    double foundDateScale = -1.0;
+    bool foundThabanObj = false;
+    bool foundMonthTitle = false, foundSubMonth = false, foundWeekday = false;
+    bool foundDateNum = false, foundCellBoxes = false, foundLegend = false;
+    bool foundHolObj = false, foundIsoObj = false, foundAdjObj = false;
+    bool foundAnyTable = false;
+    localization::LocaleId detectedThabanLoc = thabanScript_;
+
+    for (const auto& page : doc_.pages) {
+        for (const auto& o : page.objects) {
+            std::string tid = parseMetaStrSafe(o, "tableId");
+            std::string role = parseMetaStrSafe(o, "calRole");
+            if (!tid.empty()) {
+                foundAnyTable = true;
+                if (foundCols < 0) {
+                    auto s = parseMetaStrSafe(o, "tableCols");
+                    if (!s.empty()) { try { foundCols = std::stoi(s); } catch (...) {} }
+                }
+                if (foundRows < 0) {
+                    auto s = parseMetaStrSafe(o, "tableRows");
+                    if (!s.empty()) { try { foundRows = std::stoi(s); } catch (...) {} }
+                }
+                if (foundGridMode < 0) {
+                    auto s = parseMetaStrSafe(o, "tableGridMode");
+                    if (!s.empty()) { try { foundGridMode = std::stoi(s); } catch (...) {} }
+                }
+                if (foundThPos < 0) {
+                    auto s = parseMetaStrSafe(o, "tableThabanPos");
+                    if (!s.empty()) { try { foundThPos = std::stoi(s); } catch (...) {} }
+                }
+                if (foundHolPos < 0) {
+                    auto s = parseMetaStrSafe(o, "tableHolidayPos");
+                    if (!s.empty()) { try { foundHolPos = std::stoi(s); } catch (...) {} }
+                }
+                if (foundDateScale < 0.0) {
+                    auto s = parseMetaStrSafe(o, "tableDateScale");
+                    if (!s.empty()) { try { foundDateScale = std::stod(s); } catch (...) {} }
+                }
+            }
+            if (role == "monthTitle") foundMonthTitle = true;
+            else if (role == "subMonth") foundSubMonth = true;
+            else if (role == "dowText") foundWeekday = true;
+            else if (role == "dateNum") {
+                foundDateNum = true;
+                if (parseMetaStrSafe(o, "isContext") == "1") foundAdjObj = true;
+            } else if (role == "cellBg") foundCellBoxes = true;
+            else if (role == "legendTitle" || role == "legendItem") foundLegend = true;
+            else if (role == "holidayText") foundHolObj = true;
+            else if (role == "isoWeek" || role == "isoWeekHeader") foundIsoObj = true;
+            else if (role == "thaban") {
+                if (!foundThabanObj && !o.text.empty()) {
+                    auto det = localization::detectScript(o.text);
+                    if (det == localization::ScriptKind::MeiteiMayek) {
+                        detectedThabanLoc = localization::LocaleId::MniMtei;
+                    } else if (det == localization::ScriptKind::Bengali) {
+                        detectedThabanLoc = localization::LocaleId::MniBeng;
+                    } else {
+                        detectedThabanLoc = localization::LocaleId::En;
+                    }
+                }
+                foundThabanObj = true;
+            }
+        }
+    }
+
+    if (foundThabanObj) {
+        thabanScript_ = detectedThabanLoc;
+        secondaryWeekdayLocale_ = detectedThabanLoc;
+    }
+
+    if (calYear_ && calendar_.range.startYear >= 1900) calYear_->setValue(calendar_.range.startYear);
+    if (calStartMonth_ && calendar_.range.startMonth >= 1 && calendar_.range.startMonth <= 12) {
+        calStartMonth_->setValue(calendar_.range.startMonth);
+    }
+    if (calCount_ && calendar_.range.monthCount >= 1 && calendar_.range.monthCount <= 24) {
+        calCount_->setValue(calendar_.range.monthCount);
+    }
+    if (calWeekStart_) {
+        calWeekStart_->setCurrentIndex(calendar_.rules.firstWeekday == calendar::WeekStart::Monday ? 1 : 0);
+    }
+    if (calFixed6_) calFixed6_->setChecked(calendar_.rules.fixedSixRows);
+    if (calCompact5_) calCompact5_->setChecked(calendar_.rules.compactFiveRowWrap);
+    if (calBilingualDow_) calBilingualDow_->setChecked(bilingualWeekdays_);
+    if (calNumeral_) calNumeral_->setCurrentIndex(static_cast<int>(numeralScript_));
+
+    int thIdx = (thabanScript_ == localization::LocaleId::MniMtei)
+                    ? 0
+                    : (thabanScript_ == localization::LocaleId::MniBeng ? 1 : 2);
+    if (calThabanScript_) calThabanScript_->setCurrentIndex(thIdx);
+    if (calThabanMteiBtn_) calThabanMteiBtn_->setChecked(thIdx == 0);
+    if (calThabanBengBtn_) calThabanBengBtn_->setChecked(thIdx == 1);
+    if (calThabanEnBtn_) calThabanEnBtn_->setChecked(thIdx == 2);
+
+    if (foundAnyTable) {
+        if (calIso_) calIso_->setChecked(foundIsoObj);
+        if (calShowHol_) calShowHol_->setChecked(foundHolObj || showHolidays_);
+        if (calShowThaban_) calShowThaban_->setChecked(foundThabanObj || showThaban_);
+        if (calShowAdjacent_) calShowAdjacent_->setChecked(foundAdjObj);
+
+        if (tblChkMonthTitle_) tblChkMonthTitle_->setChecked(foundMonthTitle);
+        if (tblChkBilingMonth_) tblChkBilingMonth_->setChecked(foundSubMonth || (!foundMonthTitle && true));
+        if (tblChkWeekday_) tblChkWeekday_->setChecked(foundWeekday);
+        if (tblChkDateNum_) tblChkDateNum_->setChecked(foundDateNum);
+        if (tblChkCellBoxes_) tblChkCellBoxes_->setChecked(foundCellBoxes || foundGridMode == 2);
+        if (tblChkLegend_) tblChkLegend_->setChecked(foundLegend);
+
+        if (tblLayout_ && foundCols >= 1 && foundRows >= 1) {
+            QString key = QString("%1x%2").arg(foundCols).arg(foundRows);
+            int li = tblLayout_->findData(key);
+            if (li >= 0) tblLayout_->setCurrentIndex(li);
+        }
+        if (tblGridMode_ && foundGridMode >= 0) {
+            int gi = tblGridMode_->findData(foundGridMode);
+            if (gi >= 0) tblGridMode_->setCurrentIndex(gi);
+        }
+        if (tblDateSize_ && foundDateScale > 0.2) {
+            int bestIdx = -1;
+            double bestDiff = 1e9;
+            for (int i = 0; i < tblDateSize_->count(); ++i) {
+                double d = std::abs(tblDateSize_->itemData(i).toDouble() - foundDateScale);
+                if (d < bestDiff) { bestDiff = d; bestIdx = i; }
+            }
+            if (bestIdx >= 0) tblDateSize_->setCurrentIndex(bestIdx);
+        }
+        if (tblThabanPos_ && foundThPos >= 0) {
+            int pi = tblThabanPos_->findData(foundThPos);
+            if (pi >= 0) tblThabanPos_->setCurrentIndex(pi);
+        }
+        if (tblHolidayPos_ && foundHolPos >= 0) {
+            int pi = tblHolidayPos_->findData(foundHolPos);
+            if (pi >= 0) tblHolidayPos_->setCurrentIndex(pi);
+        }
+    } else {
+        if (calIso_) calIso_->setChecked(showIsoWeeks_);
+        if (calShowHol_) calShowHol_->setChecked(showHolidays_);
+        if (calShowThaban_) calShowThaban_->setChecked(showThaban_);
+        if (calShowAdjacent_) calShowAdjacent_->setChecked(showAdjacentDates_);
+    }
+
+    if (calHolCountLbl_) calHolCountLbl_->setText(QString("Loaded: %1 holidays").arg(holidays_.size()));
+    if (calThabanCountLbl_) calThabanCountLbl_->setText(QString("Loaded: %1 thaban entries").arg(thaban_.size()));
+
+    updatingProps_ = prevUpdating;
+}
+
+void MainWindow::convertAllThabanScript(localization::LocaleId targetScript) {
+    thabanScript_ = targetScript;
+    secondaryWeekdayLocale_ = targetScript;
+    const int thIdx = (targetScript == localization::LocaleId::MniMtei)
+                          ? 0
+                          : (targetScript == localization::LocaleId::MniBeng ? 1 : 2);
+    {
+        bool prev = updatingProps_;
+        updatingProps_ = true;
+        if (calThabanScript_) calThabanScript_->setCurrentIndex(thIdx);
+        if (calThabanMteiBtn_) calThabanMteiBtn_->setChecked(thIdx == 0);
+        if (calThabanBengBtn_) calThabanBengBtn_->setChecked(thIdx == 1);
+        if (calThabanEnBtn_) calThabanEnBtn_->setChecked(thIdx == 2);
+        updatingProps_ = prev;
+    }
+    const QString scriptName = (thIdx == 0) ? "Meitei Mayek" : (thIdx == 1 ? "Bengali" : "English");
+    applyCalendarDataTabToAllPages("Convert All Thaban → " + scriptName, false);
+}
+
+void MainWindow::applyCalendarDataTabToAllPages(const QString& actionLabel, bool overrideMonthGrid) {
+    if (scene_) scene_->commitActiveInlineTextEdit();
+
     calendar::WeekRules rules;
-    rules.firstWeekday = calWeekStart_->currentIndex() == 1 ? calendar::WeekStart::Monday : calendar::WeekStart::Sunday;
-    rules.fixedSixRows = calFixed6_->isChecked();
+    rules.firstWeekday = (calWeekStart_ && calWeekStart_->currentIndex() == 1)
+                             ? calendar::WeekStart::Monday
+                             : calendar::WeekStart::Sunday;
+    rules.fixedSixRows = calFixed6_ && calFixed6_->isChecked();
     rules.compactFiveRowWrap = calCompact5_ && calCompact5_->isChecked();
     compactFiveRowWrap_ = rules.compactFiveRowWrap;
-    bilingualWeekdays_ = calBilingualDow_ ? calBilingualDow_->isChecked() : true;
-    rules.includeIsoWeeks = calIso_->isChecked();
+    bilingualWeekdays_ = calBilingualDow_ ? calBilingualDow_->isChecked() : bilingualWeekdays_;
+    rules.includeIsoWeeks = calIso_ ? calIso_->isChecked() : showIsoWeeks_;
     showIsoWeeks_ = rules.includeIsoWeeks;
-    showHolidays_ = calShowHol_->isChecked();
-    showThaban_ = calShowThaban_->isChecked();
-    showAdjacentDates_ = calShowAdjacent_ ? calShowAdjacent_->isChecked() : false;
-    numeralScript_ = static_cast<localization::NumeralScript>(calNumeral_->currentIndex());
+    showHolidays_ = calShowHol_ ? calShowHol_->isChecked() : showHolidays_;
+    showThaban_ = calShowThaban_ ? calShowThaban_->isChecked() : showThaban_;
+    showAdjacentDates_ = calShowAdjacent_ ? calShowAdjacent_->isChecked() : showAdjacentDates_;
+    if (calNumeral_) {
+        numeralScript_ = static_cast<localization::NumeralScript>(calNumeral_->currentIndex());
+    }
     if (calThabanScript_) {
         int ti = calThabanScript_->currentIndex();
         thabanScript_ = (ti == 0) ? localization::LocaleId::MniMtei
                                   : (ti == 1 ? localization::LocaleId::MniBeng : localization::LocaleId::En);
-        secondaryWeekdayLocale_ = (ti == 0) ? localization::LocaleId::MniMtei : localization::LocaleId::MniBeng;
+        secondaryWeekdayLocale_ = thabanScript_;
+        bool prev = updatingProps_;
+        updatingProps_ = true;
+        if (calThabanMteiBtn_) calThabanMteiBtn_->setChecked(ti == 0);
+        if (calThabanBengBtn_) calThabanBengBtn_->setChecked(ti == 1);
+        if (calThabanEnBtn_) calThabanEnBtn_->setChecked(ti == 2);
+        updatingProps_ = prev;
     }
 
-    calendar_ = calendar::CalendarService::generate(
-        {calYear_->value(), calStartMonth_->value(), calCount_->value()}, rules);
+    auto baseOpts = currentTableTabOptions();
+    baseOpts.overrideTableLayout = true;
+    baseOpts.overrideMonthGrid = overrideMonthGrid;
+
+    // Ensure enough months in calendar_ for all existing tables across all pages
+    int maxExistingMonthIdx = 0;
+    for (const auto& p : doc_.pages) {
+        for (const auto& o : p.objects) {
+            std::string miStr = parseMetaStrSafe(o, "calMonthIndex");
+            if (!miStr.empty()) {
+                try { maxExistingMonthIdx = std::max(maxExistingMonthIdx, std::stoi(miStr)); } catch (...) {}
+            }
+        }
+    }
+    const int yr = calYear_ ? calYear_->value() : 2027;
+    const int sm = calStartMonth_ ? calStartMonth_->value() : 1;
+    const int uiCount = calCount_ ? calCount_->value() : 12;
+    const int monthsNeeded = std::max({12, uiCount, maxExistingMonthIdx + 1,
+                                       static_cast<int>(doc_.pages.size()) * std::max(1, baseOpts.monthCount)});
+
+    calendar_ = calendar::CalendarService::generate({yr, sm, monthsNeeded}, rules);
     calendar::CalendarService::attachDatasets(calendar_, holidays_, "", doc_.holidayDatasetHash,
                                               thaban_, "", doc_.thabanDatasetHash);
+
+    auto before = DocumentLayoutSnapshot::capture(doc_);
+
+    const auto autoScriptFont = [](localization::LocaleId loc) -> std::string {
+        if (loc == localization::LocaleId::MniMtei) return "Noto Sans Meetei Mayek";
+        if (loc == localization::LocaleId::MniBeng) return "Noto Sans Bengali";
+        if (loc == localization::LocaleId::HiDeva) return "Noto Sans Devanagari";
+        return "Noto Sans";
+    };
+    const auto isDefaultScriptFont = [](const std::string& f) -> bool {
+        return f.empty() ||
+               f == "Noto Sans" ||
+               f == "Noto Sans Meetei Mayek" ||
+               f == "Noto Sans Bengali" ||
+               f == "Noto Sans Devanagari";
+    };
+    const auto placementAlignStr = [](document::CellLabelPlacement p) -> std::string {
+        if (p == document::CellLabelPlacement::TopLeft || p == document::CellLabelPlacement::BottomLeft) return "left";
+        if (p == document::CellLabelPlacement::TopRight || p == document::CellLabelPlacement::BottomRight) return "right";
+        return "center";
+    };
+    const auto placementVAlignStr = [](document::CellLabelPlacement p) -> std::string {
+        if (p == document::CellLabelPlacement::TopLeft ||
+            p == document::CellLabelPlacement::TopRight ||
+            p == document::CellLabelPlacement::TopCenter) return "top";
+        if (p == document::CellLabelPlacement::BottomLeft ||
+            p == document::CellLabelPlacement::BottomRight ||
+            p == document::CellLabelPlacement::BottomCenter) return "bottom";
+        return "middle";
+    };
+
+    const std::string targetThabanFont = autoScriptFont(thabanScript_);
+    for (auto& st : doc_.textStyles) {
+        if (st.id == "style-thaban") {
+            if (isDefaultScriptFont(st.fontFamily)) st.fontFamily = targetThabanFont;
+            st.props["textAlign"] = placementAlignStr(baseOpts.thabanPlacement);
+            st.props["textVAlign"] = placementVAlignStr(baseOpts.thabanPlacement);
+        } else if (st.id == "style-holiday") {
+            st.props["textAlign"] = placementAlignStr(baseOpts.holidayPlacement);
+            st.props["textVAlign"] = placementVAlignStr(baseOpts.holidayPlacement);
+        }
+    }
+
+    // Update any legacy v1 CalendarGrid objects if present
     document::LayoutService::regenerate(doc_, calendar_);
-    pushDocMutation("Regenerate Calendar", before);
+
+    static constexpr const char* kFullMonths[12] = {
+        "January", "February", "March", "April", "May", "June",
+        "July", "August", "September", "October", "November", "December"
+    };
+    static constexpr const char* kShortMonths[12] = {
+        "Jan", "Feb", "Mar", "Apr", "May", "Jun",
+        "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"
+    };
+
+    auto convertStandaloneThabanOnPage = [&](document::Page& page) {
+        for (auto& o : page.objects) {
+            if (o.locked) continue;
+            if (o.kind != document::ObjectKind::Text && o.kind != document::ObjectKind::VariableText) continue;
+            if (!parseMetaStrSafe(o, "tableId").empty()) continue;
+            const std::string role = parseMetaStrSafe(o, "calRole");
+            if (role == "thaban" || role == "subMonth") {
+                o.text = localization::convertManipuriScript(o.text, thabanScript_);
+                if (isDefaultScriptFont(o.fontFamily)) {
+                    o.fontFamily = targetThabanFont;
+                }
+            }
+        }
+    };
+
+    int seqMonthIdx = 0;
+    int refreshedTables = 0;
+    for (size_t pi = 0; pi < doc_.pages.size(); ++pi) {
+        auto& page = doc_.pages[pi];
+        std::vector<std::string> tableIds;
+        for (const auto& o : page.objects) {
+            std::string tid = parseMetaStrSafe(o, "tableId");
+            if (!tid.empty() && std::find(tableIds.begin(), tableIds.end(), tid) == tableIds.end()) {
+                tableIds.push_back(std::move(tid));
+            }
+        }
+        for (const auto& tid : tableIds) {
+            auto pOpts = baseOpts;
+            if (overrideMonthGrid && !calendar_.months.empty()) {
+                pOpts.startMonthIndex = std::clamp(seqMonthIdx, 0, static_cast<int>(calendar_.months.size()) - 1);
+                seqMonthIdx += std::max(1, pOpts.monthCount);
+            }
+            if (document::CalendarTableGenerator::refreshTablePreserveStyles(page, tid, calendar_, pOpts) > 0) {
+                ++refreshedTables;
+            }
+        }
+        convertStandaloneThabanOnPage(page);
+
+        // Keep auto-generated month page titles in sync with updated year / start month / layout
+        if (page.role == "month" && !tableIds.empty() && !calendar_.months.empty()) {
+            int minMi = 999999, maxMi = -1;
+            for (const auto& o : page.objects) {
+                std::string ms = parseMetaStrSafe(o, "calMonthIndex");
+                if (!ms.empty()) {
+                    try {
+                        int v = std::stoi(ms);
+                        minMi = std::min(minMi, v);
+                        maxMi = std::max(maxMi, v);
+                    } catch (...) {}
+                }
+            }
+            if (minMi >= 0 && minMi < static_cast<int>(calendar_.months.size())) {
+                maxMi = std::clamp(maxMi, minMi, static_cast<int>(calendar_.months.size()) - 1);
+                const auto& mFirst = calendar_.months[static_cast<size_t>(minMi)];
+                if (minMi == maxMi) {
+                    page.name = std::string(kFullMonths[(mFirst.month - 1) % 12]) + " " + std::to_string(mFirst.year);
+                } else {
+                    const auto& mLast = calendar_.months[static_cast<size_t>(maxMi)];
+                    page.name = std::string(kShortMonths[(mFirst.month - 1) % 12]) + "–" +
+                                std::string(kShortMonths[(mLast.month - 1) % 12]) + " " +
+                                std::to_string(mFirst.year);
+                }
+            }
+        }
+    }
+    for (auto& mp : doc_.masterPages) {
+        convertStandaloneThabanOnPage(mp);
+    }
+
+    doc_.invalidateApproval();
+    pushDocMutation(actionLabel, std::move(before));
+    refreshPagesList();
     refreshCanvas();
+    syncPropertiesPanel(scene_ ? scene_->selectedObjectId() : "");
     updateStatusBar();
+    if (statusBar()) {
+        statusBar()->showMessage(
+            QString("%1 — updated %2 calendar table(s) across %3 page(s).")
+                .arg(actionLabel)
+                .arg(refreshedTables)
+                .arg(doc_.pages.size()),
+            3000);
+    }
+}
+
+void MainWindow::regenerateCalendarFromInspector() {
+    applyCalendarDataTabToAllPages("Update Calendar Data", false);
 }
 
 void MainWindow::pushDocMutation(const QString& label, DocumentLayoutSnapshot beforeState) {
@@ -5230,7 +5714,13 @@ void MainWindow::pushDocMutation(const QString& label, DocumentLayoutSnapshot be
         label, &doc_,
         std::move(beforeState),
         DocumentLayoutSnapshot::capture(doc_),
-        [this]() { refreshPagesList(); refreshCanvas(); syncPropertiesPanel(scene_ ? scene_->selectedObjectId() : ""); updateStatusBar(); }
+        [this]() {
+            syncCalendarDataTabControls();
+            refreshPagesList();
+            refreshCanvas();
+            syncPropertiesPanel(scene_ ? scene_->selectedObjectId() : "");
+            updateStatusBar();
+        }
     ));
 }
 
@@ -6192,14 +6682,34 @@ void MainWindow::reorderSelected(bool toFront) {
 }
 
 void MainWindow::openNewProjectDialog() {
-    NewProjectDialog dlg(this);
+    if (holidays_.empty() && thaban_.empty()) {
+        loadBundledManipur2027Datasets();
+    }
+    NewProjectDialog dlg(this, holidays_.size(), thaban_.size());
     if (dlg.exec() != QDialog::Accepted) return;
+
+    if (dlg.hasCustomHolidayCsv()) {
+        holidays_ = dlg.customHolidayReport().holidays;
+        doc_.holidayCsv = dlg.customHolidayReport().rawCsv;
+        doc_.holidayDatasetHash = dlg.customHolidayReport().sha256;
+    }
+    if (dlg.hasCustomThabanCsv()) {
+        thaban_ = dlg.customThabanReport().thaban;
+        doc_.thabanCsv = dlg.customThabanReport().rawCsv;
+        doc_.thabanDatasetHash = dlg.customThabanReport().sha256;
+    }
 
     auto bo = dlg.blankDocumentOptions();
     calendar::WeekRules rules;
     rules.firstWeekday = dlg.weekStart();
     rules.fixedSixRows = dlg.fixedSixRows();
     rules.compactFiveRowWrap = dlg.compactFiveRowWrap();
+    compactFiveRowWrap_ = rules.compactFiveRowWrap;
+    bilingualWeekdays_ = bo.tableOptions.includeBilingualWeekdays;
+    showHolidays_ = bo.tableOptions.includeHolidays;
+    showThaban_ = bo.tableOptions.includeThaban;
+    showIsoWeeks_ = bo.tableOptions.includeIsoWeeks;
+    showAdjacentDates_ = bo.tableOptions.includeAdjacentDates;
     numeralScript_ = bo.tableOptions.numeralScript;
     thabanScript_ = bo.tableOptions.thabanScript;
     secondaryWeekdayLocale_ = bo.tableOptions.secondaryWeekdayLocale;
@@ -6207,14 +6717,6 @@ void MainWindow::openNewProjectDialog() {
     int totalMonths = std::max(12, bo.calendarPages * std::max(1, bo.tableOptions.monthCount));
     calendar_ = calendar::CalendarService::generate(
         {dlg.startYear(), dlg.startMonth(), totalMonths}, rules);
-    if (tblThabanPos_) {
-        int ti = tblThabanPos_->findData(static_cast<int>(bo.tableOptions.thabanPlacement));
-        if (ti >= 0) tblThabanPos_->setCurrentIndex(ti);
-    }
-    if (tblHolidayPos_) {
-        int hi = tblHolidayPos_->findData(static_cast<int>(bo.tableOptions.holidayPlacement));
-        if (hi >= 0) tblHolidayPos_->setCurrentIndex(hi);
-    }
     std::string savedHolCsv = doc_.holidayCsv;
     std::string savedHolHash = doc_.holidayDatasetHash;
     std::string savedThCsv = doc_.thabanCsv;
@@ -6234,6 +6736,7 @@ void MainWindow::openNewProjectDialog() {
         scene_->clearSelectionAndModes();
         scene_->clearCaches();
     }
+    syncCalendarDataTabControls();
     refreshPagesList();
     refreshCanvas();
     syncPropertiesPanel("");
@@ -6255,10 +6758,9 @@ void MainWindow::openDatasetManager(datasets::DatasetKind kind) {
         doc_.thabanDatasetHash = dlg.report().sha256;
         if (calThabanCountLbl_) calThabanCountLbl_->setText(QString("Loaded: %1 thaban entries").arg(thaban_.size()));
     }
-    calendar::CalendarService::attachDatasets(calendar_, holidays_, "", doc_.holidayDatasetHash,
-                                              thaban_, "", doc_.thabanDatasetHash);
-    refreshCanvas();
-    updateStatusBar();
+    applyCalendarDataTabToAllPages(
+        kind == datasets::DatasetKind::Holiday ? "Import Holidays CSV" : "Import Thaban CSV",
+        false);
 }
 
 void MainWindow::openPrintProofDialog() {
@@ -6299,7 +6801,13 @@ void MainWindow::openBatchDialog() {
 
 void MainWindow::openLanguageDialog() {
     LanguageDialog dlg(&dict_, numeralScript_, this);
-    if (dlg.exec() == QDialog::Accepted) refreshCanvas();
+    if (dlg.exec() == QDialog::Accepted) {
+        if (calNumeral_) {
+            QSignalBlocker b(calNumeral_);
+            calNumeral_->setCurrentIndex(static_cast<int>(numeralScript_));
+        }
+        applyCalendarDataTabToAllPages("Update Language & Numerals", false);
+    }
 }
 
 void MainWindow::openShortcutsDialog() {
@@ -6361,6 +6869,7 @@ bool MainWindow::loadOcal(const QString& path) {
     }
     calendar::CalendarService::attachDatasets(calendar_, holidays_, "", doc_.holidayDatasetHash,
                                               thaban_, "", doc_.thabanDatasetHash);
+    syncCalendarDataTabControls();
     refreshPagesList();
     refreshCanvas();
     syncPropertiesPanel("");
@@ -6415,7 +6924,9 @@ void MainWindow::loadBundledManipur2027Datasets() {
     QStringList roots = {
         QApplication::applicationDirPath() + "/resources/datasets",
         QApplication::applicationDirPath() + "/../resources/datasets",
-        QStringLiteral("resources/datasets")
+        QApplication::applicationDirPath() + "/../../resources/datasets",
+        QStringLiteral("resources/datasets"),
+        QStringLiteral(":/datasets")
     };
     auto readFirst = [&](const QString& filename) -> QByteArray {
         for (const auto& r : roots) {
@@ -6429,7 +6940,7 @@ void MainWindow::loadBundledManipur2027Datasets() {
     if (!holBytes.isEmpty()) {
         std::string s(holBytes.constData(), static_cast<size_t>(holBytes.size()));
         auto rep = datasets::DatasetService::previewImport(s, {}, datasets::DatasetKind::Holiday, 2027, "manipur_holiday_list_2027.csv");
-        if (!rep.hasErrors()) {
+        if (!rep.holidays.empty()) {
             holidays_ = rep.holidays;
             doc_.holidayCsv = rep.rawCsv;
             doc_.holidayDatasetHash = rep.sha256;
@@ -6440,7 +6951,7 @@ void MainWindow::loadBundledManipur2027Datasets() {
     if (!thBytes.isEmpty()) {
         std::string s(thBytes.constData(), static_cast<size_t>(thBytes.size()));
         auto rep = datasets::DatasetService::previewImport(s, {}, datasets::DatasetKind::Thaban, 2027, "manipur_thaban_list_2027.csv");
-        if (!rep.hasErrors()) {
+        if (!rep.thaban.empty()) {
             thaban_ = rep.thaban;
             doc_.thabanCsv = rep.rawCsv;
             doc_.thabanDatasetHash = rep.sha256;
@@ -6623,42 +7134,58 @@ void MainWindow::toggleSoftProofCmyk() {
 
 void MainWindow::convertSelectedTextScript(const QString& mode) {
     if (scene_) scene_->commitActiveInlineTextEdit();
-    auto* obj = findSelectedObject();
-    if (!obj || (obj->kind != document::ObjectKind::Text && obj->kind != document::ObjectKind::VariableText)) {
-        return;
-    }
-    std::string nextText = obj->text;
-    std::string autoFont;
-    if (mode == "mayek") {
-        nextText = localization::bengaliToMayek(obj->text).text;
-        autoFont = "Noto Sans Meetei Mayek";
-    } else if (mode == "bengali") {
-        nextText = localization::mayekToBengali(obj->text).text;
-        autoFont = "Noto Sans Bengali";
-    } else if (mode == "latin") {
-        nextText = localization::latinToMayek(obj->text);
-        autoFont = "Noto Sans Meetei Mayek";
-    } else if (mode == "swap") {
-        auto det = localization::detectScript(obj->text);
-        nextText = localization::swapScripts(obj->text).text;
-        if (det == localization::ScriptKind::Bengali) autoFont = "Noto Sans Meetei Mayek";
-        else if (det == localization::ScriptKind::MeiteiMayek) autoFont = "Noto Sans Bengali";
-    }
-    if (nextText == obj->text) return;
+    auto objs = findSelectedObjects();
+    if (objs.empty()) return;
 
     auto before = DocumentLayoutSnapshot::capture(doc_);
-    obj->text = nextText;
-    if (!autoFont.empty()) {
-        QString cur = QString::fromStdString(obj->fontFamily);
-        if (cur.isEmpty() || (autoFont == "Noto Sans Meetei Mayek" && !cur.contains("Meetei", Qt::CaseInsensitive)) ||
-            (autoFont == "Noto Sans Bengali" && !cur.contains("Bengali", Qt::CaseInsensitive))) {
-            obj->fontFamily = autoFont;
+    bool anyChanged = false;
+    QString firstId;
+    for (auto* obj : objs) {
+        if (!obj || (obj->kind != document::ObjectKind::Text && obj->kind != document::ObjectKind::VariableText)) {
+            continue;
         }
+        std::string nextText = obj->text;
+        std::string autoFont;
+        if (mode == "mayek") {
+            nextText = localization::convertManipuriScript(obj->text, localization::LocaleId::MniMtei);
+            autoFont = "Noto Sans Meetei Mayek";
+        } else if (mode == "bengali") {
+            nextText = localization::convertManipuriScript(obj->text, localization::LocaleId::MniBeng);
+            autoFont = "Noto Sans Bengali";
+        } else if (mode == "english") {
+            nextText = localization::convertManipuriScript(obj->text, localization::LocaleId::En);
+            autoFont = "Noto Sans";
+        } else if (mode == "latin") {
+            nextText = localization::latinToMayek(obj->text);
+            autoFont = "Noto Sans Meetei Mayek";
+        } else if (mode == "swap") {
+            auto det = localization::detectScript(obj->text);
+            nextText = localization::swapScripts(obj->text).text;
+            if (det == localization::ScriptKind::Bengali) autoFont = "Noto Sans Meetei Mayek";
+            else if (det == localization::ScriptKind::MeiteiMayek) autoFont = "Noto Sans Bengali";
+        }
+        if (nextText == obj->text) continue;
+
+        obj->text = nextText;
+        if (!autoFont.empty()) {
+            QString cur = QString::fromStdString(obj->fontFamily);
+            if (cur.isEmpty() ||
+                (autoFont == "Noto Sans Meetei Mayek" && !cur.contains("Meetei", Qt::CaseInsensitive)) ||
+                (autoFont == "Noto Sans Bengali" && !cur.contains("Bengali", Qt::CaseInsensitive)) ||
+                (autoFont == "Noto Sans" &&
+                 (cur.contains("Meetei", Qt::CaseInsensitive) || cur.contains("Bengali", Qt::CaseInsensitive)))) {
+                obj->fontFamily = autoFont;
+            }
+        }
+        if (firstId.isEmpty()) firstId = QString::fromStdString(obj->id);
+        anyChanged = true;
     }
+    if (!anyChanged) return;
+
     doc_.invalidateApproval();
     pushDocMutation("Convert Script (" + mode + ")", before);
     refreshCanvas();
-    syncPropertiesPanel(QString::fromStdString(obj->id));
+    syncPropertiesPanel(firstId);
 }
 
 void MainWindow::convertAllPageTextScripts() {
@@ -7149,46 +7676,63 @@ document::CalendarTableOptions MainWindow::currentTableTabOptions() const {
 
 void MainWindow::openInsertCalendarTableDialog(int64_t xUm, int64_t yUm, int64_t wUm, int64_t hUm) {
     if (currentPageIndex_ >= doc_.pages.size()) return;
+    if (holidays_.empty() && thaban_.empty()) {
+        loadBundledManipur2027Datasets();
+    }
     int defMonth = static_cast<int>(currentPageIndex_ % 12) + 1;
     int defYear = calYear_ ? calYear_->value() : 2027;
-    InsertCalendarTableDialog dlg(defYear, defMonth, 1, this);
+    InsertCalendarTableDialog dlg(defYear, defMonth, 1, this, holidays_.size(), thaban_.size());
     if (dlg.exec() != QDialog::Accepted) return;
+
+    if (dlg.hasCustomHolidayCsv()) {
+        holidays_ = dlg.customHolidayReport().holidays;
+        doc_.holidayCsv = dlg.customHolidayReport().rawCsv;
+        doc_.holidayDatasetHash = dlg.customHolidayReport().sha256;
+    }
+    if (dlg.hasCustomThabanCsv()) {
+        thaban_ = dlg.customThabanReport().thaban;
+        doc_.thabanCsv = dlg.customThabanReport().rawCsv;
+        doc_.thabanDatasetHash = dlg.customThabanReport().sha256;
+    }
 
     calendar::WeekRules rules;
     rules.firstWeekday = dlg.weekStart();
     rules.fixedSixRows = dlg.fixedSixRows();
     rules.compactFiveRowWrap = dlg.compactFiveRowWrap();
-    int totalNeeded = dlg.applyAllPages()
-                          ? std::max(12, static_cast<int>(doc_.pages.size()) * dlg.tableOptions().monthCount)
-                          : std::max(12, dlg.tableOptions().monthCount);
-    calendar_ = calendar::CalendarService::generate({dlg.startYear(), dlg.startMonth(), totalNeeded}, rules);
-    calendar::CalendarService::attachDatasets(calendar_, holidays_, "", doc_.holidayDatasetHash,
-                                              thaban_, "", doc_.thabanDatasetHash);
 
     auto opts = dlg.tableOptions();
     opts.primaryDict = dict_;
     numeralScript_ = opts.numeralScript;
     thabanScript_ = opts.thabanScript;
     secondaryWeekdayLocale_ = opts.secondaryWeekdayLocale;
-    if (tblDateSize_) {
-        int di = tblDateSize_->findData(opts.dateSizeScale);
-        if (di >= 0) tblDateSize_->setCurrentIndex(di);
-    }
-    if (tblThabanPos_) {
-        int ti = tblThabanPos_->findData(static_cast<int>(opts.thabanPlacement));
-        if (ti >= 0) tblThabanPos_->setCurrentIndex(ti);
-    }
-    if (tblHolidayPos_) {
-        int hi = tblHolidayPos_->findData(static_cast<int>(opts.holidayPlacement));
-        if (hi >= 0) tblHolidayPos_->setCurrentIndex(hi);
-    }
+    bilingualWeekdays_ = opts.includeBilingualWeekdays;
+    showHolidays_ = opts.includeHolidays;
+    showThaban_ = opts.includeThaban;
+    showIsoWeeks_ = opts.includeIsoWeeks;
+    showAdjacentDates_ = opts.includeAdjacentDates;
 
     if (dlg.applyAllPages()) {
+        int totalNeeded = std::clamp(
+            std::max(12, static_cast<int>(doc_.pages.size()) * std::max(1, opts.monthCount)),
+            1, 240);
+        calendar_ = calendar::CalendarService::generate({dlg.startYear(), dlg.startMonth(), totalNeeded}, rules);
+        calendar::CalendarService::attachDatasets(calendar_, holidays_, "", doc_.holidayDatasetHash,
+                                                  thaban_, "", doc_.thabanDatasetHash);
+
         auto before = DocumentLayoutSnapshot::capture(doc_);
         int perPage = std::max(1, opts.monthCount);
         int idx = 0;
         for (size_t pi = 0; pi < doc_.pages.size() && idx < static_cast<int>(calendar_.months.size()); ++pi) {
             auto& page = doc_.pages[pi];
+            if (page.role == "cover" || page.role == "back") continue;
+            // Remove existing calendar tables on this page so we don't stack duplicates
+            page.objects.erase(
+                std::remove_if(page.objects.begin(), page.objects.end(),
+                               [](const document::DocObject& o) {
+                                   return !parseMetaStrSafe(o, "tableId").empty();
+                               }),
+                page.objects.end()
+            );
             double pw = document::umToMm(page.boxes.trimBox.w);
             double ph = document::umToMm(page.boxes.trimBox.h);
             double safe = document::umToMm(page.boxes.safeUm);
@@ -7206,13 +7750,62 @@ void MainWindow::openInsertCalendarTableDialog(int64_t xUm, int64_t yUm, int64_t
         }
         doc_.invalidateApproval();
         pushDocMutation("Generate Calendar Tables Across All Pages", before);
+        syncCalendarDataTabControls();
         refreshPagesList();
         refreshCanvas();
         syncPropertiesPanel("");
         return;
     }
 
-    opts.startMonthIndex = 0;
+    // Insert on Current Page: keep document calendar_ anchored at month 1 of startYear
+    // so inserting on Page 2..12 never shifts global calendar_ into startYear+1!
+    const int baseStartMonth = (calendar_.range.startYear == dlg.startYear() && calendar_.range.startMonth >= 1)
+                                   ? calendar_.range.startMonth
+                                   : 1;
+    const int minDocMonths = std::clamp(
+        std::max({12, calendar_.range.monthCount, (dlg.startMonth() - baseStartMonth) + std::max(1, opts.monthCount) + 12}),
+        1, 240);
+    calendar_ = calendar::CalendarService::generate({dlg.startYear(), baseStartMonth, minDocMonths}, rules);
+    calendar::CalendarService::attachDatasets(calendar_, holidays_, "", doc_.holidayDatasetHash,
+                                              thaban_, "", doc_.thabanDatasetHash);
+
+    int relIdx = (dlg.startYear() - calendar_.range.startYear) * 12 +
+                 (dlg.startMonth() - calendar_.range.startMonth);
+    if (relIdx >= 0 && relIdx + std::max(1, opts.monthCount) <= static_cast<int>(calendar_.months.size())) {
+        opts.startMonthIndex = relIdx;
+    } else {
+        // Fallback dedicated model if requested month precedes calendar_ startMonth
+        auto localCal = calendar::CalendarService::generate(
+            {dlg.startYear(), dlg.startMonth(), std::max(1, opts.monthCount)}, rules);
+        calendar::CalendarService::attachDatasets(localCal, holidays_, "", doc_.holidayDatasetHash,
+                                                  thaban_, "", doc_.thabanDatasetHash);
+        opts.startMonthIndex = 0;
+        if (wUm > document::mmToUm(10.0) && hUm > document::mmToUm(10.0)) {
+            opts.bounds = {xUm, yUm, wUm, hUm};
+        } else {
+            const auto& page = doc_.pages[currentPageIndex_];
+            double pw = document::umToMm(page.boxes.trimBox.w);
+            double ph = document::umToMm(page.boxes.trimBox.h);
+            double safe = document::umToMm(page.boxes.safeUm);
+            double ty = (ph >= pw && opts.monthCount == 1) ? (ph * 0.38) : (safe + 12.0);
+            opts.bounds = {document::mmToUm(safe), document::mmToUm(ty),
+                           document::mmToUm(std::max(20.0, pw - safe * 2.0)),
+                           document::mmToUm(std::max(20.0, ph - ty - safe))};
+        }
+        auto& page = doc_.pages[currentPageIndex_];
+        opts.tableId = "caltbl-p" + std::to_string(currentPageIndex_ + 1) + "-" +
+                       std::to_string(page.objects.size() + 1);
+        auto before = DocumentLayoutSnapshot::capture(doc_);
+        auto generated = document::CalendarTableGenerator::generate(localCal, opts);
+        for (auto& o : generated) page.objects.push_back(std::move(o));
+        doc_.invalidateApproval();
+        pushDocMutation("Insert Calendar Table", before);
+        syncCalendarDataTabControls();
+        refreshCanvas();
+        statusBar()->showMessage(QString("Inserted %1 editable calendar layers.").arg(generated.size()), 3000);
+        return;
+    }
+
     if (wUm > document::mmToUm(10.0) && hUm > document::mmToUm(10.0)) {
         opts.bounds = {xUm, yUm, wUm, hUm};
     } else {
@@ -7226,10 +7819,16 @@ void MainWindow::openInsertCalendarTableDialog(int64_t xUm, int64_t yUm, int64_t
                        document::mmToUm(std::max(20.0, ph - ty - safe))};
     }
     insertCalendarTableOnCurrentPage(opts, false);
+    syncCalendarDataTabControls();
 }
 
 void MainWindow::insertCalendarTableOnCurrentPage(const document::CalendarTableOptions& rawOpts, bool replaceSameTable) {
     if (currentPageIndex_ >= doc_.pages.size()) return;
+    if (holidays_.empty() && thaban_.empty()) {
+        loadBundledManipur2027Datasets();
+    }
+    calendar::CalendarService::attachDatasets(calendar_, holidays_, "", doc_.holidayDatasetHash,
+                                              thaban_, "", doc_.thabanDatasetHash);
     auto opts = rawOpts;
     auto& page = doc_.pages[currentPageIndex_];
     if (!opts.bounds.isValid()) {
@@ -7265,14 +7864,18 @@ void MainWindow::insertCalendarTableOnCurrentPage(const document::CalendarTableO
 
 void MainWindow::generateTablesAcrossAllPages() {
     auto opts = currentTableTabOptions();
+    opts.overrideTableLayout = true;
+    opts.overrideMonthGrid = true;
     calendar::WeekRules rules;
     rules.firstWeekday = (calWeekStart_ && calWeekStart_->currentIndex() == 1)
                              ? calendar::WeekStart::Monday : calendar::WeekStart::Sunday;
     rules.fixedSixRows = calFixed6_ && calFixed6_->isChecked();
     rules.compactFiveRowWrap = calCompact5_ && calCompact5_->isChecked();
+    rules.includeIsoWeeks = calIso_ && calIso_->isChecked();
     int yr = calYear_ ? calYear_->value() : 2027;
     int sm = calStartMonth_ ? calStartMonth_->value() : 1;
-    int cnt = calCount_ ? calCount_->value() : 12;
+    int cnt = std::max(calCount_ ? calCount_->value() : 12,
+                       static_cast<int>(doc_.pages.size()) * std::max(1, opts.monthCount));
     calendar_ = calendar::CalendarService::generate({yr, sm, cnt}, rules);
     calendar::CalendarService::attachDatasets(calendar_, holidays_, "", doc_.holidayDatasetHash,
                                               thaban_, "", doc_.thabanDatasetHash);
@@ -7282,52 +7885,49 @@ void MainWindow::generateTablesAcrossAllPages() {
     int idx = 0;
     for (size_t pi = 0; pi < doc_.pages.size() && idx < static_cast<int>(calendar_.months.size()); ++pi) {
         auto& page = doc_.pages[pi];
-        double pw = document::umToMm(page.boxes.trimBox.w);
-        double ph = document::umToMm(page.boxes.trimBox.h);
-        double safe = document::umToMm(page.boxes.safeUm);
-        double ty = (ph >= pw && perPage == 1) ? (ph * 0.38) : (safe + 12.0);
-        auto po = opts;
-        po.startMonthIndex = idx;
-        po.monthCount = std::min(perPage, static_cast<int>(calendar_.months.size()) - idx);
-        po.bounds = {document::mmToUm(safe), document::mmToUm(ty),
-                     document::mmToUm(std::max(20.0, pw - safe * 2.0)),
-                     document::mmToUm(std::max(20.0, ph - ty - safe))};
-        po.tableId.clear();
-        auto gen = document::CalendarTableGenerator::generate(calendar_, po);
-        for (auto& o : gen) page.objects.push_back(std::move(o));
-        idx += perPage;
+        if ((page.role == "cover" || page.role == "back") && doc_.pages.size() > 1) continue;
+
+        std::vector<std::string> existingTids;
+        for (const auto& o : page.objects) {
+            std::string tid = parseMetaStrSafe(o, "tableId");
+            if (!tid.empty() && std::find(existingTids.begin(), existingTids.end(), tid) == existingTids.end()) {
+                existingTids.push_back(std::move(tid));
+            }
+        }
+        if (!existingTids.empty()) {
+            for (const auto& tid : existingTids) {
+                auto po = opts;
+                po.startMonthIndex = std::min(idx, static_cast<int>(calendar_.months.size()) - 1);
+                po.monthCount = std::min(perPage, static_cast<int>(calendar_.months.size()) - po.startMonthIndex);
+                document::CalendarTableGenerator::refreshTablePreserveStyles(page, tid, calendar_, po);
+                idx += perPage;
+            }
+        } else {
+            double pw = document::umToMm(page.boxes.trimBox.w);
+            double ph = document::umToMm(page.boxes.trimBox.h);
+            double safe = document::umToMm(page.boxes.safeUm);
+            double ty = (ph >= pw && perPage == 1) ? (ph * 0.38) : (safe + 12.0);
+            auto po = opts;
+            po.startMonthIndex = idx;
+            po.monthCount = std::min(perPage, static_cast<int>(calendar_.months.size()) - idx);
+            po.bounds = {document::mmToUm(safe), document::mmToUm(ty),
+                         document::mmToUm(std::max(20.0, pw - safe * 2.0)),
+                         document::mmToUm(std::max(20.0, ph - ty - safe))};
+            po.tableId.clear();
+            auto gen = document::CalendarTableGenerator::generate(calendar_, po);
+            for (auto& o : gen) page.objects.push_back(std::move(o));
+            idx += perPage;
+        }
     }
     doc_.invalidateApproval();
     pushDocMutation("Generate Calendar Tables", before);
     refreshPagesList();
     refreshCanvas();
-    statusBar()->showMessage("Generated editable calendar tables across pages.", 3000);
+    statusBar()->showMessage("Generated / updated editable calendar tables across all pages.", 3000);
 }
 
 void MainWindow::refreshTableDataPreserveStyles() {
-    if (currentPageIndex_ >= doc_.pages.size()) return;
-    auto& page = doc_.pages[currentPageIndex_];
-    std::string tableId;
-    if (auto* cur = findSelectedObject()) {
-        tableId = parseMetaStrSafe(*cur, "tableId");
-    }
-    if (tableId.empty()) {
-        for (const auto& o : page.objects) {
-            std::string tid = parseMetaStrSafe(o, "tableId");
-            if (!tid.empty()) { tableId = tid; break; }
-        }
-    }
-    if (tableId.empty()) {
-        statusBar()->showMessage("Select a calendar table layer first to refresh its data.", 3000);
-        return;
-    }
-    auto before = DocumentLayoutSnapshot::capture(doc_);
-    int updated = document::CalendarTableGenerator::refreshTablePreserveStyles(
-        page, tableId, calendar_, currentTableTabOptions());
-    doc_.invalidateApproval();
-    pushDocMutation("Refresh Calendar Table Data", before);
-    refreshCanvas();
-    statusBar()->showMessage(QString("Refreshed %1 layers while preserving your custom styles.").arg(updated), 3500);
+    applyCalendarDataTabToAllPages("Refresh All Calendar Pages", false);
 }
 
 void MainWindow::explodeSelectedLegacyObject() {

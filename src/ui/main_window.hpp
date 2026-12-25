@@ -107,6 +107,9 @@ public:
     void redefineSelectedTextStyle();
     void detachSelectedTextStyle();
     void openPreflightAuditDialog();
+    void convertAllThabanScript(localization::LocaleId targetScript);
+    void applyCalendarDataTabToAllPages(const QString& actionLabel = "Update Calendar Data",
+                                        bool overrideMonthGrid = false);
 
 protected:
     void showEvent(QShowEvent* event) override;
@@ -452,13 +455,17 @@ private:
     QSlider* layerOpacitySlider_ = nullptr;
     QLabel* layerOpacityLbl_ = nullptr;
 
-    // Calendar Data tab controls (data generation only)
+    // Calendar Data tab controls (live across all pages)
+    void syncCalendarDataTabControls();
     QSpinBox* calYear_ = nullptr;
     QSpinBox* calStartMonth_ = nullptr;
     QSpinBox* calCount_ = nullptr;
     QComboBox* calWeekStart_ = nullptr;
     QComboBox* calNumeral_ = nullptr;
     QComboBox* calThabanScript_ = nullptr;
+    QToolButton* calThabanMteiBtn_ = nullptr;
+    QToolButton* calThabanBengBtn_ = nullptr;
+    QToolButton* calThabanEnBtn_ = nullptr;
     QCheckBox* calFixed6_ = nullptr;
     QCheckBox* calCompact5_ = nullptr;
     QCheckBox* calBilingualDow_ = nullptr;

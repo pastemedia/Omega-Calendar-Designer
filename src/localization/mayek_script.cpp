@@ -814,4 +814,365 @@ ScriptConvertResult swapScripts(std::string_view utf8) {
     return res;
 }
 
+namespace {
+
+bool isMayekDependentVowel(uint32_t cp) {
+    return (cp >= 0xABE3u && cp <= 0xABE9u);
+}
+
+const char* mayekDependentVowelLatin(uint32_t cp) {
+    switch (cp) {
+        case 0xABE3u: return "o";
+        case 0xABE4u: return "i";
+        case 0xABE5u: return "a";
+        case 0xABE6u: return "e";
+        case 0xABE7u: return "ou";
+        case 0xABE8u: return "u";
+        case 0xABE9u: return "ei";
+        default: return "";
+    }
+}
+
+bool mayekBaseLetterLatin(uint32_t cp, const char*& onsetOut, bool& hasInherentAOut) {
+    hasInherentAOut = true;
+    switch (cp) {
+        case 0xABC0u: onsetOut = "k";  return true;
+        case 0xABC1u: onsetOut = "s";  return true;
+        case 0xABC2u: onsetOut = "l";  return true;
+        case 0xABC3u: onsetOut = "m";  return true;
+        case 0xABC4u: onsetOut = "p";  return true;
+        case 0xABC5u: onsetOut = "n";  return true;
+        case 0xABC6u: onsetOut = "ch"; return true;
+        case 0xABC7u: onsetOut = "t";  return true;
+        case 0xABC8u: onsetOut = "kh"; return true;
+        case 0xABC9u: onsetOut = "ng"; return true;
+        case 0xABCAu: onsetOut = "th"; return true;
+        case 0xABCBu: onsetOut = "w";  return true;
+        case 0xABCCu: onsetOut = "y";  return true;
+        case 0xABCDu: onsetOut = "h";  return true;
+        case 0xABCEu: onsetOut = "u";  hasInherentAOut = false; return true;
+        case 0xABCFu: onsetOut = "i";  hasInherentAOut = false; return true;
+        case 0xABD0u: onsetOut = "ph"; return true;
+        case 0xABD1u: onsetOut = "";   hasInherentAOut = true;  return true; // Atiya 'ꯑ'
+        case 0xABD2u: onsetOut = "g";  return true;
+        case 0xABD3u: onsetOut = "jh"; return true;
+        case 0xABD4u: onsetOut = "r";  return true;
+        case 0xABD5u: onsetOut = "b";  return true;
+        case 0xABD6u: onsetOut = "j";  return true;
+        case 0xABD7u: onsetOut = "d";  return true;
+        case 0xABD8u: onsetOut = "gh"; return true;
+        case 0xABD9u: onsetOut = "dh"; return true;
+        case 0xABDAu: onsetOut = "bh"; return true;
+        // Lonsum final consonants
+        case 0xABDBu: onsetOut = "k";  hasInherentAOut = false; return true;
+        case 0xABDCu: onsetOut = "l";  hasInherentAOut = false; return true;
+        case 0xABDDu: onsetOut = "m";  hasInherentAOut = false; return true;
+        case 0xABDEu: onsetOut = "p";  hasInherentAOut = false; return true;
+        case 0xABDFu: onsetOut = "n";  hasInherentAOut = false; return true;
+        case 0xABE0u: onsetOut = "t";  hasInherentAOut = false; return true;
+        case 0xABE1u: onsetOut = "ng"; hasInherentAOut = false; return true;
+        case 0xABE2u: onsetOut = "i";  hasInherentAOut = false; return true;
+        default: return false;
+    }
+}
+
+struct TriTerm {
+    const char* en;
+    const char* mtei;
+    const char* beng;
+};
+
+const std::vector<TriTerm>& calendarTriTerms() {
+    static const std::vector<TriTerm> kTerms = {
+        // 12 Manipuri Lunar Months (Thaban) + common spelling variants
+        {"Sajibu",    "ꯁꯖꯤꯕꯨ",       "শজিবু"},
+        {"Kalen",     "ꯀꯥꯂꯦꯟ",      "কালেন"},
+        {"Kalel",     "ꯀꯥꯂꯦꯜ",      "কালেল"},
+        {"Inga",      "ꯏꯉꯥ",        "ইঙা"},
+        {"Ingen",     "ꯏꯉꯦꯟ",       "ইঙেন"},
+        {"Thawan",    "ꯊꯋꯥꯟ",       "থৱান"},
+        {"Thawan",    "ꯊꯋꯥꯟ",       "থওয়ান"},
+        {"Langban",   "ꯂꯥꯡꯕꯟ",      "লাংবন"},
+        {"Mera",      "ꯃꯦꯔꯥ",       "মেরা"},
+        {"Hiyangei",  "ꯍꯤꯌꯥꯡꯒꯩ",    "হিয়াঙ্গৈ"},
+        {"Hiyangei",  "ꯍꯤꯌꯥꯡꯒꯩ",    "হিয়াংগৈ"},
+        {"Hiyanggei", "ꯍꯤꯌꯥꯡꯒꯩ",    "হিয়াঙ্গৈ"},
+        {"Poinu",     "ꯄꯣꯏꯅꯨ",       "পোইনু"},
+        {"Wakching",  "ꯋꯥꯛꯆꯤꯡ",     "ৱাকচিং"},
+        {"Wakching",  "ꯋꯥꯛꯆꯤꯡ",     "ওয়াকচিং"},
+        {"Phairen",   "ꯐꯥꯏꯔꯦꯟ",     "ফাইরেন"},
+        {"Fairen",    "ꯐꯥꯏꯔꯦꯟ",     "ফাইরেন"},
+        {"Lamta",     "ꯂꯝꯇꯥ",       "লমতা"},
+        {"Lamda",     "ꯂꯝꯗꯥ",       "লমদা"},
+        {"Anisuba",   "ꯑꯅꯤꯁꯨꯕ",     "অনিশুবা"},
+        // Lunar phases / observances
+        {"Thashi",    "ꯊꯥꯁꯤ",       "থাশি"},
+        {"Thanil",    "ꯊꯥꯅꯤꯜ",      "থানিল"},
+        {"Purnima",   "ꯄꯨꯔꯅꯤꯃꯥ",    "পূর্ণিমা"},
+        {"Amavasya",  "ꯑꯃꯥꯕꯁ꯭ꯌꯥ",   "অমাবস্যা"},
+        {"Ekadashi",  "ꯑꯦꯀꯥꯗꯁꯤ",    "একাদশী"},
+        // 7 Manipuri Weekdays
+        {"Nongmaijing", "ꯅꯣꯡꯃꯥꯏꯖꯤꯡ", "নোংমাইজিং"},
+        {"Ningthoukaba","ꯅꯤꯡꯊꯧꯀꯥꯕ",  "নিংথৌকাবা"},
+        {"Leipakpokpa", "ꯂꯩꯄꯥꯛꯄꯣꯛꯄ", "লৈপাকপোকপা"},
+        {"Yumsakeisa",  "ꯌꯨꯝꯁꯀꯩꯁ",   "য়ুমশকৈশা"},
+        {"Sagolsen",    "ꯁꯒꯣꯜꯁꯦꯜ",   "শগোলশেল"},
+        {"Irai",        "ꯏꯔꯥꯏ",      "ইরাই"},
+        {"Thangja",     "ꯊꯥꯡꯖ",      "থাংজ"},
+        // 12 Gregorian Months
+        {"January",   "ꯖꯥꯅꯨꯋꯥꯔꯤ",    "জানুয়ারী"},
+        {"February",  "ꯐꯦꯕ꯭ꯔꯨꯋꯥꯔꯤ",  "ফেব্রুয়ারী"},
+        {"March",     "ꯃꯥꯔ꯭ꯆ",       "মার্চ"},
+        {"April",     "ꯑꯦꯄ꯭ꯔꯤꯜ",     "এপ্রিল"},
+        {"May",       "ꯃꯦ",         "মে"},
+        {"June",      "ꯖꯨꯟ",        "জুন"},
+        {"July",      "ꯖꯨꯂꯥꯏ",      "জুলাই"},
+        {"August",    "ꯑꯣꯒꯁ꯭ꯠ",     "আগস্ট"},
+        {"September", "ꯁꯦꯞꯇꯦꯝꯕꯔ",   "সেপ্টেম্বর"},
+        {"October",   "ꯑꯣꯛꯇꯣꯕꯔ",    "অক্টোবর"},
+        {"November",  "ꯅꯚꯦꯝꯕꯔ",     "নভেম্বর"},
+        {"December",  "ꯗꯤꯁꯦꯝꯕꯔ",    "ডিসেম্বর"}
+    };
+    return kTerms;
+}
+
+std::string toLowerAsciiKey(std::string_view s) {
+    std::string out;
+    out.reserve(s.size());
+    for (unsigned char c : s) {
+        if (c >= 'A' && c <= 'Z') out.push_back(static_cast<char>(c - 'A' + 'a'));
+        else out.push_back(static_cast<char>(c));
+    }
+    return out;
+}
+
+int parseAnyDigit(uint32_t cp) {
+    if (cp >= '0' && cp <= '9') return static_cast<int>(cp - '0');
+    if (cp >= 0xABF0u && cp <= 0xABF9u) return static_cast<int>(cp - 0xABF0u); // Meitei Mayek
+    if (cp >= 0x09E6u && cp <= 0x09EFu) return static_cast<int>(cp - 0x09E6u); // Bengali
+    if (cp >= 0x0966u && cp <= 0x096Fu) return static_cast<int>(cp - 0x0966u); // Devanagari
+    return -1;
+}
+
+uint32_t digitForLocale(int d, LocaleId loc) {
+    int clamped = std::clamp(d, 0, 9);
+    if (loc == LocaleId::MniMtei) return 0xABF0u + static_cast<uint32_t>(clamped);
+    if (loc == LocaleId::MniBeng) return 0x09E6u + static_cast<uint32_t>(clamped);
+    if (loc == LocaleId::HiDeva)  return 0x0966u + static_cast<uint32_t>(clamped);
+    return static_cast<uint32_t>('0' + clamped);
+}
+
+bool isAsciiAlpha(uint32_t cp) {
+    return (cp >= 'A' && cp <= 'Z') || (cp >= 'a' && cp <= 'z');
+}
+
+std::string capitalizeAsciiWord(std::string w) {
+    if (!w.empty() && w[0] >= 'a' && w[0] <= 'z') {
+        w[0] = static_cast<char>(w[0] - 'a' + 'A');
+    }
+    return w;
+}
+
+} // namespace
+
+std::string mayekToLatin(std::string_view utf8) {
+    if (utf8.empty()) return {};
+    auto cps = decodeUtf8(utf8);
+    std::string out;
+    bool atWordStart = true;
+    size_t i = 0;
+    while (i < cps.size()) {
+        uint32_t cp = cps[i];
+        int dig = parseAnyDigit(cp);
+        if (dig >= 0) {
+            out.push_back(static_cast<char>('0' + dig));
+            atWordStart = false;
+            ++i;
+            continue;
+        }
+        if (cp == 0xABEBu) { // Cheikhei ꯫
+            out.push_back('.');
+            atWordStart = true;
+            ++i;
+            continue;
+        }
+        if (cp == 0x0964u) { // Bengali danda । used as day/month separator in Thaban
+            out.push_back('/');
+            atWordStart = true;
+            ++i;
+            continue;
+        }
+        const char* onset = nullptr;
+        bool inherentA = false;
+        if (mayekBaseLetterLatin(cp, onset, inherentA)) {
+            std::string chunk = onset;
+            ++i;
+            bool suppressedA = false;
+            bool explicitVowel = false;
+            while (i < cps.size()) {
+                uint32_t nxt = cps[i];
+                if (nxt == 0xABECu) { // Lum Iyek tone mark
+                    ++i;
+                } else if (nxt == 0xABEDu) { // Apun Iyek virama
+                    suppressedA = true;
+                    ++i;
+                    break;
+                } else if (isMayekDependentVowel(nxt)) {
+                    chunk += mayekDependentVowelLatin(nxt);
+                    explicitVowel = true;
+                    ++i;
+                } else if (nxt == 0xABEAu) { // Nung ꯪ (-ng)
+                    if (inherentA && !explicitVowel && !suppressedA) {
+                        chunk += "a";
+                        explicitVowel = true;
+                    }
+                    chunk += "ng";
+                    suppressedA = true;
+                    ++i;
+                } else {
+                    break;
+                }
+            }
+            if (inherentA && !explicitVowel && !suppressedA) {
+                chunk += "a";
+            }
+            if (atWordStart && !chunk.empty() && chunk[0] >= 'a' && chunk[0] <= 'z') {
+                chunk[0] = static_cast<char>(chunk[0] - 'a' + 'A');
+            }
+            out += chunk;
+            atWordStart = false;
+            continue;
+        }
+        appendUtf8(out, cp);
+        if (cp == ' ' || cp == '\t' || cp == '\n' || cp == '/' || cp == '-' || cp == '|') {
+            atWordStart = true;
+        } else {
+            atWordStart = false;
+        }
+        ++i;
+    }
+    return out;
+}
+
+std::string convertManipuriScript(std::string_view utf8, LocaleId targetScript) {
+    if (utf8.empty()) return {};
+    const auto& tri = calendarTriTerms();
+    auto lookupTri = [&](const std::string& token, ScriptKind srcKind) -> std::string {
+        if (srcKind == ScriptKind::Other) {
+            std::string lk = toLowerAsciiKey(token);
+            for (const auto& t : tri) {
+                if (toLowerAsciiKey(t.en) == lk) {
+                    if (targetScript == LocaleId::MniMtei) return t.mtei;
+                    if (targetScript == LocaleId::MniBeng) return t.beng;
+                    return t.en;
+                }
+            }
+        } else if (srcKind == ScriptKind::MeiteiMayek) {
+            for (const auto& t : tri) {
+                if (token == t.mtei) {
+                    if (targetScript == LocaleId::MniMtei) return t.mtei;
+                    if (targetScript == LocaleId::MniBeng) return t.beng;
+                    return t.en;
+                }
+            }
+        } else if (srcKind == ScriptKind::Bengali) {
+            std::string normTok = normalizeForKey(decodeUtf8(token));
+            for (const auto& t : tri) {
+                if (token == t.beng || normalizeForKey(decodeUtf8(t.beng)) == normTok) {
+                    if (targetScript == LocaleId::MniMtei) return t.mtei;
+                    if (targetScript == LocaleId::MniBeng) return t.beng;
+                    return t.en;
+                }
+            }
+        }
+        return {};
+    };
+
+    auto cps = decodeUtf8(utf8);
+    std::string out;
+    size_t i = 0;
+    while (i < cps.size()) {
+        uint32_t cp = cps[i];
+        int dig = parseAnyDigit(cp);
+        if (dig >= 0) {
+            appendUtf8(out, digitForLocale(dig, targetScript));
+            ++i;
+            continue;
+        }
+        // Bengali danda '।' (U+0964) used in Bengali Thaban ("১১।১২", "লমতা ৩০।শজিবু ১")
+        if (cp == 0x0964u) {
+            if (targetScript == LocaleId::MniBeng) appendUtf8(out, 0x0964u);
+            else out.push_back('/');
+            ++i;
+            continue;
+        }
+        if (isMayekWordChar(cp)) {
+            size_t j = i;
+            while (j < cps.size() && isMayekWordChar(cps[j])) ++j;
+            std::string word = encodeUtf8(std::vector<uint32_t>(
+                cps.begin() + static_cast<ptrdiff_t>(i),
+                cps.begin() + static_cast<ptrdiff_t>(j)));
+            std::string hit = lookupTri(word, ScriptKind::MeiteiMayek);
+            if (!hit.empty()) {
+                out += hit;
+            } else if (targetScript == LocaleId::MniMtei) {
+                out += word;
+            } else if (targetScript == LocaleId::MniBeng) {
+                out += mayekToBengali(word).text;
+            } else {
+                out += capitalizeAsciiWord(mayekToLatin(word));
+            }
+            i = j;
+            continue;
+        }
+        if (isBengaliWordChar(cp)) {
+            size_t j = i;
+            while (j < cps.size() && isBengaliWordChar(cps[j])) ++j;
+            std::string word = encodeUtf8(std::vector<uint32_t>(
+                cps.begin() + static_cast<ptrdiff_t>(i),
+                cps.begin() + static_cast<ptrdiff_t>(j)));
+            std::string hit = lookupTri(word, ScriptKind::Bengali);
+            if (!hit.empty()) {
+                out += hit;
+            } else if (targetScript == LocaleId::MniBeng) {
+                out += word;
+            } else if (targetScript == LocaleId::MniMtei) {
+                out += bengaliToMayek(word).text;
+            } else {
+                std::string viaMayek = bengaliToMayek(word).text;
+                std::string hit2 = lookupTri(viaMayek, ScriptKind::MeiteiMayek);
+                out += !hit2.empty() ? hit2 : capitalizeAsciiWord(mayekToLatin(viaMayek));
+            }
+            i = j;
+            continue;
+        }
+        if (isAsciiAlpha(cp)) {
+            size_t j = i;
+            while (j < cps.size() && isAsciiAlpha(cps[j])) ++j;
+            std::string word = encodeUtf8(std::vector<uint32_t>(
+                cps.begin() + static_cast<ptrdiff_t>(i),
+                cps.begin() + static_cast<ptrdiff_t>(j)));
+            std::string hit = lookupTri(word, ScriptKind::Other);
+            if (!hit.empty()) {
+                out += hit;
+            } else if (targetScript == LocaleId::En) {
+                out += word;
+            } else if (targetScript == LocaleId::MniMtei) {
+                out += latinToMayek(word, false, false);
+            } else if (targetScript == LocaleId::MniBeng) {
+                std::string m = latinToMayek(word, false, false);
+                std::string hit2 = lookupTri(m, ScriptKind::MeiteiMayek);
+                out += !hit2.empty() ? hit2 : mayekToBengali(m).text;
+            } else {
+                out += word;
+            }
+            i = j;
+            continue;
+        }
+        appendUtf8(out, cp);
+        ++i;
+    }
+    return out;
+}
+
 } // namespace omega::localization

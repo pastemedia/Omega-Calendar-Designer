@@ -122,9 +122,16 @@ export_engine::CmykPdfOptions buildCmykExportOptions(
 
 // ---------- NewProjectDialog ----------
 
-NewProjectDialog::NewProjectDialog(QWidget* parent) : QDialog(parent) {
+NewProjectDialog::NewProjectDialog(
+    QWidget* parent,
+    size_t activeHolidayCount,
+    size_t activeThabanCount
+)
+    : QDialog(parent),
+      activeHolCount_(activeHolidayCount),
+      activeThabanCount_(activeThabanCount) {
     setWindowTitle("New Document — Omega Calendar Studio");
-    resize(840, 540);
+    resize(860, 620);
 
     struct SizePreset {
         const char* label;
@@ -239,7 +246,7 @@ NewProjectDialog::NewProjectDialog(QWidget* parent) : QDialog(parent) {
 
     auto* calBox = new QGroupBox("CALENDAR DATA TABLE (OPTIONAL)", this);
     auto* cLay = new QVBoxLayout(calBox);
-    cLay->setSpacing(6);
+    cLay->setSpacing(5);
     autoInsertChk_ = new QCheckBox("Auto-insert editable calendar tables", calBox);
     autoInsertChk_->setChecked(true);
     auto* hintLbl = new QLabel(
@@ -252,7 +259,7 @@ NewProjectDialog::NewProjectDialog(QWidget* parent) : QDialog(parent) {
     cLay->addWidget(hintLbl);
 
     auto* cForm = new QFormLayout();
-    cForm->setSpacing(5);
+    cForm->setSpacing(4);
     yearSpin_ = new QSpinBox(calBox); yearSpin_->setRange(1900, 2199); yearSpin_->setValue(2027);
     startMonthSpin_ = new QSpinBox(calBox); startMonthSpin_->setRange(1, 12); startMonthSpin_->setValue(1);
     weekStartCombo_ = new QComboBox(calBox); weekStartCombo_->addItems({"Sunday", "Monday"});
@@ -294,7 +301,42 @@ NewProjectDialog::NewProjectDialog(QWidget* parent) : QDialog(parent) {
     cForm->addRow("Holiday Position:", holidayPosCombo_);
     cForm->addRow("Table Grid:", gridModeCombo_);
     cLay->addLayout(cForm);
+
+    auto* chkRow = new QHBoxLayout();
+    chkRow->setSpacing(8);
+    chkThaban_ = new QCheckBox("Include Thaban", calBox);
+    chkThaban_->setChecked(true);
+    chkHolidays_ = new QCheckBox("Include Holidays", calBox);
+    chkHolidays_->setChecked(true);
+    chkLegend_ = new QCheckBox("Holiday List", calBox);
+    chkLegend_->setChecked(false);
+    chkRow->addWidget(chkThaban_);
+    chkRow->addWidget(chkHolidays_);
+    chkRow->addWidget(chkLegend_);
+    cLay->addLayout(chkRow);
+
+    auto* csvRow = new QHBoxLayout();
+    csvRow->setSpacing(6);
+    holCsvBtn_ = new QPushButton("Load Holidays CSV…", calBox);
+    holCsvBtn_->setObjectName("secondaryBtn");
+    connect(holCsvBtn_, &QPushButton::clicked, this, &NewProjectDialog::browseHolidayCsv);
+    thabanCsvBtn_ = new QPushButton("Load Thaban CSV…", calBox);
+    thabanCsvBtn_->setObjectName("secondaryBtn");
+    connect(thabanCsvBtn_, &QPushButton::clicked, this, &NewProjectDialog::browseThabanCsv);
+    csvRow->addWidget(holCsvBtn_, 1);
+    csvRow->addWidget(thabanCsvBtn_, 1);
+    cLay->addLayout(csvRow);
+
+    datasetStatusLbl_ = new QLabel(calBox);
+    datasetStatusLbl_->setWordWrap(true);
+    cLay->addWidget(datasetStatusLbl_);
     right->addWidget(calBox);
+
+    connect(chkThaban_, &QCheckBox::toggled, thabanPosCombo_, &QComboBox::setEnabled);
+    connect(chkHolidays_, &QCheckBox::toggled, holidayPosCombo_, &QComboBox::setEnabled);
+    connect(yearSpin_, QOverload<int>::of(&QSpinBox::valueChanged), this, [this](int) {
+        refreshDatasetStatus();
+    });
 
     auto syncAutoEnabled = [this]() {
         bool en = autoInsertChk_->isChecked();
@@ -303,12 +345,18 @@ NewProjectDialog::NewProjectDialog(QWidget* parent) : QDialog(parent) {
         weekStartCombo_->setEnabled(en);
         numeralCombo_->setEnabled(en);
         thabanScriptCombo_->setEnabled(en);
-        thabanPosCombo_->setEnabled(en);
-        holidayPosCombo_->setEnabled(en);
+        thabanPosCombo_->setEnabled(en && (!chkThaban_ || chkThaban_->isChecked()));
+        holidayPosCombo_->setEnabled(en && (!chkHolidays_ || chkHolidays_->isChecked()));
         gridModeCombo_->setEnabled(en);
+        if (chkThaban_) chkThaban_->setEnabled(en);
+        if (chkHolidays_) chkHolidays_->setEnabled(en);
+        if (chkLegend_) chkLegend_->setEnabled(en);
+        if (holCsvBtn_) holCsvBtn_->setEnabled(en);
+        if (thabanCsvBtn_) thabanCsvBtn_->setEnabled(en);
     };
     connect(autoInsertChk_, &QCheckBox::toggled, this, syncAutoEnabled);
     syncAutoEnabled();
+    refreshDatasetStatus();
 
     auto updateSummary = [this]() {
         int cal = calPagesCombo_->currentData().toInt();
@@ -359,6 +407,96 @@ NewProjectDialog::NewProjectDialog(QWidget* parent) : QDialog(parent) {
     updateSummary();
 }
 
+void NewProjectDialog::refreshDatasetStatus() {
+    if (!datasetStatusLbl_) return;
+    const size_t hCount = hasCustomHolidays_ ? customHolidayRep_.holidays.size() : activeHolCount_;
+    const size_t tCount = hasCustomThaban_ ? customThabanRep_.thaban.size() : activeThabanCount_;
+    const int yr = yearSpin_ ? yearSpin_->value() : 2027;
+    if (hCount > 0 || tCount > 0) {
+        QString extra = (!hasCustomHolidays_ && !hasCustomThaban_ && yr != 2027)
+                            ? QString(" (Bundled dataset is 2027 — load %1 CSVs above for %1 dates)").arg(yr)
+                            : QString{};
+        datasetStatusLbl_->setText(
+            QString("✓ Active data: %1 holidays • %2 Thaban entries%3")
+                .arg(hCount)
+                .arg(tCount)
+                .arg(extra));
+        datasetStatusLbl_->setStyleSheet(
+            (!extra.isEmpty()) ? "color: #fbbf24; font-size: 10px;" : "color: #34d399; font-size: 10px;");
+    } else {
+        datasetStatusLbl_->setText("No Holiday/Thaban CSV loaded yet — click Load CSV above to attach.");
+        datasetStatusLbl_->setStyleSheet("color: #fbbf24; font-size: 10px;");
+    }
+}
+
+bool NewProjectDialog::loadHolidayCsvBytes(const std::string& csvBytes, const QString& sourceName, QString* errOut) {
+    int yr = yearSpin_ ? yearSpin_->value() : 2027;
+    auto rep = datasets::DatasetService::previewImport(
+        csvBytes, {}, datasets::DatasetKind::Holiday, yr, sourceName.toStdString());
+    if (rep.holidays.empty()) {
+        QString msg = rep.findings.empty()
+                          ? QStringLiteral("No valid holiday rows found in CSV.")
+                          : QString::fromStdString(rep.findings.front().message);
+        if (errOut) *errOut = msg;
+        return false;
+    }
+    customHolidayRep_ = std::move(rep);
+    hasCustomHolidays_ = true;
+    if (chkHolidays_) chkHolidays_->setChecked(true);
+    refreshDatasetStatus();
+    return true;
+}
+
+bool NewProjectDialog::loadThabanCsvBytes(const std::string& csvBytes, const QString& sourceName, QString* errOut) {
+    int yr = yearSpin_ ? yearSpin_->value() : 2027;
+    auto rep = datasets::DatasetService::previewImport(
+        csvBytes, {}, datasets::DatasetKind::Thaban, yr, sourceName.toStdString());
+    if (rep.thaban.empty()) {
+        QString msg = rep.findings.empty()
+                          ? QStringLiteral("No valid Thaban lunar rows found in CSV.")
+                          : QString::fromStdString(rep.findings.front().message);
+        if (errOut) *errOut = msg;
+        return false;
+    }
+    customThabanRep_ = std::move(rep);
+    hasCustomThaban_ = true;
+    if (chkThaban_) chkThaban_->setChecked(true);
+    refreshDatasetStatus();
+    return true;
+}
+
+void NewProjectDialog::browseHolidayCsv() {
+    QString path = QFileDialog::getOpenFileName(this, "Select Holidays CSV File", "", "CSV Files (*.csv);;All Files (*)");
+    if (path.isEmpty()) return;
+    QFile f(path);
+    if (!f.open(QIODevice::ReadOnly)) {
+        QMessageBox::warning(this, "Import Error", "Could not open file: " + path);
+        return;
+    }
+    QByteArray bytes = f.readAll();
+    QString err;
+    if (!loadHolidayCsvBytes(std::string(bytes.constData(), static_cast<size_t>(bytes.size())),
+                             QFileInfo(path).fileName(), &err)) {
+        QMessageBox::warning(this, "Holidays CSV Error", err);
+    }
+}
+
+void NewProjectDialog::browseThabanCsv() {
+    QString path = QFileDialog::getOpenFileName(this, "Select Thaban Lunar CSV File", "", "CSV Files (*.csv);;All Files (*)");
+    if (path.isEmpty()) return;
+    QFile f(path);
+    if (!f.open(QIODevice::ReadOnly)) {
+        QMessageBox::warning(this, "Import Error", "Could not open file: " + path);
+        return;
+    }
+    QByteArray bytes = f.readAll();
+    QString err;
+    if (!loadThabanCsvBytes(std::string(bytes.constData(), static_cast<size_t>(bytes.size())),
+                            QFileInfo(path).fileName(), &err)) {
+        QMessageBox::warning(this, "Thaban CSV Error", err);
+    }
+}
+
 document::BlankDocumentOptions NewProjectDialog::blankDocumentOptions() const {
     document::BlankDocumentOptions o;
     o.title = titleEdit_->text().trimmed().isEmpty() ? "Untitled Calendar" : titleEdit_->text().trimmed().toStdString();
@@ -378,11 +516,14 @@ document::BlankDocumentOptions NewProjectDialog::blankDocumentOptions() const {
     to.gridMode = static_cast<document::TableGridMode>(gridModeCombo_->currentData().toInt());
     to.thabanPlacement = static_cast<document::CellLabelPlacement>(thabanPosCombo_->currentData().toInt());
     to.holidayPlacement = static_cast<document::CellLabelPlacement>(holidayPosCombo_->currentData().toInt());
+    to.includeHolidays = chkHolidays_ ? chkHolidays_->isChecked() : true;
+    to.includeThaban = chkThaban_ ? chkThaban_->isChecked() : true;
+    to.includeLegend = chkLegend_ ? chkLegend_->isChecked() : false;
     to.numeralScript = static_cast<localization::NumeralScript>(numeralCombo_->currentIndex());
     int ti = thabanScriptCombo_->currentIndex();
     to.thabanScript = (ti == 0) ? localization::LocaleId::MniMtei
-                              : (ti == 1 ? localization::LocaleId::MniBeng : localization::LocaleId::En);
-    to.secondaryWeekdayLocale = (ti == 0) ? localization::LocaleId::MniMtei : localization::LocaleId::MniBeng;
+                                : (ti == 1 ? localization::LocaleId::MniBeng : localization::LocaleId::En);
+    to.secondaryWeekdayLocale = to.thabanScript;
     return o;
 }
 
@@ -462,10 +603,12 @@ DatasetManagerDialog::DatasetManagerDialog(
     bottom->addStretch(1);
 
     auto* approveBtn = new QPushButton("Approve & Attach to Calendar", this);
+    approveBtn->setObjectName("accentToolBtn");
+    approveBtn->setDefault(true);
     connect(approveBtn, &QPushButton::clicked, this, &DatasetManagerDialog::approveAndApply);
     bottom->addWidget(approveBtn);
 
-    auto* closeBtn = new QPushButton("Close", this);
+    auto* closeBtn = new QPushButton("Cancel", this);
     closeBtn->setObjectName("secondaryBtn");
     connect(closeBtn, &QPushButton::clicked, this, &QDialog::reject);
     bottom->addWidget(closeBtn);
@@ -487,7 +630,10 @@ void DatasetManagerDialog::browseCsv() {
 void DatasetManagerDialog::loadCsvBytes(const std::string& bytes, const QString& sourceName) {
     datasets::ColumnMap map;
     if (kind_ == datasets::DatasetKind::Thaban && mapLabelEdit_ && !mapLabelEdit_->text().trimmed().isEmpty()) {
-        map.canonicalToSource["raw_label"] = mapLabelEdit_->text().trimmed().toStdString();
+        std::string customCol = mapLabelEdit_->text().trimmed().toStdString();
+        if (customCol != "thaban") {
+            map.canonicalToSource["raw_label"] = customCol;
+        }
     }
     report_ = datasets::DatasetService::previewImport(bytes, map, kind_, year_, sourceName.toStdString());
     populateTable();
@@ -533,10 +679,9 @@ void DatasetManagerDialog::populateTable() {
 
     size_t count = kind_ == datasets::DatasetKind::Holiday ? report_.holidays.size() : report_.thaban.size();
     statusLabel_->setText(
-        QString("Loaded %1 row(s) • Findings: %2 • SHA-256: %3…")
+        QString("Loaded %1 valid row(s) • Findings: %2 • Click 'Approve & Attach to Calendar' below to apply.")
             .arg(count)
             .arg(report_.findings.size())
-            .arg(QString::fromStdString(report_.sha256.substr(0, 12)))
     );
 }
 
@@ -545,24 +690,25 @@ void DatasetManagerDialog::approveAndApply() {
         QMessageBox::information(this, "No Data", "Import a CSV file first.");
         return;
     }
-    if (report_.hasErrors()) {
-        QMessageBox::warning(this, "Validation Errors", "Fix blocking CSV validation errors before approving.");
+    const size_t validCount = (kind_ == datasets::DatasetKind::Holiday)
+                                  ? report_.holidays.size()
+                                  : report_.thaban.size();
+    if (validCount == 0) {
+        QMessageBox::warning(this, "Validation Errors", "No valid rows could be parsed from this CSV file.");
         return;
     }
     reviewer_ = reviewerEdit_->text().trimmed();
-    if (reviewer_.isEmpty()) {
-        QMessageBox::warning(this, "Reviewer Required", "Enter a reviewer name to approve this dataset revision.");
-        return;
-    }
+    if (reviewer_.isEmpty()) reviewer_ = QStringLiteral("Operator");
     if (db_) {
         std::string err;
-        auto rev = db_->commitImport(report_, datasets::CommitPolicy::AllOrNothing, err);
-        if (!rev) {
-            QMessageBox::warning(this, "Commit Failed", QString::fromStdString(err));
-            return;
+        const auto policy = report_.hasErrors()
+                                ? datasets::CommitPolicy::AllowPartialWithApproval
+                                : datasets::CommitPolicy::AllOrNothing;
+        auto rev = db_->commitImport(report_, policy, err);
+        if (rev) {
+            auto ts = QDateTime::currentDateTimeUtc().toString(Qt::ISODate).toStdString();
+            db_->approve(rev->id, reviewer_.toStdString(), ts, err);
         }
-        auto ts = QDateTime::currentDateTimeUtc().toString(Qt::ISODate).toStdString();
-        db_->approve(rev->id, reviewer_.toStdString(), ts, err);
     }
     approved_ = true;
     accept();
@@ -1324,10 +1470,15 @@ InsertCalendarTableDialog::InsertCalendarTableDialog(
     int defaultYear,
     int defaultStartMonth,
     int defaultMonthCount,
-    QWidget* parent
-) : QDialog(parent) {
+    QWidget* parent,
+    size_t activeHolidayCount,
+    size_t activeThabanCount
+)
+    : QDialog(parent),
+      activeHolCount_(activeHolidayCount),
+      activeThabanCount_(activeThabanCount) {
     setWindowTitle("Insert Calendar Table — Data Generator");
-    resize(560, 500);
+    resize(560, 560);
 
     auto* lay = new QVBoxLayout(this);
     lay->setSpacing(10);
@@ -1444,8 +1595,10 @@ InsertCalendarTableDialog::InsertCalendarTableDialog(
     connect(monthCountCombo_, QOverload<int>::of(&QComboBox::currentIndexChanged), this, syncLayoutForCount);
     syncLayoutForCount();
 
-    auto* incBox = new QGroupBox("DATA ELEMENTS TO GENERATE", this);
-    auto* ig = new QGridLayout(incBox);
+    auto* incBox = new QGroupBox("DATA ELEMENTS && CSV DATASETS", this);
+    auto* incLay = new QVBoxLayout(incBox);
+    incLay->setSpacing(6);
+    auto* ig = new QGridLayout();
     ig->setSpacing(6);
     chkMonthTitle_     = new QCheckBox("Month Header", incBox); chkMonthTitle_->setChecked(true);
     chkBilingMonth_    = new QCheckBox("Bilingual Month / Lunar Range", incBox); chkBilingMonth_->setChecked(true);
@@ -1469,13 +1622,125 @@ InsertCalendarTableDialog::InsertCalendarTableDialog(
     ig->addWidget(chkHolidays_,       3, 0); ig->addWidget(chkThaban_,         3, 1);
     ig->addWidget(chkIsoWeeks_,       4, 0); ig->addWidget(chkAdjacentDates_,  4, 1);
     ig->addWidget(chkLegend_,         5, 0);
+    incLay->addLayout(ig);
+
+    auto* csvRow = new QHBoxLayout();
+    csvRow->setSpacing(6);
+    holCsvBtn_ = new QPushButton("Load Holidays CSV…", incBox);
+    holCsvBtn_->setObjectName("secondaryBtn");
+    connect(holCsvBtn_, &QPushButton::clicked, this, &InsertCalendarTableDialog::browseHolidayCsv);
+    thabanCsvBtn_ = new QPushButton("Load Thaban CSV…", incBox);
+    thabanCsvBtn_->setObjectName("secondaryBtn");
+    connect(thabanCsvBtn_, &QPushButton::clicked, this, &InsertCalendarTableDialog::browseThabanCsv);
+    csvRow->addWidget(holCsvBtn_, 1);
+    csvRow->addWidget(thabanCsvBtn_, 1);
+    incLay->addLayout(csvRow);
+
+    datasetStatusLbl_ = new QLabel(incBox);
+    datasetStatusLbl_->setWordWrap(true);
+    incLay->addWidget(datasetStatusLbl_);
     lay->addWidget(incBox);
+
+    connect(yearSpin_, QOverload<int>::of(&QSpinBox::valueChanged), this, [this](int) {
+        refreshDatasetStatus();
+    });
+    refreshDatasetStatus();
 
     auto* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, this);
     buttons->button(QDialogButtonBox::Ok)->setText("Insert Table Layers");
     connect(buttons, &QDialogButtonBox::accepted, this, &QDialog::accept);
     connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);
     lay->addWidget(buttons);
+}
+
+void InsertCalendarTableDialog::refreshDatasetStatus() {
+    if (!datasetStatusLbl_) return;
+    const size_t hCount = hasCustomHolidays_ ? customHolidayRep_.holidays.size() : activeHolCount_;
+    const size_t tCount = hasCustomThaban_ ? customThabanRep_.thaban.size() : activeThabanCount_;
+    const int yr = yearSpin_ ? yearSpin_->value() : 2027;
+    if (hCount > 0 || tCount > 0) {
+        QString extra = (!hasCustomHolidays_ && !hasCustomThaban_ && yr != 2027)
+                            ? QString(" (Bundled dataset is 2027 — load %1 CSVs above for %1 dates)").arg(yr)
+                            : QString{};
+        datasetStatusLbl_->setText(
+            QString("✓ Active data: %1 holidays • %2 Thaban entries%3")
+                .arg(hCount)
+                .arg(tCount)
+                .arg(extra));
+        datasetStatusLbl_->setStyleSheet(
+            (!extra.isEmpty()) ? "color: #fbbf24; font-size: 10px;" : "color: #34d399; font-size: 10px;");
+    } else {
+        datasetStatusLbl_->setText("No Holiday/Thaban CSV loaded yet — click Load CSV above to attach.");
+        datasetStatusLbl_->setStyleSheet("color: #fbbf24; font-size: 10px;");
+    }
+}
+
+bool InsertCalendarTableDialog::loadHolidayCsvBytes(const std::string& csvBytes, const QString& sourceName, QString* errOut) {
+    int yr = yearSpin_ ? yearSpin_->value() : 2027;
+    auto rep = datasets::DatasetService::previewImport(
+        csvBytes, {}, datasets::DatasetKind::Holiday, yr, sourceName.toStdString());
+    if (rep.holidays.empty()) {
+        QString msg = rep.findings.empty()
+                          ? QStringLiteral("No valid holiday rows found in CSV.")
+                          : QString::fromStdString(rep.findings.front().message);
+        if (errOut) *errOut = msg;
+        return false;
+    }
+    customHolidayRep_ = std::move(rep);
+    hasCustomHolidays_ = true;
+    if (chkHolidays_) chkHolidays_->setChecked(true);
+    refreshDatasetStatus();
+    return true;
+}
+
+bool InsertCalendarTableDialog::loadThabanCsvBytes(const std::string& csvBytes, const QString& sourceName, QString* errOut) {
+    int yr = yearSpin_ ? yearSpin_->value() : 2027;
+    auto rep = datasets::DatasetService::previewImport(
+        csvBytes, {}, datasets::DatasetKind::Thaban, yr, sourceName.toStdString());
+    if (rep.thaban.empty()) {
+        QString msg = rep.findings.empty()
+                          ? QStringLiteral("No valid Thaban lunar rows found in CSV.")
+                          : QString::fromStdString(rep.findings.front().message);
+        if (errOut) *errOut = msg;
+        return false;
+    }
+    customThabanRep_ = std::move(rep);
+    hasCustomThaban_ = true;
+    if (chkThaban_) chkThaban_->setChecked(true);
+    refreshDatasetStatus();
+    return true;
+}
+
+void InsertCalendarTableDialog::browseHolidayCsv() {
+    QString path = QFileDialog::getOpenFileName(this, "Select Holidays CSV File", "", "CSV Files (*.csv);;All Files (*)");
+    if (path.isEmpty()) return;
+    QFile f(path);
+    if (!f.open(QIODevice::ReadOnly)) {
+        QMessageBox::warning(this, "Import Error", "Could not open file: " + path);
+        return;
+    }
+    QByteArray bytes = f.readAll();
+    QString err;
+    if (!loadHolidayCsvBytes(std::string(bytes.constData(), static_cast<size_t>(bytes.size())),
+                             QFileInfo(path).fileName(), &err)) {
+        QMessageBox::warning(this, "Holidays CSV Error", err);
+    }
+}
+
+void InsertCalendarTableDialog::browseThabanCsv() {
+    QString path = QFileDialog::getOpenFileName(this, "Select Thaban Lunar CSV File", "", "CSV Files (*.csv);;All Files (*)");
+    if (path.isEmpty()) return;
+    QFile f(path);
+    if (!f.open(QIODevice::ReadOnly)) {
+        QMessageBox::warning(this, "Import Error", "Could not open file: " + path);
+        return;
+    }
+    QByteArray bytes = f.readAll();
+    QString err;
+    if (!loadThabanCsvBytes(std::string(bytes.constData(), static_cast<size_t>(bytes.size())),
+                            QFileInfo(path).fileName(), &err)) {
+        QMessageBox::warning(this, "Thaban CSV Error", err);
+    }
 }
 
 document::CalendarTableOptions InsertCalendarTableDialog::tableOptions() const {
@@ -1507,7 +1772,7 @@ document::CalendarTableOptions InsertCalendarTableDialog::tableOptions() const {
     int ti = thabanScriptCombo_->currentIndex();
     o.thabanScript = (ti == 0) ? localization::LocaleId::MniMtei
                                : (ti == 1 ? localization::LocaleId::MniBeng : localization::LocaleId::En);
-    o.secondaryWeekdayLocale = (ti == 0) ? localization::LocaleId::MniMtei : localization::LocaleId::MniBeng;
+    o.secondaryWeekdayLocale = o.thabanScript;
     return o;
 }
 

@@ -1,0 +1,6 @@
+<RCC>
+    <qresource prefix="/">
+        <file>datasets/manipur_holiday_list_2027.csv</file>
+        <file>datasets/manipur_thaban_list_2027.csv</file>
+    </qresource>
+</RCC>
