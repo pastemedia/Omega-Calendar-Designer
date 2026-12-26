@@ -4,6 +4,22 @@
 #include "ui/project_files.hpp"
 #include "export/pdf_exporter.hpp"
 #include "preflight/preflight_service.hpp"
+#include <QMap>
+#include <QDrag>
+#include <QMimeData>
+#include <QListView>
+#include <QDir>
+#include <QDateTime>
+#include <QFileInfo>
+#include <QFontComboBox>
+#include <QSignalBlocker>
+#include <QSpinBox>
+#include <QPainterPath>
+#include <QDialog>
+#include <QMouseEvent>
+#include "document/ocal_archive.hpp"
+#include "core/sha256.hpp"
+#include <QSaveFile>
 #include <QApplication>
 #include <QCheckBox>
 #include <QColorDialog>
@@ -85,6 +101,13 @@ void MainWindow::setupStudioActions(QMenu* menu) {
     addAction(focus);
     focus->setToolTip("F11 to enter or leave full screen");
     guideBar_->addAction(focus);
+    menu->addAction("Business calendars…",this,&MainWindow::businessTemplate);
+    menu->addAction("Brand kits…",this,&MainWindow::brandKit);
+    menu->addAction("Replace colour…",this,&MainWindow::replaceColours);
+    menu->addAction("Grid presets…",this,&MainWindow::gridPresets);
+    menu->addAction("Edit curve nodes…",this,&MainWindow::editCurve);
+    menu->addAction("Production checks…",this,&MainWindow::productionCheck);
+    menu->addAction("Asset library…",this,&MainWindow::assetLibrary);
     photosAction_=menu->addAction("Photos",this,&MainWindow::photoManager);
     guideBar_->addAction(photosAction_);
     guideBar_->addAction(menu->addAction("Check calendar",this,&MainWindow::reviewCalendar));
@@ -303,6 +326,220 @@ void MainWindow::updatePhotos() {
     }
     photosAction_->setText(missing?QString("Photos · %1 empty").arg(missing):"Photos");
 }
+namespace {
+class AssetTray final : public QListWidget {
+public:
+    using QListWidget::QListWidget;
+    void startDrag(Qt::DropActions) override {
+        if (!currentItem()) return;
+        QDrag drag(this);
+        auto* mime=new QMimeData;
+        mime->setData("application/x-omega-vector",currentItem()->data(Qt::UserRole).toString().toUtf8());
+        drag.setMimeData(mime);
+        drag.setPixmap(currentItem()->icon().pixmap(90,54));
+        drag.setHotSpot({45,27});
+        drag.exec(Qt::CopyAction);
+    }
+};
+}
+
+void MainWindow::assetLibrary() {
+    if (currentPageIndex_ >= doc_.pages.size()) return;
+    QDialog dialog(this);
+    dialog.setWindowTitle("SVG asset library");
+    dialog.resize(670,475);
+    auto* layout = new QVBoxLayout(&dialog);
+    auto* filters = new QHBoxLayout;
+    auto* category = new QComboBox;
+    category->addItem("All assets");
+    for (const auto& a : document::vectorAssets)
+        if (category->findText(a.category)<0) category->addItem(a.category);
+    category->setMaxVisibleItems(category->count());
+    category->setAccessibleName("Asset category");
+    category->addItem("Favourites");
+    category->addItem("Recent");
+    QSettings preferences;
+    auto stars=preferences.value("library/favourites").toStringList();
+    const auto recent=preferences.value("library/recent").toStringList();
+    auto* star=new QPushButton("Favourite");
+    star->setAutoDefault(false);
+    star->setMinimumWidth(star->fontMetrics().horizontalAdvance("Unfavourite")+38);
+    auto* search = new QLineEdit;
+    search->setPlaceholderText("Search assets or industries, e.g. school, ring or car");
+    search->setClearButtonEnabled(true);
+    filters->addWidget(category);
+    filters->addWidget(search);
+    filters->addWidget(star);
+    layout->addLayout(filters);
+
+    const QMap<QString,QString> aliases{
+        {"Education","college university tuition academy coaching"},
+        {"Healthcare","health care clinic medical doctor pharmacy"},
+        {"Construction","builder contractor building tools"},
+        {"Automobiles","cars vehicles motors garage automotive"},
+        {"Jewellery","jewelry jeweller ornaments gold silver"},
+        {"Fashion","boutique clothing tailoring apparel textile"},
+        {"Food and dining","restaurant cafe bakery catering"},
+        {"Travel and hotels","tourism hospitality flights"},
+        {"Agriculture","farming crops garden"},
+        {"Banking and finance","bank insurance accounting money"},
+        {"Real estate","property housing rental"},
+        {"Technology","computer electronics software IT"}
+    };
+    auto* list = new QListWidget;
+    list->setViewMode(QListView::IconMode);
+    list->setMovement(QListView::Static);
+    list->setResizeMode(QListView::Adjust);
+    list->setGridSize({150,108});
+    list->setIconSize({134,76});
+    list->setUniformItemSizes(true);
+    list->setVerticalScrollMode(QAbstractItemView::ScrollPerPixel);
+    layout->addWidget(list);
+    for (const auto& a : document::vectorAssets) {
+        QPixmap tile(268,152);
+        tile.setDevicePixelRatio(2);
+        tile.fill(QColor("#f1f5f9"));
+        QPainter painter(&tile);
+        painter.setRenderHint(QPainter::Antialiasing);
+        const double h = std::min(56.,114./a.aspect), w = h*a.aspect;
+        painter.fillPath(assetPath(a,{67-w/2,38-h/2,w,h}),QColor(a.colour));
+        painter.end();
+        auto* item = new QListWidgetItem(QIcon(tile),a.name,list);
+        item->setData(Qt::UserRole,a.id);
+        item->setData(Qt::UserRole+1,a.category);
+        item->setToolTip(QString("%1 · %2").arg(a.category,a.name));
+        item->setData(Qt::UserRole+2,item->toolTip()+" "+aliases.value(a.category)
+                      +" "+QString(a.id).section('-',1).replace('-', ' '));
+    }
+    auto* info = new QLabel;
+    layout->addWidget(info);
+    auto* buttons = new QDialogButtonBox(QDialogButtonBox::Cancel);
+    auto* save = buttons->addButton("Save SVG…",QDialogButtonBox::ActionRole);
+    auto* insert = buttons->addButton("Insert on page",QDialogButtonBox::AcceptRole);
+    insert->setDefault(true);
+    layout->addWidget(buttons);
+    auto filter = [&] {
+        const auto terms=search->text().simplified().split(' ',Qt::SkipEmptyParts);
+        QListWidgetItem* first = nullptr;
+        int matches = 0;
+        for (int i=0; i<list->count(); ++i) {
+            auto* item = list->item(i);
+            const auto id=item->data(Qt::UserRole).toString();
+            bool show = !category->currentIndex() || item->data(Qt::UserRole+1)==category->currentText()
+                      || (category->currentText()=="Favourites" && stars.contains(id))
+                      || (category->currentText()=="Recent" && recent.contains(id));
+            const QString keywords=item->data(Qt::UserRole+2).toString();
+            for (const auto& term:terms) {
+                if (!keywords.contains(term,Qt::CaseInsensitive)) {show=false;break;}
+            }
+            item->setHidden(!show);
+            if (show) {
+                if (!first) first=item;
+                ++matches;
+            }
+        }
+        list->setCurrentItem(first);
+        if (first) list->scrollToTop();
+        insert->setEnabled(matches>0);
+        save->setEnabled(matches>0);
+        info->setText(matches ? QString("%1 found · Double-click to insert. Drag to move and use Fill to recolour.").arg(matches)
+                              : "No matching assets. Clear the search or choose All assets.");
+    };
+    auto updateStar=[&] {
+        auto* item=list->currentItem();
+        star->setEnabled(item);
+        star->setText(item && stars.contains(item->data(Qt::UserRole).toString()) ? "Unfavourite" : "Favourite");
+    };
+    connect(list,&QListWidget::currentItemChanged,&dialog,updateStar);
+    connect(star,&QPushButton::clicked,&dialog,[&] {
+        if (!list->currentItem()) return;
+        auto id=list->currentItem()->data(Qt::UserRole).toString();
+        if (!stars.removeAll(id)) stars<<id;
+        preferences.setValue("library/favourites",stars);
+        if (category->currentText()=="Favourites") filter();
+        updateStar();
+    });
+    auto* pin=buttons->addButton("Drag from panel",QDialogButtonBox::ActionRole);
+    connect(pin,&QPushButton::clicked,&dialog,[&] {
+        auto* dock=new QDockWidget("Assets · "+category->currentText(),this);
+        dock->setAttribute(Qt::WA_DeleteOnClose);
+        auto* tray=new AssetTray;
+        tray->setDragEnabled(true);
+        tray->setDragDropMode(QAbstractItemView::DragOnly);
+        tray->setIconSize({74,44});
+        for (int i=0;i<list->count();++i) if (!list->item(i)->isHidden()) tray->addItem(list->item(i)->clone());
+        if (!tray->count()) {delete tray; delete dock; return;}
+        connect(tray,&QListWidget::itemDoubleClicked,this,[this](QListWidgetItem* item){
+            placeAsset(item->data(Qt::UserRole).toString(),-1,-1);
+        });
+        dock->setWidget(tray);
+        addDockWidget(Qt::LeftDockWidgetArea,dock);
+        dock->setFloating(true);
+        dock->resize(260,360);
+        dock->show();
+        dialog.reject();
+    });
+    connect(category,&QComboBox::currentTextChanged,&dialog,filter);
+    connect(search,&QLineEdit::textChanged,&dialog,filter);
+    connect(list,&QListWidget::itemDoubleClicked,&dialog,&QDialog::accept);
+    connect(buttons,&QDialogButtonBox::accepted,&dialog,&QDialog::accept);
+    connect(buttons,&QDialogButtonBox::rejected,&dialog,&QDialog::reject);
+    auto selection = [&]() -> const document::VectorAsset* {
+        auto* item=list->currentItem();
+        return item && !item->isHidden() ? document::findAsset(item->data(Qt::UserRole).toString().toStdString()) : nullptr;
+    };
+    connect(save,&QPushButton::clicked,&dialog,[&] {
+        auto* a=selection();
+        if (!a) return;
+        QString path=QFileDialog::getSaveFileName(&dialog,"Save SVG",QString(a->id)+".svg","SVG (*.svg)");
+        if (path.isEmpty()) return;
+        if (!path.endsWith(".svg",Qt::CaseInsensitive)) {
+            path+=".svg";
+            if (QFile::exists(path) && QMessageBox::question(&dialog,"Overwrite file?","Replace "+path+"?")!=QMessageBox::Yes) return;
+        }
+        auto bytes=QString("<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 %1 100'>"
+                           "<path transform='scale(%2 1)' fill='%3' fill-rule='evenodd' d='%4'/></svg>")
+                       .arg(100*a->aspect).arg(a->aspect).arg(a->colour).arg(a->path).toUtf8();
+        if (QString(a->id).startsWith("biz-")) {
+            QFile notice(":/licenses/Lucide.txt");
+            if (!notice.open(QIODevice::ReadOnly)) {
+                QMessageBox::warning(&dialog,"Cannot save SVG","Missing icon license. Reinstall the application.");
+                return;
+            }
+            bytes.replace("</svg>",QByteArray("<metadata>")+QString::fromUtf8(notice.readAll()).toHtmlEscaped().toUtf8()+"</metadata></svg>");
+        }
+        QSaveFile file(path);
+        if (!file.open(QIODevice::WriteOnly) || file.write(bytes)!=bytes.size() || !file.commit())
+            QMessageBox::warning(&dialog,"Cannot save SVG",file.errorString());
+        else info->setText("Saved "+path);
+    });
+    filter();
+    updateStar();
+    search->setFocus();
+    if (dialog.exec()!=QDialog::Accepted) return;
+    auto* a=selection();
+    if (a) placeAsset(a->id,-1,-1);
+}
+
+void MainWindow::placeAsset(const QString& id,int64_t x,int64_t y) {
+    auto* a=document::findAsset(id.toStdString());
+    if (!a || currentPageIndex_>=doc_.pages.size()) return;
+    const auto box=doc_.pages[currentPageIndex_].boxes.safeBox();
+    if (!box.isValid()) return;
+    QSettings settings;
+    auto recent=settings.value("library/recent").toStringList();
+    recent.removeAll(id);
+    recent.prepend(id);
+    settings.setValue("library/recent",recent.mid(0,24));
+    const double fraction = QString(a->category)=="Curves" ? .85 : a->aspect>=2 ? .42 : .16;
+    const int64_t w=std::min(box.w*fraction,box.h*.32*a->aspect);
+    const int64_t h=w/a->aspect;
+    if (x==-1 && y==-1) {x=box.x+box.w/2;y=box.y+box.h/2;}
+    insertObject(ObjectKind::Rect,std::clamp(x-w/2,box.x,box.x+box.w-w),
+                 std::clamp(y-h/2,box.y,box.y+box.h-h),w,h,a->id);
+    statusBar()->showMessage("Drag to move. Resize from the corners or change Fill in Properties.",5500);
+}
+
 void MainWindow::photoManager() {
     QDialog d(this);d.setWindowTitle("Photos by page");d.resize(650,465);
     auto* layout=new QVBoxLayout(&d);

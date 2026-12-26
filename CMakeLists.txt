@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.24)
 
 project(OmegaCalendarStudio
-    VERSION 2.4.0
+    VERSION 3.0.0
     DESCRIPTION "Offline-first desktop calendar designer and print production studio"
     LANGUAGES CXX
 )
@@ -113,6 +113,7 @@ if(OMEGA_BUILD_GUI)
         src/ui/studio_info.cpp
         src/ui/guided.cpp
         src/ui/studio_actions.cpp
+        src/ui/studio3.cpp
         src/ui/typing.cpp
         src/ui/main_window.cpp
         src/ui/dialogs.cpp
@@ -178,7 +179,10 @@ if(OMEGA_BUILD_TESTS)
         target_link_libraries(omega_typing_tests PRIVATE omega_desktop)
         omega_enable_warnings(omega_typing_tests)
         add_test(NAME omega_typing COMMAND omega_typing_tests)
-        set_tests_properties(omega_project_session omega_workspace omega_studio_audit omega_typing PROPERTIES
+        add_executable(omega_studio3_tests tests/gui/studio3_test.cpp)
+        target_link_libraries(omega_studio3_tests PRIVATE omega_desktop)
+        add_test(NAME omega_studio3 COMMAND omega_studio3_tests)
+        set_tests_properties(omega_project_session omega_workspace omega_studio_audit omega_typing omega_studio3 PROPERTIES
             ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 90)
     endif()
 endif()

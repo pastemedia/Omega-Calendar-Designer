@@ -1,3 +1,4 @@
+#include "export/image_placement.hpp"
 #include "preflight/preflight_service.hpp"
 
 #include "core/cmyk_palettes.hpp"
@@ -249,8 +250,9 @@ PreflightReport PreflightService::check(
                     });
                 }
                 if (obj.imagePixelW > 0 && obj.bounds.w > 0) {
-                    double placedInches = document::umToInch(obj.bounds.w);
-                    double effPpi = static_cast<double>(obj.imagePixelW) / placedInches;
+                    const auto placed=export_engine::placeImage(obj,0,0,document::umToInch(obj.bounds.w),
+                        document::umToInch(obj.bounds.h),obj.imagePixelW,obj.imagePixelH);
+                    double effPpi = obj.imagePixelW / placed.width;
                     if (effPpi < opts.minEffectivePpi) {
                         report.findings.push_back({
                             FindingSeverity::Warning, "LOW_EFFECTIVE_PPI", page.id + "/" + obj.id,

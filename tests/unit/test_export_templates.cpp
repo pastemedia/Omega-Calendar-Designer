@@ -1,3 +1,5 @@
+#include "document/heading_fit.hpp"
+#include "document/vector_assets.hpp"
 #include "calendar/civil_date.hpp"
 #include "core/rich_text.hpp"
 #include "datasets/dataset_service.hpp"
@@ -1774,5 +1776,77 @@ OMEGA_TEST(PHOTO_layouts_keep_header_footer_and_frames_separate) {
             CHECK(photos==s.photos && logos==1 && links.size()==4);
         }
         CHECK(dates.size()==365);
+    }
+}
+
+OMEGA_TEST(ASSET_catalog_exports_as_vector_paths) {
+    auto cal = calendar::CalendarService::generate({2027,1,1}, {});
+    auto doc = document::TemplateFactory::createDocument("wall-monthly-a3-classic","Assets",2027,1,1);
+    auto& objects = doc.pages.front().objects;
+    objects.clear();
+    std::set<std::string> ids;
+    for (const auto& a : document::vectorAssets) {
+        CHECK(ids.insert(a.id).second);
+        CHECK(a.aspect>0 && document::findAsset(a.id)==&a);
+        document::DocObject o;
+        o.kind=document::ObjectKind::Rect;
+        o.id=a.id;
+        o.metadata["shapeVariant"]=a.id;
+        int i=static_cast<int>(objects.size());
+        o.bounds={10000+23000*(i%12),10000+26000*(i/12),20000,20000};
+        objects.push_back(o);
+    }
+    CHECK(ids.size()>=180);
+    auto svg=export_engine::SvgExporter::exportPage(doc,0,cal,{});
+    size_t n=0;
+    for (size_t pos=0; (pos=svg.find("<path fill-rule='evenodd'",pos))!=std::string::npos; ++pos) ++n;
+    CHECK(n==ids.size());
+    CHECK(svg.find("C ")!=std::string::npos);
+    export_engine::CmykPrepressReport rep;
+    auto pdf=export_engine::CmykPdfWriter::exportDocumentBytes(doc,cal,{},rep);
+    CHECK(rep.ok && !pdf.empty());
+}
+
+OMEGA_TEST(VECTOR_edited_nodes_allow_only_bounded_geometry) {
+    document::VectorAsset view{};
+    const std::string path="curve:M0 0 L100 0 C100 80 50 70 0 100 Z";
+    CHECK(document::resolveVector(path,view));
+    CHECK(!document::resolveVector("curve:M0 0 L1 1",view));
+    CHECK(!document::resolveVector("curve:M0 0 L1 1 Z <bad>",view));
+    CHECK(!document::resolveVector("curve:M0 0 C1 1 2 2 1e200 0 Z",view));
+    CHECK(!document::resolveVector("curve:Z",view));
+    auto cal=calendar::CalendarService::generate({2027,1,1},{});
+    auto doc=document::TemplateFactory::createDocument("wall-monthly-a3-classic","Curve",2027,1,1);
+    document::DocObject o;
+    o.kind=document::ObjectKind::Rect;o.id="curve";
+    o.metadata["shapeVariant"]=path;o.bounds={10000,10000,100000,100000};
+    doc.pages.front().objects={o};
+    export_engine::SvgExportOptions options;
+    options.includeBleed=options.includeCropMarks=options.includeRegistrationMarks=false;
+    options.includeColorBar=options.includeBindingMarks=options.includeFoldLines=false;
+    auto svg=export_engine::SvgExporter::exportPage(doc,0,cal,options);
+    CHECK(svg.find("C 110.000 90.000 60.000 80.000 10.000 110.000")!=std::string::npos);
+    export_engine::CmykPrepressReport report;
+    auto pdf=export_engine::CmykPdfWriter::exportDocumentBytes(doc,cal,{},report);
+    CHECK(report.ok && !pdf.empty());
+}
+
+OMEGA_TEST(PRINT_bilingual_month_titles_leave_a_gap_and_respect_custom_type) {
+    auto cal=calendar::CalendarService::generate({2027,1,12},{});
+    document::BlankDocumentOptions opt;
+    opt.printLayout=document::PrintLayout::Mosaic;
+    opt.trimWidthMm=420;opt.trimHeightMm=297;
+    auto doc=document::CalendarTableGenerator::createBlankDocument(opt,cal);
+    for (auto& page:doc.pages) {
+        document::DocObject *title=nullptr,*secondary=nullptr;
+        for (auto& o:page.objects) {
+            if (o.metadata["calRole"]=="monthTitle") title=&o;
+            if (o.metadata["calRole"]=="subMonth") secondary=&o;
+        }
+        CHECK(title && secondary);
+        CHECK(title->bounds.x+title->bounds.w<secondary->bounds.x);
+        CHECK(document::headingSize(*title,60)<60);
+        title->metadata["fontSizePt"]="78";
+        CHECK(document::headingSize(*title,78)==78);
     }
 }

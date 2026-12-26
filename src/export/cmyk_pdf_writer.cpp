@@ -1,3 +1,5 @@
+#include "document/heading_fit.hpp"
+#include "document/vector_assets.hpp"
 #include "export/cmyk_pdf_writer.hpp"
 #include "export/image_placement.hpp"
 #include "preflight/preflight_service.hpp"
@@ -699,6 +701,15 @@ struct Coord {
 
 bool emitShapePathPdf(std::ostringstream& s, const Coord& co, double x, double y, double w, double h,
                       const std::string& variant) {
+    document::VectorAsset custom{};
+    if (auto* a = document::resolveVector(variant,custom)) {
+        document::visitAsset(*a,x,y,w,h,[&](char op, const auto& coords, int count) {
+            for (int i=0; i<count; i+=2)
+                s << co.x(coords[i]) << ' ' << co.yTop(coords[i+1]) << ' ';
+            s << (op=='M' ? 'm' : op=='L' ? 'l' : op=='C' ? 'c' : 'h') << '\n';
+        });
+        return true;
+    }
     if (variant == "wave-bottom") {
         s << co.x(x) << ' ' << co.yTop(y) << " m\n"
           << co.x(x + w) << ' ' << co.yTop(y) << " l\n"
@@ -1655,7 +1666,8 @@ std::string CmykPdfWriter::exportDocumentBytes(
                                                    : (hasStroke ? "S\n" : nullptr));
                     if (paintOp) {
                         if (!sv.empty() && emitShapePathPdf(cs, co, x, y, w, h, sv)) {
-                            cs << paintOp;
+                            if (!noFill && (sv.starts_with("curve:") || document::findAsset(sv))) cs << (hasStroke ? "B*\n" : "f*\n");
+                            else cs << paintOp;
                         } else {
                             cs << co.x(x) << ' ' << co.yRect(y, h) << ' ' << mmToPt(w) << ' ' << mmToPt(h)
                                << " re " << paintOp;
@@ -1724,7 +1736,7 @@ std::string CmykPdfWriter::exportDocumentBytes(
                     std::string rawTxt = isUpper ? toAsciiUpperPdf(obj->text) : obj->text;
                     auto lines = splitLinesPdf(rawTxt);
                     double autoLineH = txBoxH / static_cast<double>(std::max<size_t>(1, lines.size()));
-                    double explicitPt = parseMetaDoublePdf(*obj, "fontSizePt", 0.0);
+                    double explicitPt = document::headingSize(*obj,parseMetaDoublePdf(*obj, "fontSizePt", 0.0));
                     double fpt = 12.0;
                     if (explicitPt > 0.5) {
                         fpt = std::clamp(explicitPt, 4.0, 200.0);

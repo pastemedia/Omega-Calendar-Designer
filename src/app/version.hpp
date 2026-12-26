@@ -1,4 +1,4 @@
 #pragma once
 namespace omega {
-inline constexpr auto studioVersion = "2.4.0";
+inline constexpr auto studioVersion = "3.0.0";
 }

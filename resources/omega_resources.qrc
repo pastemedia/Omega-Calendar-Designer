@@ -1,5 +1,7 @@
 <RCC>
     <qresource prefix="/">
+        <file>color/intent.ps</file>
+        <file>licenses/Lucide.txt</file>
         <file>brand/calendar.png</file>
         <file>datasets/manipur_holiday_list_2027.csv</file>
         <file>datasets/manipur_thaban_list_2027.csv</file>

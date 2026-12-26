@@ -1,5 +1,7 @@
 #pragma once
 
+#include <QCache>
+#include <QSet>
 #include "calendar/civil_date.hpp"
 #include "core/cmyk_palettes.hpp"
 #include "document/document_model.hpp"
@@ -240,8 +242,10 @@ private:
 
     double snapPx_ = 0.0;
     bool rebuilding_ = false;
-    QHash<QString, QPixmap> imageCache_;
-    QHash<QString, QImage> decodedImageCache_;
+    // Cache by estimated KiB instead of number of photos.
+    QCache<QString,QPixmap> imageCache_{48*1024};
+    QCache<QString,QImage> decodedImageCache_{96*1024};
+    QSet<QString> proportional_;
     QHash<QString, QGraphicsItem*> itemById_;
 };
 

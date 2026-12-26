@@ -48,6 +48,16 @@ jobs:
         run: cmake --build build --parallel
       - name: Test
         run: ctest --test-dir build --output-on-failure
+      - name: Test desktop controls at 150 percent scaling
+        env:
+          QT_SCALE_FACTOR: "1.5"
+        run: ctest --test-dir build -R '^omega_studio3$' --output-on-failure
+      - name: Sign release executables when configured
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          WINDOWS_PFX_BASE64: ${{ secrets.WINDOWS_PFX_BASE64 }}
+          WINDOWS_PFX_PASSWORD: ${{ secrets.WINDOWS_PFX_PASSWORD }}
+        run: ./installer/sign.ps1 -Files @('build/omega-calendar-studio.exe', 'build/omega-calendar-cli.exe')
       - name: Deploy Qt & vcpkg runtimes & build Setup installer
         run: |
           mkdir dist
@@ -64,7 +74,7 @@ jobs:
           Copy-Item docs/USER_GUIDE.md dist/USER_GUIDE.md
           windeployqt --release --no-translations --compiler-runtime dist/omega-calendar-studio.exe
           Compress-Archive -Path dist/* -DestinationPath omega-calendar-studio-win64.zip -Force
-          $ver = if ("${{ github.ref_name }}".StartsWith("v")) { "${{ github.ref_name }}".Substring(1) } else { "2.4.0" }
+          $ver = if ("${{ github.ref_name }}".StartsWith("v")) { "${{ github.ref_name }}".Substring(1) } else { "3.0.0" }
           $iscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
           if (Test-Path $iscc) {
             & $iscc "/DMyAppVersion=$ver" installer/omega_calendar_studio.iss
@@ -73,6 +83,30 @@ jobs:
             & "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" "/DMyAppVersion=$ver" installer/omega_calendar_studio.iss
           }
           ls release/
+      - name: Sign release installer when configured
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          WINDOWS_PFX_BASE64: ${{ secrets.WINDOWS_PFX_BASE64 }}
+          WINDOWS_PFX_PASSWORD: ${{ secrets.WINDOWS_PFX_PASSWORD }}
+        run: ./installer/sign.ps1 -Files @((Get-ChildItem release/*.exe).FullName)
+      - name: Install, launch, render and uninstall on the Windows runner
+        run: |
+          $setup = (Get-ChildItem release/*.exe | Select-Object -First 1).FullName
+          $folder = Join-Path $env:RUNNER_TEMP 'StudioSmoke'
+          $install = Start-Process $setup -ArgumentList "/VERYSILENT /SUPPRESSMSGBOXES /CURRENTUSER /NORESTART /DIR=`"$folder`"" -Wait -PassThru
+          if ($install.ExitCode -ne 0) { throw "Setup exited $($install.ExitCode)" }
+          Push-Location $folder
+          try {
+            $app = Start-Process ".\omega-calendar-studio.exe" -ArgumentList '--snapshot ui.png calendar.pdf desk.png' -PassThru
+            if (-not $app.WaitForExit(150000)) { $app.Kill(); throw 'Installed application timed out' }
+            if ($app.ExitCode -ne 0) { throw "Application exited $($app.ExitCode)" }
+            foreach ($item in @('ui.png','calendar.pdf','desk.png','USER_GUIDE.md','resources/licenses/Lucide.txt')) {
+              if ((Get-Item $item).Length -lt 100) { throw "Missing or empty $item" }
+            }
+            Remove-Item ui.png,calendar.pdf,desk.png
+          } finally { Pop-Location }
+          $uninstall = Start-Process "$folder\unins000.exe" -ArgumentList '/VERYSILENT /NORESTART' -Wait -PassThru
+          if ($uninstall.ExitCode -ne 0 -or (Test-Path "$folder\omega-calendar-studio.exe")) { throw 'Uninstall failed' }
       - name: Upload Windows binaries
         uses: actions/upload-artifact@v4
         with:

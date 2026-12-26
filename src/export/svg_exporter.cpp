@@ -1,3 +1,5 @@
+#include "document/heading_fit.hpp"
+#include "document/vector_assets.hpp"
 #include "export/svg_exporter.hpp"
 #include "export/image_placement.hpp"
 
@@ -255,6 +257,15 @@ std::vector<std::string> splitLines(const std::string& text) {
 std::string shapePathSvg(double x, double y, double w, double h, const std::string& variant) {
     std::ostringstream p;
     p << std::fixed << std::setprecision(3);
+    document::VectorAsset custom{};
+    if (auto* a = document::resolveVector(variant,custom)) {
+        p.imbue(std::locale::classic());
+        document::visitAsset(*a,x,y,w,h,[&](char op, const auto& coords, int count) {
+            p << op;
+            for (int i=0; i<count; ++i) p << ' ' << coords[i];
+        });
+        return p.str();
+    }
     if (variant == "wave-bottom") {
         p << "M " << x << ' ' << y
           << " L " << (x + w) << ' ' << y
@@ -803,7 +814,7 @@ std::string SvgExporter::exportPage(
                 std::string sv = parseMetaStr(*obj, "shapeVariant");
                 std::string sp = sv.empty() ? "" : shapePathSvg(x, y, w, h, sv);
                 if (!sp.empty()) {
-                    oss << "    <path d=\"" << sp << "\" fill=\"" << effFill
+                    oss << ((sv.starts_with("curve:") || document::findAsset(sv)) ? "    <path fill-rule='evenodd' " : "    <path ") << "d=\"" << sp << "\" fill=\"" << effFill
                         << "\" opacity=\"" << obj->opacity << "\"" << strokeAttr << "/>\n";
                 } else {
                     double rx = parseMetaDouble(*obj, "cornerRadiusMm", 0.0);
@@ -841,7 +852,7 @@ std::string SvgExporter::exportPage(
                 std::string fams = obj->fontFamily.empty()
                                        ? "Noto Sans, Noto Sans Meetei Mayek, Noto Sans Bengali, sans-serif"
                                        : (obj->fontFamily + ", Noto Sans Meetei Mayek, Noto Sans Bengali, sans-serif");
-                double fontSizePt = parseMetaDouble(*obj, "fontSizePt", 0.0);
+                double fontSizePt = document::headingSize(*obj,parseMetaDouble(*obj, "fontSizePt", 0.0));
                 std::string rawTxt = isUpper ? toAsciiUpper(obj->text) : obj->text;
                 auto lines = splitLines(rawTxt);
                 double fsize = (fontSizePt > 0.5)

@@ -133,6 +133,15 @@ private:
     void openKeyboard();
     void setupStudioActions(QMenu* menu);
     void photoManager();
+    void assetLibrary();
+    void placeAsset(const QString& id, int64_t x, int64_t y);
+    void replaceColours();
+    void editCurve();
+    void versions();
+    void productionCheck();
+    void businessTemplate();
+    void brandKit();
+    void gridPresets();
     void fillEmptyPhotos();
     void eventList();
     void designLibrary();
@@ -245,6 +254,7 @@ private:
     std::vector<calendar::HolidayEntry> holidays_;
     std::vector<calendar::LunarEntry> thaban_;
     std::vector<document::DocObject> clipboardObjects_;
+    std::map<std::string,std::string> clipboardAssets_;
     datasets::DatasetService db_;
     localization::Dictionary dict_;
     localization::NumeralScript numeralScript_ = localization::NumeralScript::Latin;

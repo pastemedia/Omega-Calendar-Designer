@@ -1,4 +1,10 @@
+#include "document/vector_assets.hpp"
 #include <QCollator>
+#include <sstream>
+#include <QDateTime>
+#include <QFileInfo>
+#include <QSaveFile>
+#include <QUuid>
 #include "ui/data_coverage.hpp"
 #include <set>
 #include "ui/main_window.hpp"
@@ -248,6 +254,7 @@ void populateShapeVariants(QComboBox* cb) {
     cb->addItem("Ribbon Right", "ribbon-right");
     cb->addItem("Diagonal TL", "diagonal-tl");
     cb->addItem("Diagonal BR", "diagonal-br");
+    for (const auto& a : document::vectorAssets) cb->addItem(a.name, a.id);
 }
 
 void populateClipShapes(QComboBox* cb) {
@@ -418,8 +425,10 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
     loadFogra39Lut();
 
     auto* autosave = new QTimer(this);
+    autosave->setObjectName("projectRecovery");
     autosave->setInterval(60000);
     connect(autosave, &QTimer::timeout, this, [this]() {
+        if (propTextTimer_->isActive()) commitPropertyText();
         if (projectDigest() != savedDigest_) {
             std::string err;
             if (!document::OcalArchive::save(recoveryPath_.toStdString(), doc_, err))
@@ -484,6 +493,7 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
         if (scene_) scene_->refreshOverlayForViewport();
         updateStatusBar();
     });
+    connect(cview, &canvas::CanvasView::assetDropped,this,&MainWindow::placeAsset);
     connect(cview, &canvas::CanvasView::imageFileDropped, this, [this](const QString& path, int64_t x, int64_t y) {
         insertImagePath(path, x, y, document::mmToUm(100), document::mmToUm(75));
     });
@@ -678,6 +688,7 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
                         copy.bounds.y = newYUm;
                         copy.zOrder += 1;
                         copy.metadata.erase("groupId");
+                        copy.metadata.erase("innerGroups");
                         copy.metadata.erase("tableId");
                         std::string newId = copy.id;
                         objs.push_back(std::move(copy));
@@ -836,6 +847,7 @@ void MainWindow::setupMenus() {
         }
     });
     fileMenu->addAction("Save .ocal", QKeySequence::Save, this, [this]() { saveOcal(currentFilePath_); });
+    fileMenu->addAction("Version history…",this,&MainWindow::versions);
     fileMenu->addAction("Save .ocal As…", QKeySequence::SaveAs, this, [this]() { saveOcal(""); });
     fileMenu->addSeparator();
     fileMenu->addAction("Export calendar…",this,&MainWindow::simpleExport);
@@ -1971,6 +1983,9 @@ void MainWindow::setupDocks() {
     actions->addWidget(title);
     actions->addWidget(photo);
     epLay->insertLayout(1, actions);
+    auto* library = new QPushButton("Asset library…", emptyPropsCard_);
+    connect(library, &QPushButton::clicked, this, &MainWindow::assetLibrary);
+    epLay->insertWidget(2,library);
     auto* hint = new QLabel("Drop a photo on the page or double-click text to edit it.", emptyPropsCard_);
     hint->setWordWrap(true);
 
@@ -6068,6 +6083,19 @@ void MainWindow::insertObject(document::ObjectKind kind, int64_t xUm, int64_t yU
     o.bounds = {xUm, yUm, wUm, hUm};
     o.zOrder = 20;
     o.fill = {document::ColorSpace::RGB, 0, 0, 0, 0, "", 37, 99, 235, 1.0};
+    if (kind == document::ObjectKind::Rect && !initial.isEmpty()) {
+        if (auto* asset = document::findAsset(initial.toStdString())) {
+            o.metadata["shapeVariant"] = asset->id;
+            o.name = asset->name;
+            const QColor colour(asset->colour);
+            o.fill.r = static_cast<uint8_t>(colour.red());
+            o.fill.g = static_cast<uint8_t>(colour.green());
+            o.fill.b = static_cast<uint8_t>(colour.blue());
+            for (const auto& other : doc_.pages[currentPageIndex_].objects)
+                if (other.zOrder >= o.zOrder) o.zOrder = other.zOrder < INT_MAX ? other.zOrder + 1 : INT_MAX;
+            doc_.invalidateApproval();
+        }
+    }
     if (kind == document::ObjectKind::Text) {
         o.text = initial.isNull() ? "Type here" : initial.toStdString();
         o.fontFamily = defaultTextFont_.toStdString();
@@ -6145,6 +6173,22 @@ void MainWindow::insertImagePath(const QString& path, int64_t xUm, int64_t yUm, 
     selectObjectById(QString::fromStdString(newId));
 }
 
+// A pasted or duplicated group must never select members of its source group.
+static void remapInnerGroups(document::DocObject& copy,std::map<std::string,std::string>& ids) {
+    auto it=copy.metadata.find("innerGroups");
+    if (it==copy.metadata.end()) return;
+    if (!copy.metadata.count("groupId")) {copy.metadata.erase(it);return;}
+    std::istringstream lines(it->second);
+    std::string group,stack;
+    while (std::getline(lines,group)) {
+        if (group.empty()) continue;
+        auto& replacement=ids[group];
+        if (replacement.empty()) replacement=QUuid::createUuid().toString(QUuid::WithoutBraces).toStdString();
+        stack+=replacement+"\n";
+    }
+    it->second=stack;
+}
+
 void MainWindow::duplicateSelectedObject() {
     if (currentPageIndex_ >= doc_.pages.size()) return;
     auto selPtrs = findSelectedObjects();
@@ -6165,7 +6209,7 @@ void MainWindow::duplicateSelectedObject() {
 
     auto before = DocumentLayoutSnapshot::capture(doc_);
     auto& pageObjs = doc_.pages[currentPageIndex_].objects;
-    std::map<std::string, std::string> grpRemap;
+    std::map<std::string, std::string> grpRemap,innerRemap;
     std::map<std::string, std::string> tblRemap;
     QStringList newIds;
     size_t seq = pageObjs.size() + 1;
@@ -6187,6 +6231,7 @@ void MainWindow::duplicateSelectedObject() {
                 copy.metadata.erase("groupId");
             }
         }
+        remapInnerGroups(copy,innerRemap);
         std::string tid = parseMetaStrSafe(copy, "tableId");
         if (!tid.empty()) {
             if (tblCounts[tid] >= 2) {
@@ -6216,8 +6261,12 @@ void MainWindow::copySelected() {
     QStringList ids = scene_->selectedObjectIds();
     if (ids.isEmpty()) return;
     clipboardObjects_.clear();
+    clipboardAssets_.clear();
     for (const auto& o : doc_.pages[currentPageIndex_].objects) {
-        if (ids.contains(QString::fromStdString(o.id))) clipboardObjects_.push_back(o);
+        if (!ids.contains(QString::fromStdString(o.id))) continue;
+        clipboardObjects_.push_back(o);
+        auto asset=doc_.assets.find(o.assetPath);
+        if (asset!=doc_.assets.end()) clipboardAssets_.try_emplace(asset->first,asset->second);
     }
     if (statusBar()) statusBar()->showMessage(QString("Copied %1 object(s)").arg(clipboardObjects_.size()), 2000);
 }
@@ -6239,12 +6288,18 @@ void MainWindow::pasteClipboard() {
     }
     auto before = DocumentLayoutSnapshot::capture(doc_);
     auto& objs = doc_.pages[currentPageIndex_].objects;
-    std::map<std::string, std::string> grpRemap;
+    std::map<std::string, std::string> grpRemap,innerRemap;
     std::map<std::string, std::string> tblRemap;
     QStringList newIds;
     size_t seq = objs.size() + 1;
+    const auto uuid=QUuid::createUuid().toString(QUuid::WithoutBraces).toStdString();
     for (auto copy : clipboardObjects_) {
-        copy.id += "-p" + std::to_string(seq++);
+        copy.id = "paste-" + uuid + "-" + std::to_string(seq++);
+        if (auto it=clipboardAssets_.find(copy.assetPath); it!=clipboardAssets_.end()) {
+            if (doc_.assets.count(copy.assetPath) && doc_.assets.at(copy.assetPath)!=it->second)
+                copy.assetPath="assets/"+uuid+"-"+std::to_string(seq)+"."+QFileInfo(QString::fromStdString(copy.assetPath)).suffix().toStdString();
+            doc_.assets.try_emplace(copy.assetPath,it->second);
+        }
         copy.bounds.x += document::mmToUm(6.0);
         copy.bounds.y += document::mmToUm(6.0);
         copy.zOrder += 1;
@@ -6261,6 +6316,7 @@ void MainWindow::pasteClipboard() {
                 copy.metadata.erase("groupId");
             }
         }
+        remapInnerGroups(copy,innerRemap);
         std::string tid = parseMetaStrSafe(copy, "tableId");
         if (!tid.empty()) {
             if (tblCounts[tid] >= 2) {
@@ -7316,10 +7372,26 @@ bool MainWindow::saveOcal(const QString& path) {
     std::string err;
     scene_->commitActiveInlineTextEdit();
     const auto digest = projectDigest();
+    // Keep the previous successful save, independent of crash recovery.
+    QDir history(QFileInfo(target).absoluteFilePath()+".versions");
+    bool archived=true;
+    if (QFileInfo(target).isFile() && target.endsWith(".ocal",Qt::CaseInsensitive)) {
+        const auto name=QDateTime::currentDateTimeUtc().toString("yyyyMMdd-HHmmss-zzz-")
+                      +QUuid::createUuid().toString(QUuid::WithoutBraces).left(8)+".ocal";
+        archived=history.mkpath(".") && QFile::copy(target,history.filePath(name));
+    }
     if (!document::OcalArchive::save(target.toStdString(), doc_, err)) {
         QMessageBox::warning(this, "Save Failed", QString::fromStdString(err));
         return false;
     }
+    if (archived && history.exists() && target.endsWith(".ocal",Qt::CaseInsensitive)) {
+        const auto entries=history.entryInfoList({"*.ocal"},QDir::Files|QDir::NoSymLinks,QDir::Name|QDir::Reversed);
+        int kept=0;
+        for (int i=0;i<entries.size();++i)
+            if (QRegularExpression("^[0-9]{8}-[0-9]{6}-[0-9]{3}-[0-9a-f]{8}\\.ocal$").match(entries[i].fileName()).hasMatch() && ++kept>10)
+                QFile::remove(entries[i].absoluteFilePath());
+    }
+    if (!archived) QMessageBox::warning(this,"Project saved","Could not keep a previous version. Check free space and folder permissions.");
     currentFilePath_ = target;
     rememberProject();
     savedDigest_ = digest;
@@ -8127,9 +8199,17 @@ void MainWindow::setShapeStrokeWidthMm(double mm) {
 void MainWindow::groupSelectedObjects() {
     auto objs = findSelectedObjects();
     if (objs.size() < 2) return;
-    std::string gid = "grp-" + std::to_string(doc_.revision) + "-" + std::to_string(objs.size());
+    for (auto* o:objs)
+        if (parseMetaStrSafe(*o,"innerGroups").size()+parseMetaStrSafe(*o,"groupId").size()>4096) return;
+    const std::string gid = "grp-" + QUuid::createUuid().toString(QUuid::WithoutBraces).toStdString();
     auto before = DocumentLayoutSnapshot::capture(doc_);
     for (auto* o : objs) {
+        const auto prior=parseMetaStrSafe(*o,"groupId");
+        if (!prior.empty()) {
+            auto& stack=o->metadata["innerGroups"];
+
+            stack+=prior+"\n";
+        }
         o->metadata["groupId"] = gid;
     }
     doc_.invalidateApproval();
@@ -8145,7 +8225,16 @@ void MainWindow::ungroupSelectedObjects() {
     auto before = DocumentLayoutSnapshot::capture(doc_);
     bool any = false;
     for (auto* o : objs) {
-        if (o->metadata.erase("groupId") > 0) any = true;
+        if (!o->metadata.erase("groupId")) continue;
+        any=true;
+        if (auto it=o->metadata.find("innerGroups");it!=o->metadata.end()) {
+            auto& stack=it->second;
+            if (!stack.empty() && stack.back()=='\n') stack.pop_back();
+            const auto pos=stack.rfind('\n');
+            if (!stack.empty()) o->metadata["groupId"]=stack.substr(pos+1);
+            if (pos==std::string::npos) o->metadata.erase(it);
+            else stack.resize(pos+1);
+        }
     }
     if (!any) return;
     doc_.invalidateApproval();

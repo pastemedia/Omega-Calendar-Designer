@@ -1,5 +1,6 @@
 #pragma once
 
+#include "ui/vector_path.hpp"
 #include "document/document_model.hpp"
 #include "document/template_factory.hpp"
 #include "export/svg_exporter.hpp"
@@ -449,7 +450,10 @@ inline QPixmap renderPageThumbnail(const document::Document& doc, size_t pageInd
                 if (!applyShapeStyle()) break;
                 std::string sv;
                 if (auto itS = o->metadata.find("shapeVariant"); itS != o->metadata.end()) sv = itS->second;
-                if (sv == "wave-bottom" || sv == "wave-top" || sv == "ribbon-left" ||
+                document::VectorAsset custom{};
+                if (auto* a = document::resolveVector(sv,custom)) {
+                    p.drawPath(assetPath(*a,rr));
+                } else if (sv == "wave-bottom" || sv == "wave-top" || sv == "ribbon-left" ||
                     sv == "ribbon-right" || sv == "diagonal-tl" || sv == "diagonal-br") {
                     QPainterPath sp;
                     double rx = rr.left(), ry = rr.top(), rw = rr.width(), rh = rr.height();
