@@ -111,6 +111,7 @@ if(OMEGA_BUILD_GUI)
 
     add_library(omega_desktop OBJECT
         src/ui/studio_info.cpp
+        src/ui/guided.cpp
         src/ui/main_window.cpp
         src/ui/dialogs.cpp
         src/canvas/calendar_scene.cpp

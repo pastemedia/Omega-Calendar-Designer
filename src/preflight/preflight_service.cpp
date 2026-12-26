@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cmath>
 #include <set>
+#include "localization/locale.hpp"
 
 namespace omega::preflight {
 
@@ -63,6 +64,92 @@ PreflightReport PreflightService::check(
                     std::to_string(actualPrimaryCount),
                 "Regenerate the calendar grid"
             });
+        }
+    }
+
+    // Inspect printed labels independently of the source model. Repeated months on
+    // separate sheets are valid, so compare each table with its own month.
+    auto holidayYears = calendar.holidayYears;
+    for (const auto& month : calendar.months)
+        for (const auto& cell : month.cells)
+            if (!cell.holidays.empty()) holidayYears.insert(cell.date.year);
+    const auto& settings = doc.calendarSettings;
+    auto enabled = [&](const std::string& key) {
+        return settings.contains(key) && settings.at(key).asBool();
+    };
+    const int script = settings.contains("numerals") ? int(settings.at("numerals").asInt()) : -1;
+    std::set<int> absentYears;
+    for (const auto& page : doc.pages) {
+        struct PrintedMonth {
+            bool dates = false;
+            bool holidays = false;
+            bool lunar = false;
+            std::map<std::string, int> seen;
+            std::set<std::string> lunarLabels;
+        };
+        std::map<std::pair<std::string, int>, PrintedMonth> groups;
+        for (const auto& o : page.objects) {
+            auto get = [&](const char* key) -> std::string {
+                auto i = o.metadata.find(key);
+                return i == o.metadata.end() ? "" : i->second;
+            };
+            auto table = get("tableId"), role = get("calRole");
+            if (table.empty() || get("calMonthIndex").empty()) continue;
+            int index = -1;
+            try { index = std::stoi(get("calMonthIndex")); } catch (...) {}
+            const auto where = page.id + "/" + o.id;
+            if (index < 0 || size_t(index) >= calendar.months.size()) {
+                report.findings.push_back({FindingSeverity::Error, "MONTH_RANGE", where,
+                    "Table refers to a month outside the project.", "Refresh calendar data."});
+                continue;
+            }
+            auto& group = groups[{table, index}];
+            group.dates |= role == "dateNum" || get("expectsDates") == "1";
+            group.holidays |= get("expectsHolidays") == "1" ||
+                              (get("expectsHolidays").empty() && enabled("showHolidays"));
+            group.lunar |= get("expectsThaban") == "1" ||
+                           (get("expectsThaban").empty() && enabled("showThaban"));
+            auto iso = get("isoDate");
+            if (role == "thaban" && o.visible && o.opacity > 0 && !o.text.empty()) group.lunarLabels.insert(iso);
+            if (role != "dateNum" || get("isContext") == "1") continue;
+            const auto& month = calendar.months[index];
+            bool correct = false;
+            for (const auto& cell : month.cells) {
+                if (cell.isContext || cell.date.toIsoString() != iso) continue;
+                for (int i = 0; i < 4; ++i) {
+                    if (script >= 0 && i != script) continue;
+                    if (o.text == localization::formatInt(cell.date.day, static_cast<localization::NumeralScript>(i)))
+                        correct = true;
+                }
+                break;
+            }
+            if (++group.seen[iso] != 1 || !correct || !o.visible || o.opacity <= 0 || !o.bounds.isValid())
+                report.findings.push_back({FindingSeverity::Error, "PRINTED_DATE", where,
+                    "Wrong, repeated or hidden date for " + iso, "Restore generated dates."});
+        }
+        for (const auto& [key, group] : groups) {
+            const auto& month = calendar.months[key.second];
+            int missing = 0;
+            std::string first;
+            for (const auto& cell : month.cells) {
+                if (cell.isContext) continue;
+                const auto iso = cell.date.toIsoString();
+                if (group.dates && !group.seen.count(iso))
+                    report.findings.push_back({FindingSeverity::Error, "PRINTED_DATE", page.id,
+                        "Missing date " + iso, "Restore generated dates."});
+                if (group.lunar && (cell.thaban.empty() || !group.lunarLabels.count(iso))) {
+                    if (!missing) first = iso;
+                    ++missing;
+                }
+            }
+            if (missing)
+                report.findings.push_back({FindingSeverity::Error, "THABAN_GAP", page.id,
+                    std::to_string(missing) + " missing Thaban labels from " + first,
+                    "Load matching data or turn off Thaban for this project."});
+            if (group.holidays && !holidayYears.count(month.year) && absentYears.insert(month.year).second)
+                report.findings.push_back({FindingSeverity::Error, "HOLIDAY_GAP", page.id,
+                    "No holiday records for " + std::to_string(month.year),
+                    "Load matching holidays or turn off holiday labels."});
         }
     }
 

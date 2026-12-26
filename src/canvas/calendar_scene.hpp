@@ -101,6 +101,7 @@ public:
     void clearDropTargetHighlight();
 
 signals:
+    void eventRequested(const QString& date);
     void objectSelected(const QString& objectId);
     void calendarSubPartSelected(const QString& objectId, const QString& subPartKey);
     void objectMoved(const QString& objectId, int64_t newXUm, int64_t newYUm);

@@ -204,6 +204,8 @@ void CalendarService::attachDatasets(
     const std::string& thabanDatasetHash
 ) {
     model.holidayDatasetId = holidayDatasetId;
+    model.holidayYears.clear();
+    for (const auto& h : holidays) model.holidayYears.insert(h.date.year);
     model.holidayDatasetHash = holidayDatasetHash;
     model.thabanDatasetId = thabanDatasetId;
     model.thabanDatasetHash = thabanDatasetHash;

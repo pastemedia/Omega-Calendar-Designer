@@ -30,3 +30,13 @@ cmake --build build-gui --parallel
 ```
 
 See [docs/architecture/README.md](docs/architecture/README.md) and [docs/licenses/THIRD_PARTY.md](docs/licenses/THIRD_PARTY.md).
+
+## First calendar
+
+1. Choose **Start → Create a calendar**. Pick wall, photo, desk or annual. Set the first month and week start. The included records cover 2027. For other dates, use Advanced setup with matching CSV files or turn off the unavailable layers.
+2. Double-click a date to add a birthday or rename a holiday. Clear the personal event to remove it. Clear a custom holiday name to restore the imported name. Change number style in the calendar controls.
+3. Drop a picture into a frame, then use **Apply design** to reuse text, frames, photos or decorations. Photo replacement matches images in page order. Use **Design → Remove unused photo frames** before printing if any frames are still empty.
+4. When changing months per sheet, **Keep dates** adjusts the sheet count. **Keep sheets** adjusts the date range. Review the span shown first. If a sheet with artwork must be removed, save the original design when prompted.
+5. Save the editable project as an .ocal file. An asterisk indicates changes. **Export** offers full-size PDFs without marks for home or sharing, a 2048-pixel PNG of the current page, and commercial output through Print Studio. Use **Show on page** to inspect a warning. Review small text after fitting.
+
+The print check compares generated day labels against their assigned dates. It checks Thaban day by day. Holiday files are sparse, so a year with at least one holiday is treated as represented. Review the official list for completeness before publishing.

@@ -119,6 +119,26 @@ protected:
 
 private:
     void setupMenus();
+    void setupGuidedTools();
+    void welcome();
+    void guidedNew();
+    void createProject(document::BlankDocumentOptions bo, calendar::WeekRules rules, int year, int month, bool photo);
+    void rememberProject();
+    void updateCaption();
+    void editEvent(QString date = {});
+    void applyDesign();
+    void movePage(int delta);
+    void adjustLayout();
+    void simpleExport();
+    void jumpToIssue(QString location, QString code, bool fix);
+    void restoreDates();
+    void fitPageLabels(bool allPages);
+    void saveCaption(document::DocObject& obj);
+    void setBeginner(bool beginner);
+    void proposeSpacing();
+    bool beginner_ = false;
+    bool reflow_ = false;
+    QToolBar* guideBar_ = nullptr;
     void setupToolRail();
     void setupOptionsBar();
     void setupDocks();

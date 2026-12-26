@@ -490,6 +490,12 @@ std::vector<DocObject> CalendarTableGenerator::generate(
         if (opts.includeLegend) {
             for (const auto& cell : month.cells) {
                 if (cell.isContext) continue;
+                const auto iso = cell.date.toIsoString();
+                if (opts.events.count(iso)) monthHolidays.emplace_back(cell.date.day, opts.events.at(iso));
+                if (opts.captions.count(iso)) {
+                    monthHolidays.emplace_back(cell.date.day, opts.captions.at(iso));
+                    continue;
+                }
                 for (const auto& h : cell.holidays) {
                     const auto& hName = holidayName(h);
                     if (!hName.empty()) {
@@ -759,7 +765,7 @@ std::vector<DocObject> CalendarTableGenerator::generate(
 
         // Precompute table-consistent cell margins for large cell-filling dates (single & multi-month)
         const bool thActive = opts.includeThaban && (cellW >= 4.0 && cellH >= 4.0);
-        const bool holActive = opts.includeHolidays && (cellW >= 4.0 && cellH >= 4.0);
+        const bool holActive = (opts.includeHolidays || !opts.events.empty()) && (cellW >= 4.0 && cellH >= 4.0);
         const CellLabelPlacement thPos = opts.thabanPlacement;
         const CellLabelPlacement holPos = opts.holidayPlacement;
 
@@ -898,7 +904,8 @@ std::vector<DocObject> CalendarTableGenerator::generate(
             cx = mx + weekColW + cell.col * cellW;
             cy = bodyY + cell.row * cellH;
             bool isSun = (calendar::weekdaySundayZero(cell.date) == 0);
-            bool isHol = (opts.includeHolidays && !cell.isContext && !cell.holidays.empty());
+            bool isHol = !cell.isContext && ((opts.includeHolidays && !cell.holidays.empty()) ||
+                          opts.events.count(cell.date.toIsoString()));
             std::string iso = cell.date.toIsoString();
 
             // 4a. Cell Box / Horizontal Rule
@@ -990,10 +997,10 @@ std::vector<DocObject> CalendarTableGenerator::generate(
             }
 
             // 4d. Holiday Label inside cell (configurable Top/Bottom/Left/Right/Rotated)
-            if (holActive && !cell.isContext && !cell.holidays.empty()) {
+            if (holActive && !cell.isContext && (isHol || (opts.includeHolidays && opts.captions.count(iso)))) {
                 std::string hText;
                 std::string hFont = "Noto Sans";
-                for (const auto& he : cell.holidays) {
+                if (opts.includeHolidays) for (const auto& he : cell.holidays) {
                     const auto& one = holidayName(he);
                     if (one.empty()) continue;
                     if (&one == &he.nameMniMtei) hFont = fontForLocale(localization::LocaleId::MniMtei);
@@ -1001,6 +1008,11 @@ std::vector<DocObject> CalendarTableGenerator::generate(
                     if (&one == &he.nameHi) hFont = fontForLocale(localization::LocaleId::HiDeva);
                     if (!hText.empty()) hText += " / ";
                     hText += one;
+                }
+                if (opts.includeHolidays && opts.captions.count(iso)) hText = opts.captions.at(iso);
+                if (opts.events.count(iso)) {
+                    if (!hText.empty()) hText += " / ";
+                    hText += opts.events.at(iso);
                 }
                 if (!hText.empty()) {
                     double hPt = std::clamp((std::min(cellH, cellW) * 0.105) / kMmPerPt,
@@ -1020,6 +1032,7 @@ std::vector<DocObject> CalendarTableGenerator::generate(
                     ht.metadata["styleId"] = "style-holiday";
                     ht.metadata["isoDate"] = iso;
                     ht.metadata["isHoliday"] = "1";
+                    if (opts.events.count(iso)) ht.metadata["personalEvent"] = "1";
                     assignSubLabelPlacement(ht, holPos, 1, true);
                     tagCommon(ht, tableId, tableLabel, "holidayText", mIdx);
                     out.push_back(std::move(ht));
@@ -1081,6 +1094,11 @@ std::vector<DocObject> CalendarTableGenerator::generate(
         }
     }
 
+    for (auto& o : out) {
+        o.metadata["expectsDates"] = opts.includeDateNumbers ? "1" : "0";
+        o.metadata["expectsHolidays"] = opts.includeHolidays || opts.includeLegend ? "1" : "0";
+        o.metadata["expectsThaban"] = opts.includeThaban ? "1" : "0";
+    }
     if (!out.empty()) {
         out.front().metadata["tableCols"] = std::to_string(cols);
         out.front().metadata["tableRows"] = std::to_string(rows);
@@ -1401,6 +1419,7 @@ int CalendarTableGenerator::refreshTablePreserveStyles(
             auto index = used[key]++;
             if (index >= candidates.size() || o.locked) continue;
             const auto& label = *candidates[index];
+            if (o.metadata.count("manualCaption")) continue;
             o.text = label.text;
             if (isAutoScriptFont(o.fontFamily)) o.fontFamily = label.fontFamily;
             ++updated;

@@ -1,3 +1,8 @@
+#include <QWizard>
+#include <QDateEdit>
+#include "preflight/preflight_service.hpp"
+#include <QLineEdit>
+#include <QMessageBox>
 #include "app/version.hpp"
 #include "ui/main_window.hpp"
 #include "ui/studio_info.hpp"
@@ -390,11 +395,93 @@ int main(int argc, char** argv) {
     }
     auto* layout = window.findChild<QComboBox*>("monthLayout");
     VERIFY(layout);
+    VERIFY(window.document().pages.size()==12);
+    QTimer::singleShot(0, [&] {
+        if (auto* m = qobject_cast<QMessageBox*>(QApplication::activeModalWidget())) {
+            QTimer::singleShot(0, [&] {
+                if (auto* save=qobject_cast<QFileDialog*>(QApplication::activeModalWidget())) {
+                    save->selectFile(dir.filePath("original.ocal"));
+                    static_cast<QDialog*>(save)->accept();
+                }
+            });
+            m->defaultButton()->click();
+        }
+    });
     layout->setCurrentIndex(1);
+    VERIFY(window.document().pages.size()==6 && window.calendar().range.monthCount==12);
     VERIFY(findPart("dateNum", "2027-02-01"));
     window.activateWindow(); view->setFocus(); settle();
     key(view, Qt::Key_Z, Qt::ControlModifier);
     VERIFY(layout->currentIndex() == 0 && !findPart("dateNum", "2027-02-01"));
+    VERIFY(window.document().pages.size()==12);
+    window.selectObjectById(QString::fromStdString(date()->id));
+    VERIFY(edit->isReadOnly());
+    window.selectObjectById(QString::fromStdString(findPart("holidayText")->id));
+    VERIFY(!edit->isReadOnly());
+    edit->setPlainText("Family Day");
+    auto* digits=window.findChild<QComboBox*>("calendarDigits");
+    VERIFY(digits);
+    digits->setCurrentIndex(0);
+    VERIFY(findPart("holidayText")->text=="Family Day");
+    VERIFY(date()->text=="5");
+    window.selectObjectById(QString::fromStdString(date()->id));
+    QTimer::singleShot(0, [] {
+        if (auto* dialog=qobject_cast<QDialog*>(QApplication::activeModalWidget())) {
+            if (auto* name=dialog->findChild<QLineEdit*>("eventName")) name->setText("Birthday");
+            dialog->accept();
+        }
+    });
+    for (auto* a:window.findChildren<QAction*>()) if (a->text()=="Add event") {a->trigger();break;}
+    VERIFY(findPart("holidayText","2027-01-05") && findPart("holidayText","2027-01-05")->text.find("Birthday")!=std::string::npos);
+    VERIFY(window.saveOcal(dir.filePath("event.ocal")) && window.loadOcal(dir.filePath("event.ocal")));
+    VERIFY(window.document().dateStyleOverrides.at("2027-01-05").at("personal")=="Birthday");
+    VERIFY(!window.isWindowModified());
+    auto action=[&](QString label)->QAction* {
+        for (auto* a:window.findChildren<QAction*>()) if (a->text()==label) return a;
+        return nullptr;
+    };
+    auto* mode=window.findChild<QComboBox*>("workspaceMode");
+    VERIFY(mode);
+    mode->setCurrentIndex(0);
+    auto* newCalendar=action("New calendar…");
+    VERIFY(newCalendar);
+    bool blocked=false;
+    QTimer::singleShot(0,[&]{
+        if (auto* wizard=qobject_cast<QWizard*>(QApplication::activeModalWidget())) {
+            if (argc==2) wizard->grab().save(QString(argv[1])+"/templates.png");
+            wizard->next();
+            auto* start=wizard->findChild<QDateEdit*>();
+            start->setDate({2027,7,1});
+            blocked=!wizard->button(QWizard::FinishButton)->isEnabled();
+            if (argc==2) wizard->grab().save(QString(argv[1])+"/coverage.png");
+            start->setDate({2027,1,1});
+            if (wizard->button(QWizard::FinishButton)->isEnabled()) wizard->button(QWizard::FinishButton)->click();
+            else wizard->reject();
+        }
+    });
+    newCalendar->trigger();
+    VERIFY(blocked && window.document().pages.front().boxes.trimBox.w==210000);
+    VERIFY(!preflight::PreflightService::check(window.document(),window.calendar()).hasBlockingErrors());
+    auto* outputAction=action("Export");
+    VERIFY(outputAction);
+    for (int choice : {1,3}) {
+        auto pathOut=QString(argc==2?argv[1]:dir.path())+(choice==1?"/home.pdf":"/social.png");
+        if (argc==2) QFile::remove(pathOut);
+        QTimer::singleShot(0,[&,choice,pathOut]{
+            if (auto* dialog=qobject_cast<QDialog*>(QApplication::activeModalWidget())) {
+                QTimer::singleShot(0,[pathOut]{
+                    if (auto* save=qobject_cast<QFileDialog*>(QApplication::activeModalWidget())) {
+                        save->selectFile(pathOut);
+                        static_cast<QDialog*>(save)->accept();
+                    }
+                });
+                dialog->done(choice);
+            }
+        });
+        outputAction->trigger();
+        VERIFY(QFileInfo(pathOut).size()>1000);
+        if (choice==3) VERIFY(QImage(pathOut).height()==2048);
+    }
     std::cout << "Workspace interactions passed\n";
     return 0;
 }

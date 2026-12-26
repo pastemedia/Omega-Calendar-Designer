@@ -241,6 +241,7 @@ public:
     }
 
     void startEditing(const QPointF* clickScenePos = nullptr, int selStart = -1, int selLen = -1) {
+        if (property("dateProtected").toBool()) return;
         if (editing_) {
             if (selStart >= 0 && selLen > 0) {
                 int maxPos = std::max(0, document()->characterCount() - 1);
@@ -1121,6 +1122,11 @@ void CalendarScene::renderPage(
                     emit imageEditRequested(oid);
                 }
             };
+        } else if (obj->metadata.count("calRole") && obj->metadata.at("calRole") == "dateNum" &&
+                   obj->metadata.count("isoDate")) {
+            onDbl = [this, date = QString::fromStdString(obj->metadata.at("isoDate"))](const QString&) {
+                emit eventRequested(date);
+            };
         } else if (obj->kind == document::ObjectKind::Text ||
                    obj->kind == document::ObjectKind::VariableText) {
             onDbl = [this](const QString& oid) {
@@ -1320,6 +1326,7 @@ void CalendarScene::renderPage(
                     [this](const QString& oid, const QString& updated) {
                         emit objectTextEdited(oid, updated);
                     });
+                t->setProperty("dateProtected", metaGet("calRole", "") == "dateNum");
                 t->setDefaultTextColor(toQColor(obj->fill));
                 t->setFont(f);
                 applyBlockFormat(t->document(), isPointText ? -1.0 : innerW);
@@ -3680,6 +3687,7 @@ bool CalendarScene::beginInlineTextEdit(const QString& objectId, int selStart, i
     if (!wrap) return false;
     for (auto* child : wrap->childItems()) {
         if (auto* ti = dynamic_cast<InlineEditableTextItem*>(child)) {
+            if (ti->property("dateProtected").toBool()) return false;
             ti->startEditing(nullptr, selStart, selLen);
             return true;
         }
