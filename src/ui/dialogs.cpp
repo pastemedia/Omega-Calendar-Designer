@@ -27,10 +27,13 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QListWidget>
+#include <QLocale>
 #include <QMessageBox>
 #include <QPainter>
 #include <QPushButton>
 #include <QScrollArea>
+#include <QScreen>
+#include <QTimer>
 #include <QSpinBox>
 #include <QSvgRenderer>
 #include <QTabWidget>
@@ -254,18 +257,19 @@ NewProjectDialog::NewProjectDialog(
     autoInsertChk_ = new QCheckBox("Auto-insert editable calendar tables", calBox);
     autoInsertChk_->setChecked(true);
     auto* hintLbl = new QLabel(
-        "Creates native, individual Text & Shape layers with zero locked styling.\n"
-        "Uncheck to start with completely blank pages and insert tables later (G).",
+        "Edit dates and labels directly on the page. Uncheck for blank pages.",
         calBox);
     hintLbl->setWordWrap(true);
-    hintLbl->setStyleSheet("color: #64748b; font-size: 11px;");
+    hintLbl->setStyleSheet("font-size: 11px;");
     cLay->addWidget(autoInsertChk_);
     cLay->addWidget(hintLbl);
 
     auto* cForm = new QFormLayout();
     cForm->setSpacing(4);
     yearSpin_ = new QSpinBox(calBox); yearSpin_->setRange(1900, 2199); yearSpin_->setValue(2027);
-    startMonthSpin_ = new QSpinBox(calBox); startMonthSpin_->setRange(1, 12); startMonthSpin_->setValue(1);
+    startMonthSpin_ = new QComboBox(calBox);
+    for (int month = 1; month <= 12; ++month)
+        startMonthSpin_->addItem(QLocale().monthName(month), month);
     weekStartCombo_ = new QComboBox(calBox); weekStartCombo_->addItems({"Sunday", "Monday"});
     numeralCombo_ = new QComboBox(calBox);
     numeralCombo_->addItems({"Latin (0-9)", "Meitei Mayek (꯰-꯹)", "Bengali (০-৯)", "Devanagari (०-९)"});
@@ -338,7 +342,8 @@ NewProjectDialog::NewProjectDialog(
 
     connect(chkThaban_, &QCheckBox::toggled, thabanPosCombo_, &QComboBox::setEnabled);
     connect(chkHolidays_, &QCheckBox::toggled, holidayPosCombo_, &QComboBox::setEnabled);
-    connect(yearSpin_, QOverload<int>::of(&QSpinBox::valueChanged), this, [this](int) {
+    connect(yearSpin_, QOverload<int>::of(&QSpinBox::valueChanged), this, [this](int year) {
+        if (!titleEdit_->isModified()) titleEdit_->setText(QString("%1 Calendar Design").arg(year));
         refreshDatasetStatus();
     });
 
@@ -532,7 +537,7 @@ document::BlankDocumentOptions NewProjectDialog::blankDocumentOptions() const {
 }
 
 int NewProjectDialog::startYear() const { return yearSpin_->value(); }
-int NewProjectDialog::startMonth() const { return startMonthSpin_->value(); }
+int NewProjectDialog::startMonth() const { return startMonthSpin_->currentData().toInt(); }
 calendar::WeekStart NewProjectDialog::weekStart() const {
     return weekStartCombo_->currentIndex() == 1 ? calendar::WeekStart::Monday : calendar::WeekStart::Sunday;
 }
@@ -956,8 +961,12 @@ void PrintStudioDialog::exportSvg() {
 void PrintStudioDialog::exportPngProof() {
     QString path = QFileDialog::getSaveFileName(this, "Export PNG Proof", QString::fromStdString(doc_->documentId) + "-proof.png", "PNG Images (*.png)");
     if (path.isEmpty()) return;
-    std::string svg = export_engine::SvgExporter::exportPage(*doc_, currentPageIndex_, *calendar_, currentOptions());
+    std::string svg = export_engine::PdfExporter::pageForQt(*doc_, currentPageIndex_, *calendar_, currentOptions());
     QSvgRenderer renderer(QByteArray(svg.data(), static_cast<int>(svg.size())));
+    if (!renderer.isValid()) {
+        QMessageBox::warning(this, "Proof failed", "Cannot render all artwork on this page.");
+        return;
+    }
     QSize outSize = renderer.defaultSize();
     if (outSize.isEmpty()) outSize = QSize(1200, 1600);
     else outSize = outSize.scaled(1600, 2200, Qt::KeepAspectRatio);
@@ -1161,7 +1170,7 @@ PrintProofDialog::PrintProofDialog(
     QWidget* parent
 ) : QDialog(parent), doc_(doc), calendar_(calendar), pageIndex_(initialPageIndex), baseOpts_(baseOpts) {
     setWindowTitle("Print Proof & Prepress Preview — Omega Calendar Studio");
-    resize(1080, 740);
+    resize(QSize(1080, 740).boundedTo(screen()->availableGeometry().size() - QSize(32, 64)));
     if (doc_ && !doc_->pages.empty() && pageIndex_ >= doc_->pages.size()) {
         pageIndex_ = 0;
     }
@@ -1185,9 +1194,9 @@ PrintProofDialog::PrintProofDialog(
     zoomCombo_ = new QComboBox(this);
     zoomCombo_->addItems({"Fit", "50%", "100%", "150%"});
 
-    bleedCropChk_ = new QCheckBox("Bleed & Crop", this);
+    bleedCropChk_ = new QCheckBox("Bleed && Crop", this);
     bleedCropChk_->setChecked(true);
-    regColorChk_ = new QCheckBox("Reg & Color Bar", this);
+    regColorChk_ = new QCheckBox("Registration && Color Bar", this);
     regColorChk_->setChecked(true);
     bindingFoldChk_ = new QCheckBox("Binding Marks", this);
     bindingFoldChk_->setChecked(true);
@@ -1202,12 +1211,15 @@ PrintProofDialog::PrintProofDialog(
     top->addWidget(new QLabel("Zoom:", this));
     top->addWidget(zoomCombo_);
     top->addSpacing(8);
-    top->addWidget(bleedCropChk_);
-    top->addWidget(regColorChk_);
-    top->addWidget(bindingFoldChk_);
     top->addWidget(spreadChk_);
     top->addStretch(1);
     lay->addLayout(top);
+    auto* marks = new QHBoxLayout();
+    marks->addWidget(bleedCropChk_);
+    marks->addWidget(regColorChk_);
+    marks->addWidget(bindingFoldChk_);
+    marks->addStretch(1);
+    lay->addLayout(marks);
 
     // Scrollable proof preview
     auto* scroll = new QScrollArea(this);
@@ -1223,6 +1235,7 @@ PrintProofDialog::PrintProofDialog(
     // Bottom summary & export buttons
     auto* bot = new QHBoxLayout();
     summaryLabel_ = new QLabel(this);
+    summaryLabel_->setWordWrap(true);
     bot->addWidget(summaryLabel_, 1);
 
     auto* pdfBtn = new QPushButton("Export Print PDF…", this);
@@ -1262,7 +1275,18 @@ PrintProofDialog::PrintProofDialog(
     connect(cmykBtn, &QPushButton::clicked, this, &PrintProofDialog::exportCmykPdf);
     connect(closeBtn, &QPushButton::clicked, this, &QDialog::accept);
 
-    renderProof();
+    QTimer::singleShot(0, this, &PrintProofDialog::renderProof);
+}
+
+void PrintProofDialog::resizeEvent(QResizeEvent* event) {
+    QDialog::resizeEvent(event);
+    if (zoomCombo_ && zoomCombo_->currentIndex() == 0 && !refitPending_) {
+        refitPending_ = true;
+        QTimer::singleShot(60, this, [this] {
+            refitPending_ = false;
+            if (zoomCombo_->currentIndex() == 0) renderProof();
+        });
+    }
 }
 
 export_engine::SvgExportOptions PrintProofDialog::currentOptions() const {
@@ -1284,15 +1308,17 @@ void PrintProofDialog::renderProof() {
     bool showSpread = spreadChk_->isChecked() && (pageIndex_ + 1 < doc_->pages.size());
 
     auto renderOne = [&](size_t idx) -> QImage {
-        std::string svg = export_engine::SvgExporter::exportPage(*doc_, idx, *calendar_, opts);
+        std::string svg = export_engine::PdfExporter::pageForQt(*doc_, idx, *calendar_, opts);
         QSvgRenderer renderer(QByteArray(svg.data(), static_cast<int>(svg.size())));
+        if (!renderer.isValid()) return {};
         QSize sz = renderer.defaultSize();
         if (sz.isEmpty()) sz = QSize(800, 1100);
         int zIdx = zoomCombo_->currentIndex();
         double scale = 1.0;
         if (zIdx == 0) {
-            double maxW = showSpread ? 480.0 : 920.0;
-            double maxH = 580.0;
+            auto* viewport = previewLabel_->parentWidget();
+            double maxW = showSpread ? (viewport->width() - 24) / 2.0 : viewport->width() - 8;
+            double maxH = viewport->height() - 8;
             scale = std::min(maxW / sz.width(), maxH / sz.height());
         } else if (zIdx == 1) {
             scale = 0.5;
@@ -1314,9 +1340,14 @@ void PrintProofDialog::renderProof() {
     };
 
     QImage leftImg = renderOne(pageIndex_);
+    QImage rightImg = showSpread ? renderOne(pageIndex_ + 1) : QImage();
+    if (leftImg.isNull() || (showSpread && rightImg.isNull())) {
+        previewLabel_->setText("Cannot render all artwork on this page.");
+        previewLabel_->adjustSize();
+        return;
+    }
     QImage out;
     if (showSpread) {
-        QImage rightImg = renderOne(pageIndex_ + 1);
         int gap = 16;
         out = QImage(leftImg.width() + gap + rightImg.width(),
                      std::max(leftImg.height(), rightImg.height()),
@@ -1536,15 +1567,20 @@ InsertCalendarTableDialog::InsertCalendarTableDialog(
     : QDialog(parent),
       activeHolCount_(activeHolidayCount),
       activeThabanCount_(activeThabanCount) {
-    setWindowTitle("Insert Calendar Table — Data Generator");
-    resize(560, 560);
-
-    auto* lay = new QVBoxLayout(this);
+    setWindowTitle("Insert Calendar Table");
+    resize(600, std::min(750, screen()->availableGeometry().height() - 70));
+    auto* shell = new QVBoxLayout(this);
+    auto* scroll = new QScrollArea(this);
+    scroll->setObjectName("propsScroll");
+    scroll->setWidgetResizable(true);
+    auto* body = new QWidget;
+    scroll->setWidget(body);
+    shell->addWidget(scroll);
+    auto* lay = new QVBoxLayout(body);
     lay->setSpacing(10);
 
     auto* info = new QLabel(
-        "Generates native, individual Text & Shape layers. "
-        "Customize fonts, colors, spacing, and layout freely with standard design tools.",
+        "Choose the dates and layout. You can edit each label and cell on the canvas.",
         this);
     info->setWordWrap(true);
     info->setStyleSheet("color: #60a5fa; background: rgba(59,130,246,0.10); border: 1px solid rgba(96,165,250,0.30); border-radius: 6px; padding: 8px; font-size: 11px;");
@@ -1554,7 +1590,10 @@ InsertCalendarTableDialog::InsertCalendarTableDialog(
     auto* rf = new QFormLayout(rangeBox);
     rf->setSpacing(6);
     yearSpin_ = new QSpinBox(rangeBox); yearSpin_->setRange(1900, 2199); yearSpin_->setValue(defaultYear);
-    startMonthSpin_ = new QSpinBox(rangeBox); startMonthSpin_->setRange(1, 12); startMonthSpin_->setValue(std::clamp(defaultStartMonth, 1, 12));
+    startMonthSpin_ = new QComboBox(rangeBox);
+    for (int month = 1; month <= 12; ++month)
+        startMonthSpin_->addItem(QLocale().monthName(month), month);
+    startMonthSpin_->setCurrentIndex(std::clamp(defaultStartMonth, 1, 12) - 1);
     monthCountCombo_ = new QComboBox(rangeBox);
     monthCountCombo_->addItem("1 month", 1);
     monthCountCombo_->addItem("2 months", 2);
@@ -1709,7 +1748,7 @@ InsertCalendarTableDialog::InsertCalendarTableDialog(
     buttons->button(QDialogButtonBox::Ok)->setText("Insert Table Layers");
     connect(buttons, &QDialogButtonBox::accepted, this, &QDialog::accept);
     connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);
-    lay->addWidget(buttons);
+    shell->addWidget(buttons);
 }
 
 void InsertCalendarTableDialog::refreshDatasetStatus() {
@@ -1836,7 +1875,7 @@ document::CalendarTableOptions InsertCalendarTableDialog::tableOptions() const {
 }
 
 int InsertCalendarTableDialog::startYear() const { return yearSpin_->value(); }
-int InsertCalendarTableDialog::startMonth() const { return startMonthSpin_->value(); }
+int InsertCalendarTableDialog::startMonth() const { return startMonthSpin_->currentData().toInt(); }
 calendar::WeekStart InsertCalendarTableDialog::weekStart() const {
     return weekStartCombo_->currentIndex() == 1 ? calendar::WeekStart::Monday : calendar::WeekStart::Sunday;
 }

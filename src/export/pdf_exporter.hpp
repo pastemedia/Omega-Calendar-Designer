@@ -11,6 +11,11 @@ namespace omega::export_engine {
 
 class PdfExporter {
 public:
+    // Qt's SVG renderer does not enforce image clip paths. Trim source pixels
+    // before handing a page to it for proof, PNG or print rendering.
+    static std::string pageForQt(const document::Document& doc, size_t pageIndex,
+                                 const calendar::CalendarModel& calendar, const SvgExportOptions& opts);
+
     // Exports a multi-page vector PDF (reader order) with optional bleed & crop marks.
     static bool exportDocumentPdf(
         const QString& outputPath,

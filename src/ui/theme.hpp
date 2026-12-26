@@ -148,6 +148,7 @@ inline QString darkThemeQss() {
             color: #e5e7eb;
             font-size: 11px;
         }
+        QLabel#pageDetails { color: #cbd5e1; }
         QLabel#sectionHdr {
             color: #9ca3af;
             font-size: 10px;
@@ -231,7 +232,12 @@ inline QString darkThemeQss() {
         QPushButton#swatchChip:hover {
             border-color: #93c5fd;
         }
-        QListWidget, QTableWidget {
+        QToolBar#toolRail QToolButton {
+            font-size: 11px; padding: 2px 1px; min-width: 68px;
+        }
+        QTreeWidget::item { padding: 4px; }
+        QTreeWidget::item:selected { background-color: #2356ae; color: white; }
+        QListWidget, QTableWidget, QTreeWidget {
             background-color: #1c1c1c;
             color: #e5e7eb;
             border: 1px solid #333333;
@@ -357,6 +363,10 @@ inline QString lightThemeQss() {
         QToolBar { background-color: #f8fafc; border: 1px solid #cbd5e1; spacing: 3px; padding: 3px; }
         QToolButton { color: #1e293b; border-radius: 4px; padding: 3px 6px; font-size: 11px; font-weight: 600; }
         QToolButton:hover { background-color: #e2e8f0; }
+        QToolBar#toolRail QToolButton { min-width: 68px; padding: 2px 1px; }
+        QLabel#pageDetails { color: #334155; }
+        QTreeWidget::item { padding: 4px; }
+        QTreeWidget::item:selected { background-color: #2563eb; color: white; }
         QToolButton:checked, QToolButton#ctxToggle:checked { background-color: #2563eb; color: #ffffff; border-color: #3b82f6; }
         QToolButton#ctxToggle { background-color: #ffffff; color: #1e293b; border: 1px solid #cbd5e1; border-radius: 4px; padding: 2px 7px; font-size: 11px; font-weight: 600; }
         QToolButton#accentToolBtn { background-color: #2563eb; color: #ffffff; border: 1px solid #3b82f6; border-radius: 4px; padding: 3px 8px; font-size: 11px; font-weight: 700; }

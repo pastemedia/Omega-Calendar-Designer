@@ -3,11 +3,15 @@
 Omega Calendar Studio is an offline-first desktop studio for designing, localizing, preflighting, imposing, and batch-branding wall and table calendars.
 
 ## 1. Quick Start Workflow
-1. **New Project (`Ctrl+N`)**: Pick from 16 print-ready templates matched to standard press sizes (including NPCCHH `17.5 × 24.75 in`, DMU `9.55 × 6.50 in` desk tent, Demy `17 × 22 in`, DC Single Mount, and Tall Slim multi-month layouts). Configure page count (`1/2/3/4/6/12 + optional covers` for Wall; `12 months + 12 planners + 2 covers = 26 pages` for Desk).
+1. **Create a calendar** with `Ctrl+N`. Pick a wall, desk or poster size, or set a custom size. Choose the number of pages, year and starting month. For a blank layout, clear **Auto-insert editable calendar tables**. Select **Create Document** and save with `Ctrl+S`.
 2. **Import Data**:
    - **Holidays CSV**: Multi-row holidays per date supported (`date,name_en,name_hi,name_mni_mtei,category,color`).
    - **Thaban CSV**: Authoritative Manipur lunar calendar data (`date,lunar_month_mtei,lunar_month_beng,lunar_day,phase,display_mtei,display_beng,raw_label`). Repeated and combined lunar days are preserved verbatim.
 3. **Design Directly on the Canvas**:
+   - With nothing selected, use **Add photo** and **Add text** in Properties. Type over the highlighted text. Press `Ctrl+Enter` to finish or `Esc` to discard the text edit.
+   - For precise placement, choose a tool on the left and drag a frame. Press `Esc` while drawing to cancel. After adding a shape, move it with **Select**.
+   - Use **Crop** on a selected photo and drag to adjust its framing. Return to **Select** with `V`. Check **Proof** before printing.
+   - Use `Ctrl+0` to keep the whole page in view as the window resizes. Manual zoom keeps its scale. The arrows on the top toolbar reveal additional settings. Use `Page Up` and `Page Down` to change pages.
    - **Select / Move**: Drag any object; smart cyan/magenta alignment guides snap to trim edges, safe margins, centers, and sibling objects. Hold **`Alt`** to bypass snapping.
    - **Multi-Select**: Drag across empty canvas (marquee) or **`Ctrl+Click`**, then use **`Align L / Center H / Align R / Align T / Center V / Align B`** and **`Dist H / Dist V`**.
    - **Resize**: Drag any of the 8 corner/edge handles. Hold **`Shift`** on corner handles to lock aspect ratio. A live geometry HUD shows `X · Y` or `W × H` in `mm`.

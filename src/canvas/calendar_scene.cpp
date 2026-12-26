@@ -308,6 +308,12 @@ protected:
     }
 
     void keyPressEvent(QKeyEvent* event) override {
+        if (editing_ && (event->key() == Qt::Key_Return || event->key() == Qt::Key_Enter) &&
+            event->modifiers().testFlag(Qt::ControlModifier)) {
+            event->accept();
+            commitEditing();
+            return;
+        }
         if (editing_ && event->key() == Qt::Key_Escape) {
             setPlainText(originalText_);
             applySpansToDocument();
@@ -946,6 +952,7 @@ void CalendarScene::renderPage(
     clear();
     itemById_.clear();
     rubberBand_ = nullptr;
+    draggingCreate_ = false;
     marqueeBox_ = nullptr;
     marqueeSelecting_ = false;
     marqueeBaseIds_.clear();
@@ -2228,6 +2235,13 @@ void CalendarScene::selectObjectsByIds(const QStringList& ids) {
 }
 
 void CalendarScene::clearSelectionAndModes() {
+    draggingCreate_ = false;
+    marqueeSelecting_ = false;
+    marqueeBaseIds_.clear();
+    delete rubberBand_;
+    rubberBand_ = nullptr;
+    delete marqueeBox_;
+    marqueeBox_ = nullptr;
     commitActiveInlineTextEdit();
     exitCropMode();
     clearSmartGuides();

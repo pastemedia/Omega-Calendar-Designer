@@ -12,6 +12,10 @@ class CanvasView : public QGraphicsView {
 public:
     explicit CanvasView(QGraphicsScene* scene, QWidget* parent = nullptr);
 
+    void fitPage();
+    void zoomBy(double factor);
+    void actualSize();
+
 signals:
     void viewportTransformed();
     void imageFileDropped(const QString& filePath, int64_t xUm, int64_t yUm);
@@ -36,9 +40,12 @@ protected:
     void dragLeaveEvent(QDragLeaveEvent* event) override;
     void dropEvent(QDropEvent* event) override;
     void scrollContentsBy(int dx, int dy) override;
+    void focusOutEvent(QFocusEvent* event) override;
     void resizeEvent(QResizeEvent* event) override;
 
 private:
+    bool fitMode_ = true;
+    bool refitQueued_ = false;
     bool spacePanning_ = false;
     bool midPanning_ = false;
     QPoint lastPanPos_;

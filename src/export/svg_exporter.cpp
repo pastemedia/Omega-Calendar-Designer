@@ -1,4 +1,5 @@
 #include "export/svg_exporter.hpp"
+#include "export/image_placement.hpp"
 
 #include "core/rich_text.hpp"
 
@@ -1246,17 +1247,26 @@ std::string SvgExporter::exportPage(
                     if (ait != doc.assets.end() && !ait->second.empty()) {
                         std::string mime = detectImageMime(ait->second, obj->assetPath);
                         std::string b64 = base64Encode(ait->second);
+                        auto box = placeImage(*obj, x, y, w, h, obj->imagePixelW, obj->imagePixelH);
+                        if (clipAttr.empty()) {
+                            const auto cid = "frame-" + xmlEscape(obj->id);
+                            oss << "    <defs><clipPath id=\"" << cid << "\"><rect x=\"" << x << "\" y=\"" << y
+                                << "\" width=\"" << w << "\" height=\"" << h << "\"/></clipPath></defs>\n";
+                            clipAttr = " clip-path=\"url(#" + cid + ")\"";
+                        }
+                        oss << "    <g" << clipAttr << ">\n";
                         if (flipH || flipV) {
                             double tx = flipH ? (2.0 * x + w) : 0.0;
                             double ty = flipV ? (2.0 * y + h) : 0.0;
                             oss << "    <g transform=\"translate(" << tx << "," << ty << ") scale("
                                 << (flipH ? -1 : 1) << "," << (flipV ? -1 : 1) << ")\">\n";
                         }
-                        oss << "    <image x=\"" << x << "\" y=\"" << y << "\" width=\"" << w << "\" height=\"" << h
+                        oss << "    <image x=\"" << box.x << "\" y=\"" << box.y << "\" width=\"" << box.width << "\" height=\"" << box.height
                             << "\" href=\"data:" << mime << ";base64," << b64
                             << "\" preserveAspectRatio=\"xMidYMid slice\" opacity=\"" << obj->opacity << "\""
-                            << clipAttr << styleAttr << "/>\n";
+                            << styleAttr << "/>\n";
                         if (flipH || flipV) oss << "    </g>\n";
+                        oss << "    </g>\n";
                         embedded = true;
                     }
                 }

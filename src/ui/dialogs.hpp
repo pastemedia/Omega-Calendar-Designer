@@ -81,7 +81,7 @@ private:
     QCheckBox* backCoverChk_ = nullptr;
     QCheckBox* autoInsertChk_ = nullptr;
     QSpinBox* yearSpin_ = nullptr;
-    QSpinBox* startMonthSpin_ = nullptr;
+    QComboBox* startMonthSpin_ = nullptr;
     QComboBox* weekStartCombo_ = nullptr;
     QComboBox* numeralCombo_ = nullptr;
     QComboBox* thabanScriptCombo_ = nullptr;
@@ -219,6 +219,8 @@ public:
     );
 
 private:
+    void resizeEvent(QResizeEvent* event) override;
+    bool refitPending_ = false;
     void renderProof();
     void exportPdf();
     void exportCmykPdf();
@@ -289,7 +291,7 @@ private:
     datasets::ImportReport customThabanRep_;
 
     QSpinBox* yearSpin_ = nullptr;
-    QSpinBox* startMonthSpin_ = nullptr;
+    QComboBox* startMonthSpin_ = nullptr;
     QComboBox* monthCountCombo_ = nullptr;
     QComboBox* layoutCombo_ = nullptr;
     QComboBox* weekStartCombo_ = nullptr;

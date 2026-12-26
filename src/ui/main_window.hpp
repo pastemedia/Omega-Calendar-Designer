@@ -2,6 +2,7 @@
 
 #include "calendar/civil_date.hpp"
 #include "canvas/calendar_scene.hpp"
+#include "canvas/canvas_view.hpp"
 #include "core/cmyk_palettes.hpp"
 #include "datasets/dataset_service.hpp"
 #include "document/calendar_table_generator.hpp"
@@ -236,11 +237,12 @@ private:
 
     // Active sub-part when a CalendarGrid or Legend is selected
     QString activeCalSubPart_ = "monthTitle";
+    void commitPropertyText();
     QTimer* propTextTimer_ = nullptr;
 
     QUndoStack undoStack_;
     canvas::CalendarScene* scene_ = nullptr;
-    QGraphicsView* view_ = nullptr;
+    canvas::CanvasView* view_ = nullptr;
     QWidget* hRuler_ = nullptr;
     QWidget* vRuler_ = nullptr;
     QLabel* rulerCorner_ = nullptr;

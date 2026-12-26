@@ -1,4 +1,5 @@
 #include "export/cmyk_pdf_writer.hpp"
+#include "export/image_placement.hpp"
 #include "preflight/preflight_service.hpp"
 #ifdef OMEGA_QT_JPEG
 #include <QImage>
@@ -1512,6 +1513,7 @@ std::string CmykPdfWriter::exportDocumentBytes(
 
     // Cache embedded image XObject IDs by assetPath so repeated logos are stored only once.
     std::map<std::string, int> embeddedXObjIds;
+    std::map<int, std::pair<int, int>> imageSizes;
     auto ensureImageXObject = [&](const std::string& assetPath) -> int {
         if (assetPath.empty()) return 0;
         if (auto it = embeddedXObjIds.find(assetPath); it != embeddedXObjIds.end()) return it->second;
@@ -1550,7 +1552,9 @@ std::string CmykPdfWriter::exportDocumentBytes(
              << " >>\nstream\n" << compressed << "\nendstream";
         objects.push_back(xobj.str());
         ++reportOut.embeddedImageCount;
-        return embeddedXObjIds[assetPath] = static_cast<int>(objects.size());
+        const auto id = static_cast<int>(objects.size());
+        imageSizes[id] = {img->width, img->height};
+        return embeddedXObjIds[assetPath] = id;
     };
 
     std::vector<int> pageObjIds;
@@ -2067,10 +2071,16 @@ std::string CmykPdfWriter::exportDocumentBytes(
                         if (!clipShape.empty() && emitClipPathPdf(cs, co, x, y, w, h, clipShape)) {
                             cs << "W n\n";
                         }
-                        double wPt = mmToPt(w);
-                        double hPt = mmToPt(h);
-                        double xPt = co.x(x);
-                        double yPt = co.yRect(y, h);
+                        cs << co.x(x) << ' ' << co.yRect(y, h) << ' ' << mmToPt(w) << ' '
+                           << mmToPt(h) << " re W n\n";
+                        const auto [pw, ph] = imageSizes.at(xObjId);
+                        auto box = placeImage(*obj, x, y, w, h, pw, ph);
+                        if (flipH) box.x = 2*x + w - box.x - box.width;
+                        if (flipV) box.y = 2*y + h - box.y - box.height;
+                        double wPt = mmToPt(box.width);
+                        double hPt = mmToPt(box.height);
+                        double xPt = co.x(box.x);
+                        double yPt = co.yRect(box.y, box.height);
                         double sx = flipH ? -wPt : wPt;
                         double tx = flipH ? (xPt + wPt) : xPt;
                         double sy = flipV ? -hPt : hPt;
