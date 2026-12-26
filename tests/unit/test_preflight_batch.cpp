@@ -8,6 +8,7 @@
 #include "workers/worker_runner.hpp"
 
 #include <filesystem>
+#include <fstream>
 
 using namespace omega;
 
@@ -57,6 +58,9 @@ OMEGA_TEST(BATCH_02_real_export_writes_pdfs_and_manifest) {
     std::filesystem::path tmpDir = std::filesystem::temp_directory_path() / "omega_batch_export_test";
     std::filesystem::remove_all(tmpDir);
 
+    // This job supplies contact text only. Remove unused image placeholders.
+    for (auto& page : doc.pages)
+        std::erase_if(page.objects, [](const auto& o) { return o.kind == document::ObjectKind::Image; });
     batch::ClientVariant c1;
     c1.clientId = "A01";
     c1.companyName = "Imphal Printers";
@@ -78,8 +82,8 @@ OMEGA_TEST(BATCH_02_real_export_writes_pdfs_and_manifest) {
     CHECK(rep.succeeded == 2);
     CHECK(rep.failed == 1);
     CHECK(std::filesystem::exists(rep.manifestPath));
-    CHECK(std::filesystem::exists(tmpDir / "A01_Imphal_Printers.pdf"));
-    CHECK(std::filesystem::exists(tmpDir / "A03_Loktak_Tourism.pdf"));
+    CHECK(std::filesystem::exists(std::filesystem::path(rep.outputDir) / "A01_Imphal_Printers.pdf"));
+    CHECK(std::filesystem::exists(std::filesystem::path(rep.outputDir) / "A03_Loktak_Tourism.pdf"));
     CHECK(!rep.outcomes[0].sha256.empty());
     CHECK(rep.outcomes[1].error.find("Missing logo asset") != std::string::npos);
     std::filesystem::remove_all(tmpDir);
@@ -202,3 +206,61 @@ OMEGA_TEST(TYPO_preflight_overflow_rich_black_and_missing_font) {
 
 
 
+
+OMEGA_TEST(PRINT_reserve_marks_and_mirror_actual_trim) {
+    using namespace document;
+    const auto stock = imposition::ImpositionService::builtInStocks().front();
+    const auto oversized = imposition::ImpositionService::computeNUp(
+        1, stock.widthUm, stock.heightUm, stock);
+    CHECK(oversized.placements.empty());
+    CHECK(oversized.sheetsRequired == 0);
+    const auto margin = mmToUm(15);
+    auto plan = imposition::ImpositionService::computeNUp(
+        2, mmToUm(200), mmToUm(300), stock, true, true, margin);
+    CHECK(plan.placements.size() == 2);
+    CHECK(plan.placements[0].xUm + plan.placements[1].xUm + mmToUm(200) == stock.widthUm);
+    for (const auto& p : plan.placements) {
+        CHECK(p.xUm >= margin && p.yUm >= margin);
+        CHECK(p.xUm + mmToUm(200) + margin <= stock.widthUm);
+        CHECK(p.yUm + mmToUm(300) + margin <= stock.heightUm);
+    }
+}
+
+OMEGA_TEST(BATCH_artwork_preflight_and_reruns) {
+    namespace fs = std::filesystem;
+    auto doc = document::TemplateFactory::createDocument("desk-8x6-tent", "Job", 2027, 1, 1);
+    doc.pages.resize(1);
+    document::DocObject logo;
+    logo.kind = document::ObjectKind::Image;
+    logo.id = "logo";
+    logo.bounds = {10000, 10000, 30000, 30000};
+    doc.pages.front().objects = {logo};
+    auto model = calendar::CalendarService::generate({2027, 1, 1}, {});
+    auto out = fs::temp_directory_path() / "omega-logo-regression";
+    auto run = [&](std::string name) {
+        batch::ClientVariant client;
+        client.clientId = "Example";
+        client.logoPath = name;
+        return batch::BatchService::exportBatchToDirectory(
+            doc, model, {client}, out.string(), std::string(OMEGA_SOURCE_DIR) + "/tests/fixtures");
+    };
+    auto bmp = run("red.bmp");
+    auto jpeg = run("red.jpg");
+    CHECK(bmp.succeeded == 1 && jpeg.succeeded == 1);
+    CHECK(bmp.outputDir != jpeg.outputDir);
+    CHECK(fs::exists(bmp.manifestPath) && fs::exists(jpeg.manifestPath));
+    for (const auto* rep : {&bmp, &jpeg}) {
+        std::ifstream file(rep->outcomes[0].outputPath, std::ios::binary);
+        std::string pdf((std::istreambuf_iterator<char>(file)), {});
+        CHECK(pdf.find("/Subtype /Image") != std::string::npos);
+        CHECK(pdf.find("/ColorSpace /DeviceCMYK") != std::string::npos);
+        CHECK(pdf.find("/DeviceRGB") == std::string::npos);
+    }
+    auto bad = run("sample_holidays_2027.csv");
+    CHECK(bad.failed == 1 && !fs::exists(bad.outcomes[0].outputPath));
+    doc.thabanRequired = true;
+    auto blocked = run("red.jpg");
+    CHECK(blocked.failed == 1 && !fs::exists(blocked.outcomes[0].outputPath));
+    CHECK(blocked.outcomes.front().error.find("MISSING_THABAN") != std::string::npos);
+    for (const auto* rep : {&bmp, &jpeg, &bad, &blocked}) fs::remove_all(rep->outputDir);
+}

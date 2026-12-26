@@ -616,13 +616,8 @@ OMEGA_TEST(EXP_image_flip_and_preset_parity) {
     auto doc = document::TemplateFactory::createDocument("wall-monthly-a3-classic", "Photo Parity", 2027, 1, 1);
     auto cal = calendar::CalendarService::generate({2027, 1, 1}, {});
 
-    // Minimal valid JPEG SOF0 header bytes (2x2 RGB) so PDF embeds an Image XObject
-    const unsigned char kTinyJpeg[] = {
-        0xFF, 0xD8, 0xFF, 0xC0, 0x00, 0x11, 0x08, 0x00, 0x02, 0x00, 0x02, 0x03,
-        0x01, 0x11, 0x00, 0x02, 0x11, 0x00, 0x03, 0x11, 0x00, 0xFF, 0xD9
-    };
     std::string assetKey = "assets/tiny.jpg";
-    doc.assets[assetKey] = std::string(reinterpret_cast<const char*>(kTinyJpeg), sizeof(kTinyJpeg));
+    doc.assets[assetKey] = readFixture("tests/fixtures/red.jpg");
 
     bool updated = false;
     for (auto& obj : doc.pages[0].objects) {
@@ -647,6 +642,8 @@ OMEGA_TEST(EXP_image_flip_and_preset_parity) {
     export_engine::CmykPrepressReport rep;
     std::string pdf = export_engine::CmykPdfWriter::exportDocumentBytes(doc, cal, {}, rep);
     CHECK(rep.ok);
+    CHECK(pdf.find("/DeviceRGB") == std::string::npos);
+    CHECK(pdf.find("/ColorSpace /DeviceCMYK") != std::string::npos);
     CHECK(pdf.find(" /Im1 Do Q") != std::string::npos);
     CHECK(pdf.find("-") != std::string::npos); // flipped negative X scale in cm matrix
 }

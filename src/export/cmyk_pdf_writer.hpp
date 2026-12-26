@@ -11,7 +11,7 @@
 namespace omega::export_engine {
 
 // Optional pre-decoded raster pixels (8-bit per channel) for PNG/WEBP/SVG/edited images.
-// JPEGs stored directly in Document::assets are embedded natively via /DCTDecode automatically.
+// JPEG, BMP and PNG assets can also be decoded by the core writer.
 struct EmbeddedRasterImage {
     int width = 0;
     int height = 0;

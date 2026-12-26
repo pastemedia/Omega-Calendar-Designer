@@ -1,5 +1,6 @@
 #include "export/pdf_exporter.hpp"
 
+#include "preflight/preflight_service.hpp"
 #include <QByteArray>
 #include <QPageLayout>
 #include <QPageSize>
@@ -17,6 +18,10 @@ bool PdfExporter::exportDocumentPdf(
     const SvgExportOptions& opts,
     QString& errorOut
 ) {
+    if (preflight::PreflightService::check(doc, calendar).hasBlockingErrors()) {
+        errorOut = "Resolve the blocking preflight errors before PDF export.";
+        return false;
+    }
     if (doc.pages.empty()) {
         errorOut = "Document has no pages to export.";
         return false;
@@ -71,11 +76,31 @@ bool PdfExporter::exportImposedPdf(
     const SvgExportOptions& opts,
     QString& errorOut
 ) {
-    if (manifest.placements.empty()) {
-        errorOut = "Imposition manifest has no placements.";
+    if (preflight::PreflightService::check(doc, calendar).hasBlockingErrors()) {
+        errorOut = "Resolve the blocking preflight errors before PDF export.";
+        return false;
+    }
+    if (manifest.placements.empty() || manifest.placements.size() != doc.pages.size()) {
+        errorOut = "Pages including bleed and marks do not fit this stock.";
         return false;
     }
 
+    const auto& first = doc.pages.front().boxes;
+    const auto margin = document::mmToUm(12) + (opts.includeBleed ? first.bleedUm : 0);
+    for (const auto& placement : manifest.placements) {
+        if (static_cast<size_t>(placement.pageIndex) >= doc.pages.size()) {
+            errorOut = "Invalid page index in sheet layout.";
+            return false;
+        }
+        const auto& box = doc.pages[placement.pageIndex].boxes;
+        if (box.trimBox.w != first.trimBox.w || box.trimBox.h != first.trimBox.h ||
+            box.bleedUm != first.bleedUm || placement.xUm < margin || placement.yUm < margin ||
+            placement.xUm + box.trimBox.w + margin > manifest.stock.widthUm ||
+            placement.yUm + box.trimBox.h + margin > manifest.stock.heightUm) {
+            errorOut = "Use identical page sizes and a stock that fits all marks.";
+            return false;
+        }
+    }
     QPdfWriter writer(outputPath);
     writer.setResolution(300);
     writer.setTitle(QString::fromStdString(doc.title + " [Imposed " + manifest.stock.name + "]"));
@@ -127,7 +152,9 @@ bool PdfExporter::exportImposedPdf(
                 QSvgRenderer renderer(QByteArray(svg.data(), static_cast<int>(svg.size())));
 
                 painter.save();
-                QRectF rect(px * pxPerMmX, py * pxPerMmY, pw * pxPerMmX, ph * pxPerMmY);
+                const double pad = document::umToMm(margin);
+                QRectF rect((px - pad) * pxPerMmX, (py - pad) * pxPerMmY,
+                            (pw + 2 * pad) * pxPerMmX, (ph + 2 * pad) * pxPerMmY);
                 if (pl.rotationDeg == 180) {
                     painter.translate(rect.center());
                     painter.rotate(180.0);

@@ -1,6 +1,7 @@
 #include "batch/batch_service.hpp"
 
 #include "core/json.hpp"
+#include "preflight/preflight_service.hpp"
 #include "core/sha256.hpp"
 #include "datasets/csv_parser.hpp"
 #include "export/cmyk_pdf_writer.hpp"
@@ -12,6 +13,11 @@
 
 namespace omega::batch {
 namespace fs = std::filesystem;
+
+static std::string filenameKey(std::string name) {
+    for (char& c : name) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    return name;
+}
 
 std::string sanitizeOutputFilename(std::string_view rawName) {
     std::string out;
@@ -93,7 +99,7 @@ BatchReport BatchService::runDryMerge(
         std::string base = sanitizeOutputFilename(c.clientId + "_" + c.companyName);
         std::string candidate = base + ".pdf";
         int suffix = 1;
-        while (!usedNames.insert(candidate).second) {
+        while (!usedNames.insert(filenameKey(candidate)).second) {
             candidate = base + "_" + std::to_string(suffix++) + ".pdf";
         }
         outcome.outputFilename = candidate;
@@ -135,6 +141,7 @@ document::Document BatchService::instantiateVariant(
     }
 
     document::Document doc = templateDoc;
+    doc.invalidateApproval();
     doc.documentId = sanitizeOutputFilename(templateDoc.documentId + "_" + client.clientId);
     if (!client.companyName.empty()) {
         doc.title = client.companyName + " - " + templateDoc.title;
@@ -175,6 +182,7 @@ document::Document BatchService::instantiateVariant(
     appendPart(client.phone);
     appendPart(client.website);
 
+    bool boundLogo = false;
     for (auto& page : doc.pages) {
         for (auto& obj : page.objects) {
             if (obj.kind == document::ObjectKind::VariableText) {
@@ -190,10 +198,12 @@ document::Document BatchService::instantiateVariant(
             } else if (!embeddedLogoKey.empty() && obj.kind == document::ObjectKind::Image &&
                        (obj.id.find("logo") != std::string::npos || obj.name.find("Logo") != std::string::npos)) {
                 obj.assetPath = embeddedLogoKey;
+                boundLogo |= obj.visible;
             }
         }
     }
 
+    if (!embeddedLogoKey.empty() && !boundLogo) errorOut = "No visible logo frame in template";
     return doc;
 }
 
@@ -203,14 +213,29 @@ BatchReport BatchService::exportBatchToDirectory(
     const std::vector<ClientVariant>& clients,
     const std::string& outputDir,
     const std::string& logoBaseDir,
-    const export_engine::SvgExportOptions& svgOpts
+    const export_engine::SvgExportOptions& svgOpts,
+    const PrepareImages& prepare,
+    bool validateOnly
 ) {
     BatchReport report;
     report.total = static_cast<int>(clients.size());
-    report.outputDir = outputDir;
-
+    // Claim an exclusive directory so concurrent runs cannot truncate old work.
     std::error_code ec;
-    fs::create_directories(outputDir, ec);
+    fs::path job(outputDir);
+    if (!validateOnly) fs::create_directories(job, ec);
+    for (int i = 1; !validateOnly && !ec; ++i) {
+        auto candidate = job / ("batch-" + std::to_string(i));
+        if (fs::create_directory(candidate, ec)) {
+            job = candidate;
+            break;
+        }
+    }
+    if (ec) {
+        report.error = "Cannot create batch directory: " + ec.message();
+        report.failed = report.total;
+        return report;
+    }
+    report.outputDir = job.string();
     std::set<std::string> usedNames;
 
     for (const auto& c : clients) {
@@ -219,12 +244,12 @@ BatchReport BatchService::exportBatchToDirectory(
         std::string base = sanitizeOutputFilename(c.clientId + "_" + c.companyName);
         std::string candidate = base + ".pdf";
         int suffix = 1;
-        while (!usedNames.insert(candidate).second) {
+        while (!usedNames.insert(filenameKey(candidate)).second) {
             candidate = base + "_" + std::to_string(suffix++) + ".pdf";
         }
         outcome.outputFilename = candidate;
-        fs::path pdfPath = fs::path(outputDir) / candidate;
-        outcome.outputPath = pdfPath.string();
+        const auto pdfPath = job / candidate;
+        if (!validateOnly) outcome.outputPath = pdfPath.string();
 
         std::string varErr;
         document::Document variant = instantiateVariant(templateDoc, c, logoBaseDir, varErr);
@@ -247,7 +272,28 @@ BatchReport BatchService::exportBatchToDirectory(
         pdfOpts.includeFoldLines = svgOpts.includeFoldLines;
         pdfOpts.showHolidays = svgOpts.showHolidays;
 
-        auto prep = export_engine::CmykPdfWriter::exportDocumentToFile(pdfPath.string(), variant, calendar, pdfOpts);
+        pdfOpts.showThaban = svgOpts.showThaban;
+        pdfOpts.showAdjacentDates = svgOpts.showAdjacentDates;
+        pdfOpts.bilingualWeekdays = svgOpts.bilingualWeekdays;
+        pdfOpts.secondaryWeekdayLocale = svgOpts.secondaryWeekdayLocale;
+        pdfOpts.thabanScript = svgOpts.thabanScript;
+        if (prepare) prepare(variant, pdfOpts);
+        export_engine::CmykPrepressReport prep;
+        if (validateOnly) {
+            auto checks = preflight::PreflightService::check(variant, calendar);
+            if (checks.hasBlockingErrors()) {
+                for (const auto& finding : checks.findings) {
+                    if (finding.severity == preflight::FindingSeverity::Error) {
+                        prep.error = finding.code + " " + finding.location + ": " + finding.message;
+                        break;
+                    }
+                }
+            } else {
+                export_engine::CmykPdfWriter::exportDocumentBytes(variant, calendar, pdfOpts, prep);
+            }
+        } else {
+            prep = export_engine::CmykPdfWriter::exportDocumentToFile(pdfPath.string(), variant, calendar, pdfOpts);
+        }
         if (!prep.ok) {
             outcome.success = false;
             outcome.error = prep.error;
@@ -260,12 +306,18 @@ BatchReport BatchService::exportBatchToDirectory(
         report.outcomes.push_back(std::move(outcome));
     }
 
-    fs::path manifestPath = fs::path(outputDir) / "batch_manifest.json";
+    if (validateOnly) return report;
+    fs::path manifestPath = job / "batch_manifest.json";
     report.manifestPath = manifestPath.string();
     std::ofstream mfs(manifestPath, std::ios::binary | std::ios::trunc);
     if (mfs) {
         std::string json = report.toJson();
         mfs.write(json.data(), static_cast<std::streamsize>(json.size()));
+        mfs.close();
+    }
+    if (!mfs) {
+        report.error = "Cannot save manifest: " + report.manifestPath;
+        report.manifestPath.clear();
     }
     return report;
 }

@@ -20,6 +20,11 @@
 #include <QActionGroup>
 #include <QApplication>
 #include <QCheckBox>
+#include <QCloseEvent>
+#include <QDir>
+#include <QStandardPaths>
+#include <QUuid>
+#include <QRegularExpression>
 #include <QColorDialog>
 #include <QComboBox>
 #include <QCompleter>
@@ -389,9 +394,10 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
     auto* autosave = new QTimer(this);
     autosave->setInterval(60000);
     connect(autosave, &QTimer::timeout, this, [this]() {
-        if (!currentFilePath_.isEmpty()) {
+        if (projectDigest() != savedDigest_) {
             std::string err;
-            document::OcalArchive::save((currentFilePath_ + ".autosave").toStdString(), doc_, err);
+            if (!document::OcalArchive::save(recoveryPath_.toStdString(), doc_, err))
+                statusBar()->showMessage("Autosave failed: " + QString::fromStdString(err), 10000);
         }
     });
     autosave->start();
@@ -778,6 +784,8 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
     view_->fitInView(scene_->sceneRect(), Qt::KeepAspectRatio);
     updateStatusBar();
 
+    resetRecovery();
+    savedDigest_ = projectDigest();
     qApp->installEventFilter(this);
 }
 
@@ -785,6 +793,14 @@ void MainWindow::setupMenus() {
     auto* fileMenu = menuBar()->addMenu("&File");
     fileMenu->addAction("New Document…", QKeySequence::New, this, &MainWindow::openNewProjectDialog);
     fileMenu->addAction("Open .ocal Project…", QKeySequence::Open, this, [this]() { loadOcal(); });
+    fileMenu->addAction("Recover autosave…", this, [this] {
+        const auto path = QFileDialog::getOpenFileName(this, "Recover an autosaved project",
+            QFileInfo(recoveryPath_).absolutePath(), "Omega Calendar (*.ocal)");
+        if (!path.isEmpty() && loadOcal(path)) {
+            currentFilePath_.clear();
+            savedDigest_.clear();
+        }
+    });
     fileMenu->addAction("Save .ocal", QKeySequence::Save, this, [this]() { saveOcal(currentFilePath_); });
     fileMenu->addAction("Save .ocal As…", QKeySequence::SaveAs, this, [this]() { saveOcal(""); });
     fileMenu->addSeparator();
@@ -3142,7 +3158,7 @@ void MainWindow::setupDocks() {
     calYear_->setKeyboardTracking(false);
     calStartMonth_ = new QSpinBox(srcBox); calStartMonth_->setRange(1, 12); calStartMonth_->setValue(1);
     calStartMonth_->setKeyboardTracking(false);
-    calCount_ = new QSpinBox(srcBox); calCount_->setRange(1, 24); calCount_->setValue(12);
+    calCount_ = new QSpinBox(srcBox); calCount_->setRange(1, 240); calCount_->setValue(12);
     calCount_->setKeyboardTracking(false);
     calWeekStart_ = new QComboBox(srcBox); calWeekStart_->addItems({"Sunday", "Monday"});
     calNumeral_ = new QComboBox(srcBox);
@@ -5411,7 +5427,7 @@ void MainWindow::syncCalendarDataTabControls() {
         }
     }
 
-    if (foundThabanObj) {
+    if (foundThabanObj && !doc_.calendarSettings.isObject()) {
         thabanScript_ = detectedThabanLoc;
         secondaryWeekdayLocale_ = detectedThabanLoc;
     }
@@ -5420,7 +5436,7 @@ void MainWindow::syncCalendarDataTabControls() {
     if (calStartMonth_ && calendar_.range.startMonth >= 1 && calendar_.range.startMonth <= 12) {
         calStartMonth_->setValue(calendar_.range.startMonth);
     }
-    if (calCount_ && calendar_.range.monthCount >= 1 && calendar_.range.monthCount <= 24) {
+    if (calCount_ && calendar_.range.monthCount >= 1 && calendar_.range.monthCount <= 240) {
         calCount_->setValue(calendar_.range.monthCount);
     }
     if (calWeekStart_) {
@@ -5485,6 +5501,12 @@ void MainWindow::syncCalendarDataTabControls() {
         if (calShowAdjacent_) calShowAdjacent_->setChecked(showAdjacentDates_);
     }
 
+    if (doc_.calendarSettings.isObject()) {
+        if (calIso_) calIso_->setChecked(showIsoWeeks_);
+        if (calShowHol_) calShowHol_->setChecked(showHolidays_);
+        if (calShowThaban_) calShowThaban_->setChecked(showThaban_);
+        if (calShowAdjacent_) calShowAdjacent_->setChecked(showAdjacentDates_);
+    }
     if (calHolCountLbl_) calHolCountLbl_->setText(QString("Loaded: %1 holidays").arg(holidays_.size()));
     if (calThabanCountLbl_) calThabanCountLbl_->setText(QString("Loaded: %1 thaban entries").arg(thaban_.size()));
 
@@ -6682,11 +6704,11 @@ void MainWindow::reorderSelected(bool toFront) {
 }
 
 void MainWindow::openNewProjectDialog() {
-    if (holidays_.empty() && thaban_.empty()) {
-        loadBundledManipur2027Datasets();
-    }
     NewProjectDialog dlg(this, holidays_.size(), thaban_.size());
-    if (dlg.exec() != QDialog::Accepted) return;
+    if (dlg.exec() != QDialog::Accepted || !confirmReplacement()) return;
+    currentFilePath_.clear();
+    resetRecovery();
+    savedDigest_.clear();
 
     if (dlg.hasCustomHolidayCsv()) {
         holidays_ = dlg.customHolidayReport().holidays;
@@ -6795,7 +6817,15 @@ void MainWindow::openPrintStudio() {
 }
 
 void MainWindow::openBatchDialog() {
-    BatchDialog dlg(&doc_, &calendar_, this);
+    export_engine::SvgExportOptions options;
+    options.primaryDict = dict_;
+    options.showHolidays = showHolidays_;
+    options.showThaban = showThaban_;
+    options.showAdjacentDates = showAdjacentDates_;
+    options.bilingualWeekdays = bilingualWeekdays_;
+    options.secondaryWeekdayLocale = secondaryWeekdayLocale_;
+    options.thabanScript = thabanScript_;
+    BatchDialog dlg(&doc_, &calendar_, options, this);
     dlg.exec();
 }
 
@@ -6815,6 +6845,63 @@ void MainWindow::openShortcutsDialog() {
     dlg.exec();
 }
 
+void MainWindow::captureSettings() {
+    const auto& range = calendar_.range;
+    const auto& rules = calendar_.rules;
+    auto& s = doc_.calendarSettings;
+    s["year"] = range.startYear;
+    s["month"] = range.startMonth;
+    s["count"] = range.monthCount;
+    s["monday"] = rules.firstWeekday == calendar::WeekStart::Monday;
+    s["fixed"] = rules.fixedSixRows;
+    s["compact"] = rules.compactFiveRowWrap;
+    s["context"] = rules.includeAdjacentContext;
+    s["iso"] = rules.includeIsoWeeks;
+    s["numerals"] = static_cast<int>(numeralScript_);
+    s["thabanScript"] = static_cast<int>(thabanScript_);
+    s["secondary"] = static_cast<int>(secondaryWeekdayLocale_);
+    s["bilingual"] = bilingualWeekdays_;
+    s["showHolidays"] = showHolidays_;
+    s["showThaban"] = showThaban_;
+    s["showIso"] = showIsoWeeks_;
+    s["showAdjacent"] = showAdjacentDates_;
+    s["locale"] = dict_.locale;
+    s["dictionary"] = core::JsonValue::Object{};
+    for (const auto& [key, value] : dict_.entries) s["dictionary"][key] = value;
+}
+
+std::string MainWindow::projectDigest() {
+    captureSettings();
+    auto state = doc_.toJson();
+    state["holidays"] = core::sha256Hex(doc_.holidayCsv);
+    state["thaban"] = core::sha256Hex(doc_.thabanCsv);
+    for (const auto& [key, bytes] : doc_.assets) state["assets"][key] = core::sha256Hex(bytes);
+    return core::sha256Hex(state.dump(false));
+}
+
+bool MainWindow::confirmReplacement() {
+    if (savedDigest_ == projectDigest()) return true;
+    const auto choice = QMessageBox::question(this, "Unsaved project", "Save changes before continuing?",
+        QMessageBox::Save | QMessageBox::Discard | QMessageBox::Cancel, QMessageBox::Save);
+    return choice == QMessageBox::Discard || (choice == QMessageBox::Save && saveOcal(currentFilePath_));
+}
+
+void MainWindow::closeEvent(QCloseEvent* event) {
+    if (!confirmReplacement()) {
+        event->ignore();
+        return;
+    }
+    QFile::remove(recoveryPath_);
+    QMainWindow::closeEvent(event);
+}
+
+void MainWindow::resetRecovery() {
+    if (!recoveryPath_.isEmpty()) QFile::remove(recoveryPath_);
+    QDir dir(QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation));
+    dir.mkpath("Recovery");
+    recoveryPath_ = dir.filePath("Recovery/" + QUuid::createUuid().toString(QUuid::WithoutBraces) + ".ocal");
+}
+
 bool MainWindow::saveOcal(const QString& path) {
     QString target = path;
     if (target.isEmpty()) {
@@ -6824,11 +6911,14 @@ bool MainWindow::saveOcal(const QString& path) {
     }
     if (target.isEmpty()) return false;
     std::string err;
+    const auto digest = projectDigest();
     if (!document::OcalArchive::save(target.toStdString(), doc_, err)) {
         QMessageBox::warning(this, "Save Failed", QString::fromStdString(err));
         return false;
     }
     currentFilePath_ = target;
+    savedDigest_ = digest;
+    QFile::remove(recoveryPath_);
     statusBar()->showMessage("Saved: " + target, 5000);
     return true;
 }
@@ -6845,36 +6935,92 @@ bool MainWindow::loadOcal(const QString& path) {
         QMessageBox::warning(this, "Open Failed", QString::fromStdString(err));
         return false;
     }
+    const auto& settings = loaded.calendarSettings;
+    auto get = [&](const char* key) {
+        return settings.contains(key) ? settings.at(key) : core::JsonValue{};
+    };
+    calendar::DateRange range{2027, 1, 12};
+    if (settings.isObject()) {
+        range = {int(get("year").asInt()), int(get("month").asInt()), int(get("count").asInt())};
+    } else {
+        // Early archives only recorded the range in page identifiers.
+        const QRegularExpression ym("((?:19|20|21)[0-9]{2})-(0[1-9]|1[0-2])");
+        for (const auto& page : loaded.pages) {
+            const auto match = ym.match(QString::fromStdString(page.id));
+            if (!match.hasMatch()) continue;
+            range.startYear = match.captured(1).toInt();
+            range.startMonth = match.captured(2).toInt();
+            break;
+        }
+    }
+    calendar::WeekRules rules;
+    rules.firstWeekday = get("monday").asBool() ? calendar::WeekStart::Monday : calendar::WeekStart::Sunday;
+    rules.fixedSixRows = get("fixed").asBool();
+    rules.compactFiveRowWrap = get("compact").asBool();
+    rules.includeAdjacentContext = get("context").asBool(true);
+    rules.includeIsoWeeks = get("iso").asBool();
+    auto model = calendar::CalendarService::generate(range, rules);
+    std::vector<calendar::HolidayEntry> holidays;
+    std::vector<calendar::LunarEntry> lunar;
+    loaded.holidayDatasetHash.clear();
+    loaded.thabanDatasetHash.clear();
+    for (auto kind : {datasets::DatasetKind::Holiday, datasets::DatasetKind::Thaban}) {
+        const bool holiday = kind == datasets::DatasetKind::Holiday;
+        const auto& csv = holiday ? loaded.holidayCsv : loaded.thabanCsv;
+        if (csv.empty()) continue;
+        auto report = datasets::DatasetService::previewImport(csv, {}, kind, range.startYear, "embedded.csv");
+        if (report.hasErrors()) {
+            QMessageBox::warning(this, "Open Failed", holiday ? "Invalid holiday CSV" : "Invalid Thaban CSV");
+            return false;
+        }
+        if (holiday) {
+            holidays = std::move(report.holidays);
+            loaded.holidayDatasetHash = report.sha256;
+        } else {
+            lunar = std::move(report.thaban);
+            loaded.thabanDatasetHash = report.sha256;
+        }
+    }
+    calendar::CalendarService::attachDatasets(model, holidays, "", loaded.holidayDatasetHash,
+                                              lunar, "", loaded.thabanDatasetHash);
+    if (!confirmReplacement()) return false;
+    auto script = [&](const char* name, int fallback) {
+        auto value = get(name).asInt(fallback);
+        return value >= 0 && value <= 3 ? int(value) : fallback;
+    };
+    numeralScript_ = static_cast<localization::NumeralScript>(script("numerals", 0));
+    thabanScript_ = static_cast<localization::LocaleId>(script("thabanScript", 1));
+    secondaryWeekdayLocale_ = static_cast<localization::LocaleId>(script("secondary", 2));
+    bilingualWeekdays_ = get("bilingual").asBool(true);
+    showHolidays_ = get("showHolidays").asBool(true);
+    showThaban_ = get("showThaban").asBool(true);
+    showIsoWeeks_ = get("showIso").asBool();
+    showAdjacentDates_ = get("showAdjacent").asBool();
+    compactFiveRowWrap_ = rules.compactFiveRowWrap;
+    dict_ = {};
+    dict_.locale = get("locale").asStringOr();
+    const auto dictionary = get("dictionary");
+    if (dictionary.isObject())
+        for (const auto& [key, value] : dictionary.asObject()) dict_.entries[key] = value.asStringOr();
+    holidays_ = std::move(holidays);
+    thaban_ = std::move(lunar);
+    calendar_ = std::move(model);
     doc_ = std::move(loaded);
     currentFilePath_ = target;
+    resetRecovery();
     currentPageIndex_ = 0;
     undoStack_.clear();
-    if (scene_) scene_->clearCaches();
-    int yr = calYear_ ? calYear_->value() : 2027;
-    if (!doc_.holidayCsv.empty()) {
-        auto hRep = datasets::DatasetService::previewImport(
-            doc_.holidayCsv, {}, datasets::DatasetKind::Holiday, yr, "embedded_holidays.csv");
-        if (!hRep.hasErrors()) {
-            holidays_ = hRep.holidays;
-            doc_.holidayDatasetHash = hRep.sha256;
-        }
+    if (scene_) {
+        scene_->clearSelectionAndModes();
+        scene_->clearCaches();
     }
-    if (!doc_.thabanCsv.empty()) {
-        auto tRep = datasets::DatasetService::previewImport(
-            doc_.thabanCsv, {}, datasets::DatasetKind::Thaban, yr, "embedded_thaban.csv");
-        if (!tRep.hasErrors()) {
-            thaban_ = tRep.thaban;
-            doc_.thabanDatasetHash = tRep.sha256;
-        }
-    }
-    calendar::CalendarService::attachDatasets(calendar_, holidays_, "", doc_.holidayDatasetHash,
-                                              thaban_, "", doc_.thabanDatasetHash);
     syncCalendarDataTabControls();
     refreshPagesList();
     refreshCanvas();
     syncPropertiesPanel("");
     view_->fitInView(scene_->sceneRect(), Qt::KeepAspectRatio);
     updateStatusBar();
+    savedDigest_ = projectDigest();
     return true;
 }
 
@@ -7676,9 +7822,6 @@ document::CalendarTableOptions MainWindow::currentTableTabOptions() const {
 
 void MainWindow::openInsertCalendarTableDialog(int64_t xUm, int64_t yUm, int64_t wUm, int64_t hUm) {
     if (currentPageIndex_ >= doc_.pages.size()) return;
-    if (holidays_.empty() && thaban_.empty()) {
-        loadBundledManipur2027Datasets();
-    }
     int defMonth = static_cast<int>(currentPageIndex_ % 12) + 1;
     int defYear = calYear_ ? calYear_->value() : 2027;
     InsertCalendarTableDialog dlg(defYear, defMonth, 1, this, holidays_.size(), thaban_.size());
@@ -7824,9 +7967,6 @@ void MainWindow::openInsertCalendarTableDialog(int64_t xUm, int64_t yUm, int64_t
 
 void MainWindow::insertCalendarTableOnCurrentPage(const document::CalendarTableOptions& rawOpts, bool replaceSameTable) {
     if (currentPageIndex_ >= doc_.pages.size()) return;
-    if (holidays_.empty() && thaban_.empty()) {
-        loadBundledManipur2027Datasets();
-    }
     calendar::CalendarService::attachDatasets(calendar_, holidays_, "", doc_.holidayDatasetHash,
                                               thaban_, "", doc_.thabanDatasetHash);
     auto opts = rawOpts;

@@ -19,15 +19,22 @@ Omega Calendar Studio is an offline-first desktop studio for designing, localizi
    - Lunar phase markers render automatically: solid dark circle (**Thashi**), outlined circle (**Purnima**), and teal crescent arc (**Ekadashi**).
 5. **Print Studio & Prepress (`Ctrl+P`)**:
    - Run automated preflight checks (missing Thaban, safe-zone clipping, resolution hints).
-   - **Export CMYK Prepress PDF**: Writes PDF 1.6 with `DeviceCMYK` color operators, distinct `/MediaBox`, `/BleedBox`, `/TrimBox`, 400% registration targets, corner crop marks, CMYK process color bar, native JPEG `/DCTDecode` + zlib `DeviceCMYK` `/FlateDecode` image embedding, cover holiday table, and a companion `.prepress.json` report.
-   - **Export Imposed Sheet PDF**: Automatically lays out duplex N-up sheets for standard stocks.
+   - **Export CMYK Prepress PDF**: Writes PDF 1.6 with `DeviceCMYK` color operators, distinct `/MediaBox`, `/BleedBox`, `/TrimBox`, 400% registration targets, corner crop marks, CMYK process color bar, compressed `DeviceCMYK` images, cover holiday table, and a companion `.prepress.json` report.
+   - **Export Imposed Sheet PDF** keeps the trim at actual size. Choose stock with room for gripper, gutter, bleed and 12 mm of marks on each edge. Mixed trim sizes require separate jobs.
+   - Resolve blocking preflight findings before approving or exporting a PDF. You can still inspect PNG and SVG proofs. Approval records the rendered CMYK proof and sheet settings. Recheck approval after changing artwork or marks.
+   - RGB images are separated using the built-in mathematical CMYK conversion. This does not simulate a specific press ICC profile. Verify separations against your printer’s requirements.
    - **Lock Proof Approval**: Records approver name, ISO timestamp, and SHA-256 document hash.
 6. **Bulk Client Branding (`Batch Clients`)**:
    - Load a client CSV (`client_id,company_name,address,phone,website,logo_path`).
-   - Click **Validate Manifest** to preview filenames and flag missing logos.
+   - Resolve relative logo paths from the folder containing the client CSV. **Validate Manifest** renders each variant in memory and reports preflight and artwork failures.
+   - Each export creates a fresh numbered subfolder such as `batch-1`. Review the manifest and any failed rows before releasing a job.
    - Click **Export Batch CMYK PDFs...** to generate per-client branded CMYK PDFs plus `batch_manifest.json` containing SHA-256 hashes and isolated failure details.
 
 ## 2. File Format (`.ocal`)
+New, Open and Close prompt for unsaved edits. The first save of a new document asks for a filename. After an interruption, use **File → Recover autosave** and save the recovered project under a chosen name. Changed projects autosave every minute.
+
+New saves retain the calendar range, week rules, display preferences and dictionary. For older files, verify the inferred starting month and year and review week rules before regenerating. Older files without a dated page ID default to January 2027.
+
 Projects save as atomic `.ocal` ZIP archives containing `document.json`, embedded assets, and SHA-256 integrity metadata. Path-traversal and zip-bomb checks guard archive loading.
 
 ## 3. Headless CLI

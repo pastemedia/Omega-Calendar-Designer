@@ -16,7 +16,12 @@ option(OMEGA_BUILD_TESTS "Build the unit and acceptance test suite" ON)
 find_package(SQLite3 REQUIRED)
 find_package(ZLIB REQUIRED)
 
-# Optional HarfBuzz shaping for accurate GSUB/GPOS Indic & Meitei Mayek PDF export
+find_package(JPEG QUIET)
+if(NOT JPEG_FOUND AND NOT OMEGA_BUILD_GUI)
+    message(FATAL_ERROR "Install libjpeg development files for headless JPEG support")
+endif()
+
+# Required HarfBuzz shaping for accurate GSUB/GPOS Indic & Meitei Mayek PDF export
 find_package(harfbuzz CONFIG QUIET)
 if(harfbuzz_FOUND)
     set(OMEGA_HARFBUZZ_TARGET harfbuzz::harfbuzz)
@@ -71,12 +76,21 @@ target_link_libraries(omega_core PUBLIC
     ZLIB::ZLIB
 )
 
+if(JPEG_FOUND)
+    target_link_libraries(omega_core PRIVATE JPEG::JPEG)
+else()
+    # Desktop installations can use Qt's bundled JPEG codec.
+    find_package(Qt6 REQUIRED COMPONENTS Gui)
+    target_link_libraries(omega_core PRIVATE Qt6::Gui)
+    target_compile_definitions(omega_core PRIVATE OMEGA_QT_JPEG)
+endif()
+
 if(DEFINED OMEGA_HARFBUZZ_TARGET)
     target_link_libraries(omega_core PUBLIC ${OMEGA_HARFBUZZ_TARGET})
     target_compile_definitions(omega_core PUBLIC OMEGA_HAS_HARFBUZZ=1)
     message(STATUS "HarfBuzz enabled for PDF Indic/Meitei shaping: ${OMEGA_HARFBUZZ_TARGET}")
 else()
-    message(STATUS "HarfBuzz not found — falling back to built-in Bengali visual ordering")
+    message(FATAL_ERROR "HarfBuzz development files are required for production shaping")
 endif()
 
 omega_enable_warnings(omega_core)
@@ -95,8 +109,7 @@ if(OMEGA_BUILD_GUI)
     set(CMAKE_AUTORCC ON)
     set(CMAKE_AUTOUIC ON)
 
-    add_executable(omega-calendar-studio
-        src/app/main.cpp
+    add_library(omega_desktop OBJECT
         src/ui/main_window.cpp
         src/ui/dialogs.cpp
         src/canvas/calendar_scene.cpp
@@ -106,7 +119,7 @@ if(OMEGA_BUILD_GUI)
         src/typography/text_shaper.cpp
         resources/omega_resources.qrc
     )
-    target_link_libraries(omega-calendar-studio PRIVATE
+    target_link_libraries(omega_desktop PUBLIC
         omega_core
         Qt6::Core
         Qt6::Gui
@@ -114,6 +127,9 @@ if(OMEGA_BUILD_GUI)
         Qt6::Svg
         Qt6::SvgWidgets
     )
+    add_executable(omega-calendar-studio src/app/main.cpp)
+    target_link_libraries(omega-calendar-studio PRIVATE omega_desktop)
+    omega_enable_warnings(omega_desktop)
     if(WIN32)
         set_target_properties(omega-calendar-studio PROPERTIES WIN32_EXECUTABLE TRUE)
     endif()
@@ -141,4 +157,11 @@ if(OMEGA_BUILD_TESTS)
     omega_enable_warnings(omega_tests)
 
     add_test(NAME omega_unit_tests COMMAND omega_tests)
+    if(OMEGA_BUILD_GUI)
+        add_executable(omega_session_tests tests/gui/project_session.cpp)
+        target_link_libraries(omega_session_tests PRIVATE omega_desktop)
+        add_test(NAME omega_project_session COMMAND omega_session_tests)
+        set_tests_properties(omega_project_session PROPERTIES
+            ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 90)
+    endif()
 endif()

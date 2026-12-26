@@ -21,7 +21,8 @@ ImpositionManifest ImpositionService::computeNUp(
     document::Micrometre trimHUm,
     const StockPreset& stock,
     bool duplex,
-    bool flipLongEdge
+    bool flipLongEdge,
+    document::Micrometre marginUm
 ) {
     ImpositionManifest m;
     m.stock = stock;
@@ -30,10 +31,15 @@ ImpositionManifest ImpositionService::computeNUp(
     document::Micrometre usableW = std::max<document::Micrometre>(0, stock.widthUm - 2 * stock.gutterUm);
     document::Micrometre usableH = std::max<document::Micrometre>(0, stock.heightUm - stock.gripperUm - stock.gutterUm);
 
-    int cols = trimWUm > 0 ? static_cast<int>((usableW + stock.gutterUm) / (trimWUm + stock.gutterUm)) : 0;
-    int rows = trimHUm > 0 ? static_cast<int>((usableH + stock.gutterUm) / (trimHUm + stock.gutterUm)) : 0;
-    m.cols = std::max(1, cols);
-    m.rows = std::max(1, rows);
+    m.cols = m.rows = 0;
+    if (pageCount <= 0 || marginUm < 0 || trimWUm <= 0 || trimHUm <= 0 ||
+        trimWUm > usableW || trimHUm > usableH ||
+        marginUm > (usableW - trimWUm) / 2 || marginUm > (usableH - trimHUm) / 2) return m;
+
+    const auto pitchX = trimWUm + 2 * marginUm + stock.gutterUm;
+    const auto pitchY = trimHUm + 2 * marginUm + stock.gutterUm;
+    m.cols = static_cast<int>((usableW + stock.gutterUm) / pitchX);
+    m.rows = static_cast<int>((usableH + stock.gutterUm) / pitchY);
 
     int perSide = m.cols * m.rows;
     int perSheet = duplex ? perSide * 2 : perSide;
@@ -46,15 +52,14 @@ ImpositionManifest ImpositionService::computeNUp(
         int sideIdx = back ? (within - perSide) : within;
         int r = sideIdx / m.cols;
         int c = sideIdx % m.cols;
-        if (back && flipLongEdge) {
-            c = (m.cols - 1) - c;
-        }
         Placement pl;
         pl.pageIndex = p;
         pl.sheetIndex = sheet;
         pl.backSide = back;
-        pl.xUm = stock.gutterUm + c * (trimWUm + stock.gutterUm);
-        pl.yUm = stock.gripperUm + r * (trimHUm + stock.gutterUm);
+        pl.xUm = stock.gutterUm + marginUm + c * pitchX;
+        pl.yUm = stock.gripperUm + marginUm + r * pitchY;
+        if (back && flipLongEdge) pl.xUm = stock.widthUm - pl.xUm - trimWUm;
+        if (back && !flipLongEdge) pl.yUm = stock.heightUm - pl.yUm - trimHUm;
         pl.rotationDeg = (back && !flipLongEdge) ? 180 : 0;
         m.placements.push_back(pl);
     }

@@ -101,6 +101,7 @@ struct Document {
     int schemaVersion = 1;
     int revision = 1;
     ProductType productType = ProductType::Wall;
+    core::JsonValue calendarSettings; // Absent in legacy projects
     std::string holidayDatasetHash;
     std::string thabanDatasetHash;
     std::string holidayCsv;

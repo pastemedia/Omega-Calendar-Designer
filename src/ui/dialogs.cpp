@@ -78,19 +78,23 @@ export_engine::CmykPdfOptions buildCmykExportOptions(
     cmykOpts.meiteiFontPath = resolveDialogFontPath("NotoSansMeeteiMayek-Regular.ttf");
     cmykOpts.bengaliFontPath = resolveDialogFontPath("NotoSansBengali-Regular.ttf");
 
-    // Decode any embedded assets (PNG/WEBP/BMP/SVG/etc.) into 4-channel DeviceCMYK pixels
-    // so non-JPEG artwork embeds directly inside the CMYK PDF without losing fidelity.
+    // Decode non-JPEG artwork with Qt and composite transparent pixels on paper white.
     for (const auto& [assetKey, bytes] : doc.assets) {
         if (bytes.size() >= 2 && static_cast<unsigned char>(bytes[0]) == 0xFF &&
             static_cast<unsigned char>(bytes[1]) == 0xD8) {
-            continue; // Native JPEG pass-through via /DCTDecode
+            continue; // Core JPEG decoder preserves CMYK and converts RGB.
         }
         QImage img;
         if (!img.loadFromData(reinterpret_cast<const uchar*>(bytes.data()), static_cast<int>(bytes.size()))) {
             continue;
         }
-        if (img.width() > 2400 || img.height() > 2400) {
-            img = img.scaled(2400, 2400, Qt::KeepAspectRatio, Qt::SmoothTransformation);
+        if (img.hasAlphaChannel()) {
+            QImage paper(img.size(), QImage::Format_RGB32);
+            paper.fill(Qt::white);
+            QPainter painter(&paper);
+            painter.drawImage(0, 0, img);
+            painter.end();
+            img = std::move(paper);
         }
         img = img.convertToFormat(QImage::Format_RGB888);
         export_engine::EmbeddedRasterImage enc;
@@ -815,6 +819,10 @@ PrintStudioDialog::PrintStudioDialog(
     layout->addLayout(expRow);
 
     runPreflight();
+    if (doc_->approval.approved && (doc_->approval.proofHash.empty() || doc_->approval.proofHash != proofDigest())) {
+        doc_->invalidateApproval();
+        approvalLabel_->setText("Proof changed. Approval cleared.");
+    }
 }
 
 export_engine::SvgExportOptions PrintStudioDialog::currentOptions() const {
@@ -845,7 +853,34 @@ void PrintStudioDialog::runPreflight() {
     }
 }
 
+std::string PrintStudioDialog::proofDigest() const {
+    const auto opts = currentOptions();
+    auto settings = buildCmykExportOptions(*doc_, opts, opts.includeBleed, opts.includeCropMarks,
+                                          opts.includeRegistrationMarks, opts.includeColorBar, opts.includeBindingMarks);
+    export_engine::CmykPrepressReport report;
+    export_engine::CmykPdfWriter::exportDocumentBytes(*doc_, *calendar_, settings, report);
+    if (!report.ok) return {};
+    return core::sha256Hex(report.sha256 + "/" + std::to_string(stockCombo_->currentIndex()) +
+                           (duplexChk_->isChecked() ? "/duplex" : "/simplex"));
+}
+
+bool PrintStudioDialog::productionReady() {
+    if (preflight::PreflightService::check(*doc_, *calendar_).hasBlockingErrors()) {
+        runPreflight();
+        QMessageBox::warning(this, "Production blocked", "Resolve the preflight errors before release.");
+        return false;
+    }
+    if (doc_->approval.approved && doc_->approval.proofHash != proofDigest()) {
+        doc_->invalidateApproval();
+        approvalLabel_->setText("Proof changed. Approval cleared.");
+        QMessageBox::warning(this, "Proof changed", "Review the changed artwork or output settings.");
+        return false;
+    }
+    return true;
+}
+
 void PrintStudioDialog::exportPdf() {
+    if (!productionReady()) return;
     QString path = QFileDialog::getSaveFileName(this, "Export Print PDF", QString::fromStdString(doc_->documentId) + ".pdf", "PDF Files (*.pdf)");
     if (path.isEmpty()) return;
     QString err;
@@ -857,6 +892,7 @@ void PrintStudioDialog::exportPdf() {
 }
 
 void PrintStudioDialog::exportCmykPdf() {
+    if (!productionReady()) return;
     QString path = QFileDialog::getSaveFileName(this, "Export CMYK Prepress PDF",
                                                 QString::fromStdString(doc_->documentId) + "-cmyk.pdf",
                                                 "PDF Files (*.pdf)");
@@ -884,6 +920,7 @@ void PrintStudioDialog::exportCmykPdf() {
 }
 
 void PrintStudioDialog::exportImposedPdf() {
+    if (!productionReady()) return;
     if (doc_->pages.empty()) return;
     QString path = QFileDialog::getSaveFileName(this, "Export Imposed PDF", QString::fromStdString(doc_->documentId) + "-imposed.pdf", "PDF Files (*.pdf)");
     if (path.isEmpty()) return;
@@ -892,7 +929,8 @@ void PrintStudioDialog::exportImposedPdf() {
     const auto& stock = stocks[idx];
     const auto& trim = doc_->pages.front().boxes.trimBox;
     auto man = imposition::ImpositionService::computeNUp(
-        static_cast<int>(doc_->pages.size()), trim.w, trim.h, stock, duplexChk_->isChecked(), true
+        static_cast<int>(doc_->pages.size()), trim.w, trim.h, stock, duplexChk_->isChecked(), true,
+        document::mmToUm(12) + (bleedChk_->isChecked() ? doc_->pages.front().boxes.bleedUm : 0)
     );
     QString err;
     if (!export_engine::PdfExporter::exportImposedPdf(path, *doc_, *calendar_, man, currentOptions(), err)) {
@@ -936,12 +974,17 @@ void PrintStudioDialog::exportPngProof() {
 }
 
 void PrintStudioDialog::lockApproval() {
+    if (!productionReady()) return;
     QString who = approverEdit_->text().trimmed();
     if (who.isEmpty()) {
         QMessageBox::warning(this, "Approver Required", "Enter the approver name.");
         return;
     }
-    std::string hash = core::sha256Hex(doc_->toJson().dump(false));
+    std::string hash = proofDigest();
+    if (hash.empty()) {
+        QMessageBox::warning(this, "Approval blocked", "Cannot render all artwork in the proof.");
+        return;
+    }
     doc_->approval.approved = true;
     doc_->approval.approver = who.toStdString();
     doc_->approval.proofHash = hash;
@@ -951,8 +994,9 @@ void PrintStudioDialog::lockApproval() {
 
 // ---------- BatchDialog ----------
 
-BatchDialog::BatchDialog(const document::Document* doc, const calendar::CalendarModel* calendar, QWidget* parent)
-    : QDialog(parent), doc_(doc), calendar_(calendar) {
+BatchDialog::BatchDialog(const document::Document* doc, const calendar::CalendarModel* calendar,
+                         const export_engine::SvgExportOptions& options, QWidget* parent)
+    : QDialog(parent), doc_(doc), calendar_(calendar), options_(options) {
     setWindowTitle("Bulk Client Branding — Omega Calendar Studio");
     resize(780, 460);
     auto* lay = new QVBoxLayout(this);
@@ -990,6 +1034,7 @@ void BatchDialog::loadClientsCsv() {
     if (!f.open(QIODevice::ReadOnly)) return;
     QByteArray b = f.readAll();
     std::string err;
+    csvDirectory_ = QFileInfo(path).absolutePath();
     clients_ = batch::BatchService::parseClientsCsv(std::string(b.constData(), static_cast<size_t>(b.size())), err);
     if (!err.empty()) {
         QMessageBox::warning(this, "CSV Error", QString::fromStdString(err));
@@ -1005,9 +1050,19 @@ void BatchDialog::loadClientsCsv() {
     summaryLabel_->setText(QString("Loaded %1 client variant(s).").arg(clients_.size()));
 }
 
+batch::BatchReport BatchDialog::processClients(const QString& directory) const {
+    return batch::BatchService::exportBatchToDirectory(
+        *doc_, *calendar_, clients_, directory.toStdString(), csvDirectory_.toStdString(), options_,
+        [this](const auto& variant, auto& options) {
+            options = buildCmykExportOptions(variant, options_, options.includeBleed, options.includeCropMarks,
+                                             options.includeRegistrationMarks, options.includeColorBar,
+                                             options.includeBindingMarks);
+        }, directory.isEmpty());
+}
+
 void BatchDialog::runDryMerge() {
-    if (!doc_ || clients_.empty()) return;
-    auto rep = batch::BatchService::runDryMerge(*doc_, clients_);
+    if (!doc_ || !calendar_ || clients_.empty()) return;
+    auto rep = processClients({});
     table_->setRowCount(static_cast<int>(rep.outcomes.size()));
     for (int i = 0; i < static_cast<int>(rep.outcomes.size()); ++i) {
         const auto& o = rep.outcomes[static_cast<size_t>(i)];
@@ -1026,8 +1081,7 @@ void BatchDialog::exportBatchPdfs() {
     }
     QString outDir = QFileDialog::getExistingDirectory(this, "Select Batch Output Folder");
     if (outDir.isEmpty()) return;
-    auto rep = batch::BatchService::exportBatchToDirectory(
-        *doc_, *calendar_, clients_, outDir.toStdString(), outDir.toStdString());
+    auto rep = processClients(outDir);
     table_->setRowCount(static_cast<int>(rep.outcomes.size()));
     for (int i = 0; i < static_cast<int>(rep.outcomes.size()); ++i) {
         const auto& o = rep.outcomes[static_cast<size_t>(i)];
@@ -1036,6 +1090,11 @@ void BatchDialog::exportBatchPdfs() {
         table_->setItem(i, 3, new QTableWidgetItem(
             o.success ? QString("EXPORTED (%1…)").arg(QString::fromStdString(o.sha256.substr(0, 8)))
                       : QString::fromStdString("FAIL: " + o.error)));
+    }
+    if (!rep.error.empty()) {
+        summaryLabel_->setText(QString::fromStdString(rep.error));
+        QMessageBox::warning(this, "Batch Export", summaryLabel_->text());
+        return;
     }
     summaryLabel_->setText(QString("Exported: %1/%2 | Failures: %3 | Manifest saved")
                                .arg(rep.succeeded).arg(rep.total).arg(rep.failed));

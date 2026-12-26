@@ -112,6 +112,7 @@ public:
                                         bool overrideMonthGrid = false);
 
 protected:
+    void closeEvent(QCloseEvent* event) override;
     void showEvent(QShowEvent* event) override;
     bool eventFilter(QObject* watched, QEvent* event) override;
 
@@ -210,6 +211,12 @@ private:
 
     size_t currentPageIndex_ = 0;
     QString currentFilePath_;
+    QString recoveryPath_;
+    std::string savedDigest_;
+    void captureSettings();
+    std::string projectDigest();
+    bool confirmReplacement();
+    void resetRecovery();
     bool darkTheme_ = true;
     bool updatingProps_ = false;
     bool sliderDragging_ = false;

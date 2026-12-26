@@ -4,6 +4,8 @@
 #include "document/document_model.hpp"
 #include "export/svg_exporter.hpp"
 
+#include "export/cmyk_pdf_writer.hpp"
+#include <functional>
 #include <map>
 #include <string>
 #include <string_view>
@@ -36,6 +38,7 @@ struct BatchReport {
     int failed = 0;
     std::string outputDir;
     std::string manifestPath;
+    std::string error;
     std::vector<VariantOutcome> outcomes;
 
     std::string toJson() const;
@@ -62,14 +65,17 @@ public:
         std::string& errorOut
     );
 
-    // Exports branded per-client SVG files and writes batch_manifest.json with SHA-256 hashes.
+    using PrepareImages = std::function<void(const document::Document&, export_engine::CmykPdfOptions&)>;
+    // Exports branded per-client PDF files and writes batch_manifest.json with SHA-256 hashes.
     static BatchReport exportBatchToDirectory(
         const document::Document& templateDoc,
         const calendar::CalendarModel& calendar,
         const std::vector<ClientVariant>& clients,
         const std::string& outputDir,
         const std::string& logoBaseDir = "",
-        const export_engine::SvgExportOptions& svgOpts = {}
+        const export_engine::SvgExportOptions& svgOpts = {},
+        const PrepareImages& prepare = {},
+        bool validateOnly = false
     );
 };
 

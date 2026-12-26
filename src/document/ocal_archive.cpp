@@ -258,13 +258,13 @@ bool readZipBytes(
             return false;
         }
 
-        if (localOffset + 30 > zipData.size() || readLe32(raw + localOffset) != 0x04034b50u) {
+        if (size_t(localOffset) + 30 > zipData.size() || readLe32(raw + localOffset) != 0x04034b50u) {
             errorOut = "Corrupt local file header for: " + name;
             return false;
         }
         uint16_t lNameLen = readLe16(raw + localOffset + 26);
         uint16_t lExtraLen = readLe16(raw + localOffset + 28);
-        size_t dataOffset = localOffset + 30 + lNameLen + lExtraLen;
+        size_t dataOffset = size_t(localOffset) + 30 + lNameLen + lExtraLen;
         if (dataOffset + compSize > zipData.size()) {
             errorOut = "Truncated entry payload for: " + name;
             return false;
@@ -292,11 +292,14 @@ bool readZipBytes(
             errorOut = "Archive exceeds total uncompressed size limit";
             return false;
         }
-        if (computeCrc32(content) != expectedCrc) {
+        if (content.size() != uncompSize || computeCrc32(content) != expectedCrc) {
             errorOut = "CRC-32 mismatch for archive entry: " + name;
             return false;
         }
-        filesOut[std::move(name)] = std::move(content);
+        if (!filesOut.emplace(std::move(name), std::move(content)).second) {
+            errorOut = "Duplicate archive entry";
+            return false;
+        }
     }
 
     return true;
@@ -329,7 +332,7 @@ bool OcalArchive::save(const std::string& filePath, const Document& doc, std::st
     if (!doc.holidayCsv.empty()) files["calendar/holidays.csv"] = doc.holidayCsv;
     if (!doc.thabanCsv.empty()) files["calendar/thaban.csv"] = doc.thabanCsv;
     for (const auto& [path, bytes] : doc.assets) {
-        if (!isSafeArchivePath(path)) {
+        if (!isSafeArchivePath(path) || !path.starts_with("assets/")) {
             errorOut = "Unsafe asset path: " + path;
             return false;
         }
@@ -404,11 +407,16 @@ bool OcalArchive::load(
         return false;
     }
     auto mParsed = core::parseJson(mIt->second);
-    if (!mParsed.ok() || !mParsed.value->isObject() || !mParsed.value->contains("files")) {
+    if (!mParsed.ok() || !mParsed.value->isObject() || !mParsed.value->contains("files") ||
+        !mParsed.value->at("files").isObject()) {
         errorOut = "Invalid manifest.json in .ocal archive";
         return false;
     }
     const auto& fileHashes = mParsed.value->at("files").asObject();
+    if (fileHashes.contains("manifest.json") || fileHashes.size() != files.size() - 1) {
+        errorOut = "Manifest must cover every project entry exactly once";
+        return false;
+    }
     for (const auto& [name, hashVal] : fileHashes) {
         auto fIt = files.find(name);
         if (fIt == files.end()) {

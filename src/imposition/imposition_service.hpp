@@ -43,7 +43,8 @@ public:
         document::Micrometre trimHUm,
         const StockPreset& stock,
         bool duplex = false,
-        bool flipLongEdge = true
+        bool flipLongEdge = true,
+        document::Micrometre marginUm = 0
     );
 };
 

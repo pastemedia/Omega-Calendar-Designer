@@ -223,6 +223,7 @@ core::JsonValue Document::toJson() const {
     root["title"] = title;
     root["revision"] = revision;
     root["productType"] = toString(productType);
+    if (calendarSettings.isObject()) root["calendarSettings"] = calendarSettings;
     root["holidayDatasetHash"] = holidayDatasetHash;
     root["thabanDatasetHash"] = thabanDatasetHash;
     root["thabanRequired"] = thabanRequired;
@@ -274,6 +275,19 @@ std::optional<Document> Document::fromJson(const core::JsonValue& j, std::string
         return std::nullopt;
     }
     Document doc;
+    if (j.contains("calendarSettings")) {
+        const auto& settings = j.at("calendarSettings");
+        auto valid = [&](const char* key, int low, int high) {
+            if (!settings.contains(key) || !settings.at(key).isInt()) return false;
+            auto value = settings.at(key).asInt();
+            return value >= low && value <= high;
+        };
+        if (!valid("year", 1900, 2199) || !valid("month", 1, 12) || !valid("count", 1, 240)) {
+            errorOut = "Invalid project calendar range";
+            return std::nullopt;
+        }
+        doc.calendarSettings = settings;
+    }
     doc.schemaVersion = static_cast<int>(j.contains("schemaVersion") ? j.at("schemaVersion").asInt(1) : 1);
     doc.documentId = j.at("documentId").asStringOr();
     if (j.contains("title")) doc.title = j.at("title").asStringOr();

@@ -78,3 +78,17 @@ OMEGA_TEST(SEC_01_path_traversal_rejected) {
     CHECK(OcalArchive::isSafeArchivePath("assets/logo.png"));
     CHECK(OcalArchive::isSafeArchivePath("calendar/holidays.csv"));
 }
+
+OMEGA_TEST(DOC_reject_incomplete_manifest_and_invalid_range) {
+    Document current;
+    current.documentId = "active";
+    std::string error;
+    CHECK(!OcalArchive::load(std::string(OMEGA_SOURCE_DIR) + "/tests/fixtures/incomplete-manifest.ocal",
+                             current, error));
+    CHECK(error.find("Manifest must cover") != std::string::npos);
+    CHECK(current.documentId == "active");
+    current.calendarSettings["year"] = 2028;
+    current.calendarSettings["month"] = 13;
+    current.calendarSettings["count"] = 12;
+    CHECK(!Document::fromJson(current.toJson(), error).has_value());
+}

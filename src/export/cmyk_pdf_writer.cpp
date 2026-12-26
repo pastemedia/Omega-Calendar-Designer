@@ -1,4 +1,12 @@
 #include "export/cmyk_pdf_writer.hpp"
+#include "preflight/preflight_service.hpp"
+#ifdef OMEGA_QT_JPEG
+#include <QImage>
+#else
+#include <csetjmp>
+#include <cstdio>
+#include <jpeglib.h>
+#endif
 
 #include "core/cmyk_palettes.hpp"
 #include "core/json.hpp"
@@ -152,32 +160,97 @@ std::string weekdayShortEn(int wdSun0) {
     return kNames[wdSun0 % 7];
 }
 
-// Parse JPEG SOF0/SOF1/SOF2 dimensions and component count without external decoder.
-bool tryParseJpeg(const std::string& bytes, int& widthOut, int& heightOut, int& compOut) {
-    if (bytes.size() < 4) return false;
-    const auto* d = reinterpret_cast<const uint8_t*>(bytes.data());
-    if (d[0] != 0xFF || d[1] != 0xD8) return false;
-    size_t i = 2;
-    while (i + 3 < bytes.size()) {
-        if (d[i] != 0xFF) { ++i; continue; }
-        while (i < bytes.size() && d[i] == 0xFF) ++i;
-        if (i >= bytes.size()) break;
-        uint8_t marker = d[i++];
-        if (marker == 0xD8 || marker == 0xD9 || marker == 0x01 || (marker >= 0xD0 && marker <= 0xD7)) {
-            continue;
-        }
-        if (i + 1 >= bytes.size()) break;
-        uint16_t segLen = static_cast<uint16_t>((d[i] << 8) | d[i + 1]);
-        if (segLen < 2 || i + segLen > bytes.size()) break;
-        if ((marker == 0xC0 || marker == 0xC1 || marker == 0xC2) && segLen >= 8) {
-            heightOut = static_cast<int>((d[i + 3] << 8) | d[i + 4]);
-            widthOut = static_cast<int>((d[i + 5] << 8) | d[i + 6]);
-            compOut = static_cast<int>(d[i + 7]);
-            return widthOut > 0 && heightOut > 0 && (compOut == 1 || compOut == 3 || compOut == 4);
-        }
-        i += segLen;
+#ifdef OMEGA_QT_JPEG
+bool decodeJpeg(const std::string& bytes, EmbeddedRasterImage& image) {
+    if (!bytes.starts_with("\xff\xd8")) return false;
+    auto source = QImage::fromData(reinterpret_cast<const uchar*>(bytes.data()),
+                                   static_cast<int>(bytes.size()), "JPEG");
+    if (source.isNull()) return false;
+    image.components = 3;
+#if QT_VERSION >= QT_VERSION_CHECK(6, 8, 0)
+    if (source.format() == QImage::Format_CMYK8888) image.components = 4;
+#endif
+    if (image.components == 3) source = source.convertToFormat(QImage::Format_RGB888);
+    if (source.isNull()) return false;
+    image.width = source.width();
+    image.height = source.height();
+    const size_t stride = size_t(image.width) * image.components;
+    image.rawPixels.reserve(stride * image.height);
+    for (int y = 0; y < image.height; ++y)
+        image.rawPixels.append(reinterpret_cast<const char*>(source.constScanLine(y)), stride);
+    return true;
+}
+#else
+// Keep libjpeg errors local to this job. The caller owns all pixel storage.
+struct JpegError {
+    jpeg_error_mgr manager;
+    std::jmp_buf jump;
+};
+
+bool decodeJpeg(const std::string& bytes, EmbeddedRasterImage& image) {
+    if (!bytes.starts_with("\xff\xd8")) return false;
+    jpeg_decompress_struct src{};
+    JpegError error{};
+    src.err = jpeg_std_error(&error.manager);
+    error.manager.error_exit = [](j_common_ptr info) {
+        std::longjmp(reinterpret_cast<JpegError*>(info->err)->jump, 1);
+    };
+    if (setjmp(error.jump)) {
+        jpeg_destroy_decompress(&src);
+        return false;
     }
-    return false;
+    jpeg_create_decompress(&src);
+    jpeg_mem_src(&src, reinterpret_cast<const unsigned char*>(bytes.data()),
+                 static_cast<unsigned long>(bytes.size()));
+    jpeg_read_header(&src, TRUE);
+    if (size_t(src.image_width) * src.image_height > 64000000) {
+        jpeg_destroy_decompress(&src);
+        return false;
+    }
+    const bool cmyk = src.jpeg_color_space == JCS_CMYK || src.jpeg_color_space == JCS_YCCK;
+    src.out_color_space = cmyk ? JCS_CMYK : JCS_RGB;
+    jpeg_start_decompress(&src);
+    image.width = src.output_width;
+    image.height = src.output_height;
+    image.components = src.output_components;
+    const size_t stride = size_t(image.width) * image.components;
+    image.rawPixels.resize(stride * image.height);
+    while (src.output_scanline < src.output_height) {
+        JSAMPROW row = reinterpret_cast<JSAMPROW>(image.rawPixels.data() + stride * src.output_scanline);
+        jpeg_read_scanlines(&src, &row, 1);
+    }
+    if (cmyk && src.saw_Adobe_marker)
+        for (char& value : image.rawPixels) value = static_cast<char>(~value);
+    jpeg_finish_decompress(&src);
+    jpeg_destroy_decompress(&src);
+    return error.manager.num_warnings == 0;
+}
+
+#endif
+
+bool decodeBmp(const std::string& bytes, EmbeddedRasterImage& image) {
+    if (bytes.size() < 54 || !bytes.starts_with("BM")) return false;
+    const auto* data = reinterpret_cast<const unsigned char*>(bytes.data());
+    auto word = [data](size_t i) { return uint32_t(data[i]) | (uint32_t(data[i+1]) << 8); };
+    auto dword = [word](size_t i) { return word(i) | (word(i+2) << 16); };
+    const size_t offset = dword(10), width = dword(18), height = dword(22);
+    const auto bits = word(28);
+    if (dword(14) < 40 || offset < 14ull + dword(14) || offset > bytes.size() ||
+        word(26) != 1 || (bits != 24 && bits != 32) || dword(30) != 0 ||
+        !width || !height || width > 8192 || height > 8192) return false;
+    const size_t stride = (width * (bits / 8) + 3) & ~size_t(3);
+    if (height * stride > bytes.size() - offset) return false;
+    image.width = static_cast<int>(width);
+    image.height = static_cast<int>(height);
+    image.components = 3;
+    image.rawPixels.resize(width * height * 3);
+    for (size_t y = 0; y < height; ++y) {
+        const auto* row = data + offset + (height - 1 - y) * stride;
+        for (size_t x = 0; x < width; ++x)
+            for (size_t c = 0; c < 3; ++c)
+                image.rawPixels[(y * width + x) * 3 + c] = row[x * (bits / 8) + 2 - c];
+    }
+    return true;
 }
 
 uint32_t readBe32Png(const uint8_t* p) {
@@ -1441,68 +1514,41 @@ std::string CmykPdfWriter::exportDocumentBytes(
         if (assetPath.empty()) return 0;
         if (auto it = embeddedXObjIds.find(assetPath); it != embeddedXObjIds.end()) return it->second;
 
-        // 1. Pre-decoded raster image (from Qt/caller)
+        EmbeddedRasterImage decoded;
+        const EmbeddedRasterImage* img = nullptr;
         if (auto ri = opts.rasterImages.find(assetPath); ri != opts.rasterImages.end()) {
-            const auto& img = ri->second;
-            size_t expected = static_cast<size_t>(std::max(0, img.width)) *
-                              static_cast<size_t>(std::max(0, img.height)) *
-                              static_cast<size_t>(std::max(0, img.components));
-            if (img.width > 0 && img.height > 0 && (img.components == 3 || img.components == 4) &&
-                img.rawPixels.size() == expected) {
-                std::string compressed = zlibDeflate(img.rawPixels);
-                if (!compressed.empty()) {
-                    const char* csName = (img.components == 4) ? "DeviceCMYK" : "DeviceRGB";
-                    std::ostringstream xobj;
-                    xobj << "<< /Type /XObject /Subtype /Image /Width " << img.width
-                         << " /Height " << img.height
-                         << " /ColorSpace /" << csName
-                         << " /BitsPerComponent 8 /Filter /FlateDecode /Length " << compressed.size()
-                         << " >>\nstream\n" << compressed << "\nendstream";
-                    int id = static_cast<int>(objects.size()) + 1;
-                    objects.push_back(xobj.str());
-                    embeddedXObjIds[assetPath] = id;
-                    ++reportOut.embeddedImageCount;
-                    return id;
-                }
-            }
+            img = &ri->second;
+        } else if (auto ai = doc.assets.find(assetPath); ai != doc.assets.end()) {
+            if (decodeJpeg(ai->second, decoded) || decodeBmp(ai->second, decoded) ||
+                tryDecodePngToRgb(ai->second, decoded)) img = &decoded;
         }
+        if (!img || img->width <= 0 || img->height <= 0 ||
+            (img->components != 3 && img->components != 4) ||
+            img->rawPixels.size() != size_t(img->width) * img->height * img->components) return 0;
 
-        // 2. Native JPEG pass-through from doc.assets
-        if (auto ai = doc.assets.find(assetPath); ai != doc.assets.end()) {
-            int jw = 0, jh = 0, jcomp = 0;
-            if (tryParseJpeg(ai->second, jw, jh, jcomp)) {
-                const char* csName = (jcomp == 4) ? "DeviceCMYK" : (jcomp == 1 ? "DeviceGray" : "DeviceRGB");
-                std::ostringstream xobj;
-                xobj << "<< /Type /XObject /Subtype /Image /Width " << jw
-                     << " /Height " << jh
-                     << " /ColorSpace /" << csName
-                     << " /BitsPerComponent 8 /Filter /DCTDecode /Length " << ai->second.size()
-                     << " >>\nstream\n" << ai->second << "\nendstream";
-                int id = static_cast<int>(objects.size()) + 1;
-                objects.push_back(xobj.str());
-                embeddedXObjIds[assetPath] = id;
-                ++reportOut.embeddedImageCount;
-                return id;
-            }
-            EmbeddedRasterImage pngImg;
-            if (tryDecodePngToRgb(ai->second, pngImg)) {
-                std::string compressed = zlibDeflate(pngImg.rawPixels);
-                if (!compressed.empty()) {
-                    std::ostringstream xobj;
-                    xobj << "<< /Type /XObject /Subtype /Image /Width " << pngImg.width
-                         << " /Height " << pngImg.height
-                         << " /ColorSpace /DeviceRGB"
-                         << " /BitsPerComponent 8 /Filter /FlateDecode /Length " << compressed.size()
-                         << " >>\nstream\n" << compressed << "\nendstream";
-                    int id = static_cast<int>(objects.size()) + 1;
-                    objects.push_back(xobj.str());
-                    embeddedXObjIds[assetPath] = id;
-                    ++reportOut.embeddedImageCount;
-                    return id;
-                }
+        std::string converted;
+        if (img->components == 3) {
+            converted.reserve(size_t(img->width) * img->height * 4);
+            const auto* rgb = reinterpret_cast<const unsigned char*>(img->rawPixels.data());
+            for (size_t i = 0; i < img->rawPixels.size(); i += 3) {
+                document::Color pixel;
+                pixel.space = document::ColorSpace::RGB;
+                pixel.r = rgb[i]; pixel.g = rgb[i+1]; pixel.b = rgb[i+2];
+                auto ink = CmykPdfWriter::toCmyk(pixel);
+                for (double v : {ink.c, ink.m, ink.y, ink.k})
+                    converted.push_back(static_cast<char>(std::lround(v * 255)));
             }
         }
-        return 0;
+        auto compressed = zlibDeflate(img->components == 4 ? img->rawPixels : converted);
+        if (compressed.empty()) return 0;
+        std::ostringstream xobj;
+        xobj << "<< /Type /XObject /Subtype /Image /Width " << img->width
+             << " /Height " << img->height << " /ColorSpace /DeviceCMYK"
+             << " /BitsPerComponent 8 /Filter /FlateDecode /Length " << compressed.size()
+             << " >>\nstream\n" << compressed << "\nendstream";
+        objects.push_back(xobj.str());
+        ++reportOut.embeddedImageCount;
+        return embeddedXObjIds[assetPath] = static_cast<int>(objects.size());
     };
 
     std::vector<int> pageObjIds;
@@ -2000,6 +2046,10 @@ std::string CmykPdfWriter::exportDocumentBytes(
                 }
                 case document::ObjectKind::Image: {
                     int xObjId = ensureImageXObject(obj->assetPath);
+                    if (!xObjId && !obj->assetPath.empty()) {
+                        reportOut.error = "Cannot decode artwork: " + obj->assetPath;
+                        return {};
+                    }
                     std::string clipShape = parseMetaStrPdf(*obj, "clipShape");
                     bool flipH = (parseMetaStrPdf(*obj, "flipH", "0") == "1");
                     bool flipV = (parseMetaStrPdf(*obj, "flipV", "0") == "1");
@@ -2245,6 +2295,13 @@ CmykPrepressReport CmykPdfWriter::exportDocumentToFile(
     const std::string& jsonReportPath
 ) {
     CmykPrepressReport report;
+    const auto checks = preflight::PreflightService::check(doc, calendar);
+    for (const auto& finding : checks.findings) {
+        if (finding.severity == preflight::FindingSeverity::Error) {
+            report.error = finding.code + " " + finding.location + ": " + finding.message;
+            return report;
+        }
+    }
     std::string bytes = exportDocumentBytes(doc, calendar, opts, report);
     report.outputPath = pdfPath;
     if (!report.ok) return report;
@@ -2256,6 +2313,7 @@ CmykPrepressReport CmykPdfWriter::exportDocumentToFile(
         return report;
     }
     ofs.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
+    ofs.close();
     if (!ofs.good()) {
         report.ok = false;
         report.error = "Write error while saving CMYK PDF: " + pdfPath;
@@ -2267,6 +2325,11 @@ CmykPrepressReport CmykPdfWriter::exportDocumentToFile(
         if (jfs) {
             std::string json = report.toJson();
             jfs.write(json.data(), static_cast<std::streamsize>(json.size()));
+            jfs.close();
+        }
+        if (!jfs) {
+            report.ok = false;
+            report.error = "Cannot write prepress report: " + jsonReportPath;
         }
     }
     return report;
