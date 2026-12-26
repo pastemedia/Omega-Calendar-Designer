@@ -1,3 +1,4 @@
+#include "document/heading_fit.hpp"
 #include "document/vector_assets.hpp"
 #include "calendar/civil_date.hpp"
 #include "core/rich_text.hpp"
@@ -1828,4 +1829,24 @@ OMEGA_TEST(VECTOR_edited_nodes_allow_only_bounded_geometry) {
     export_engine::CmykPrepressReport report;
     auto pdf=export_engine::CmykPdfWriter::exportDocumentBytes(doc,cal,{},report);
     CHECK(report.ok && !pdf.empty());
+}
+
+OMEGA_TEST(PRINT_bilingual_month_titles_leave_a_gap_and_respect_custom_type) {
+    auto cal=calendar::CalendarService::generate({2027,1,12},{});
+    document::BlankDocumentOptions opt;
+    opt.printLayout=document::PrintLayout::Mosaic;
+    opt.trimWidthMm=420;opt.trimHeightMm=297;
+    auto doc=document::CalendarTableGenerator::createBlankDocument(opt,cal);
+    for (auto& page:doc.pages) {
+        document::DocObject *title=nullptr,*secondary=nullptr;
+        for (auto& o:page.objects) {
+            if (o.metadata["calRole"]=="monthTitle") title=&o;
+            if (o.metadata["calRole"]=="subMonth") secondary=&o;
+        }
+        CHECK(title && secondary);
+        CHECK(title->bounds.x+title->bounds.w<secondary->bounds.x);
+        CHECK(document::headingSize(*title,60)<60);
+        title->metadata["fontSizePt"]="78";
+        CHECK(document::headingSize(*title,78)==78);
+    }
 }

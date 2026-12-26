@@ -1,3 +1,4 @@
+#include "document/heading_fit.hpp"
 #include "ui/vector_path.hpp"
 #include "canvas/calendar_scene.hpp"
 
@@ -1306,9 +1307,20 @@ void CalendarScene::renderPage(
                 double lineHeightPct = std::clamp(sceneMetaDouble(*obj, "lineHeightPct", 120.0), 80.0, 250.0);
                 double fontSizePt = 0.0;
                 try { fontSizePt = std::stod(metaGet("fontSizePt", "0")); } catch (...) {}
+                fontSizePt=document::headingSize(*obj,fontSizePt);
                 double pxSize = (fontSizePt > 0.5)
                                     ? std::max(6.0, fontSizePt * (25.4 / 72.0) * kPxPerMm)
                                     : std::max(10.0, oh * 0.56);
+                // Layout small generated captions at higher precision, then scale the
+                // item back into scene units. Integer rounding otherwise makes a
+                // 4 pt holiday look like 7 pt and wrap into the following week.
+                const bool precisionCaption=fontSizePt>0.5 && metaGet("textMode","paragraph")=="paragraph"
+                    && (metaGet("calRole","")=="holidayText" || obj->metadata.count("masterText"))
+                    && metaGet("richRuns","").empty() && metaGet("textShadowColor","").empty()
+                    && metaGet("textStrokeColor","").empty() && metaGet("writingMode","horizontal-tb")=="horizontal-tb"
+                    && metaGet("textPathMode","none")=="none" && warpMode=="none";
+                const double precision=precisionCaption?4.:1.;
+                if (precisionCaption) pxSize=fontSizePt*(25.4/72.)*kPxPerMm*precision;
                 if (superSub == 1 || superSub == 2) pxSize *= 0.65;
                 QFont f = typography::TextShaper::makeBilingualFont(
                     QString::fromStdString(obj->fontFamily),
@@ -1380,7 +1392,7 @@ void CalendarScene::renderPage(
                 std::string writingMode = metaGet("writingMode", "horizontal-tb");
                 std::string pathMode = metaGet("textPathMode", "none");
                 double pathOffPct = std::clamp(sceneMetaDouble(*obj, "textPathOffsetPct", 0.0), -50.0, 50.0);
-                bool isPointText = (textMode == "point");
+                bool isPointText = (textMode == "point" || obj->metadata.count("autoYear"));
                 bool useVertical = (writingMode == "vertical-rl");
                 bool usePath = (!useVertical && pathMode != "none");
 
@@ -1392,7 +1404,21 @@ void CalendarScene::renderPage(
                 t->setProperty("dateProtected", obj->locked || metaGet("calRole", "") == "dateNum");
                 t->setDefaultTextColor(toQColor(obj->fill));
                 t->setFont(f);
-                applyBlockFormat(t->document(), isPointText ? -1.0 : innerW);
+                applyBlockFormat(t->document(), isPointText ? -1.0 : innerW*precision);
+                if (precisionCaption) {
+                    t->setScale(1./precision);
+                    t->document()->setDocumentMargin(0);
+                    // Font fallback can add a line even when the estimated fit passed.
+                    // Only reduce automatic holiday type, never a custom type size.
+                    if (metaGet("calRole","")=="holidayText" &&
+                        metaGet("generatedPt","")==metaGet("fontSizePt","")) {
+                        const int floorPx=std::max(1,static_cast<int>(std::ceil(f.pixelSize()*0.8)));
+                        while (f.pixelSize()>floorPx && t->boundingRect().height()>innerH*precision) {
+                            f.setPixelSize(f.pixelSize()-1);
+                            t->setFont(f);
+                        }
+                    }
+                }
                 if (superSub == 1 || superSub == 2) {
                     QTextCursor sc(t->document());
                     sc.select(QTextCursor::Document);
@@ -1426,8 +1452,8 @@ void CalendarScene::renderPage(
                     t->setTransform(QTransform::fromScale(1.0, vSc));
                     if (shItem) shItem->setTransform(QTransform::fromScale(1.0, vSc));
                 }
-                double tw = t->boundingRect().width();
-                double th = t->boundingRect().height() * vSc;
+                double tw = t->boundingRect().width()/precision;
+                double th = t->boundingRect().height() * vSc/precision;
                 double vx = padPx;
                 if (isPointText) {
                     if (alignStr == "center") vx = padPx + (innerW - tw) * 0.5;

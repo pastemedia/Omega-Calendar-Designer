@@ -511,6 +511,7 @@ void composePrintPage(Page& page,const BlankDocumentOptions& opts,CalendarTableO
         auto& stamp=text("Calendar year",years,rect(badgeX+unit,headY,badgeW-2*unit,headH),
                          white,unit*(years.size()>4?25:54));
         stamp.metadata["autoYear"]=years;
+        stamp.metadata["textMode"]="point";
         stamp.metadata["textAlign"]="center";
         const bool lightFoot=reverse || bottomStrip;
         if(lightFoot) add("Footer rule",ObjectKind::Rect,rect(x,footY,width,unit),palette.accent);
@@ -796,7 +797,7 @@ std::vector<DocObject> CalendarTableGenerator::generate(
             mt.name = mPrefix + "Month Title";
             mt.text = fullTitle;
             mt.fontFamily = fontForLocale(primary);
-            double titleW = opts.includeBilingualMonth ? (slotW * 0.56) : (slotW - padX * 2.0);
+            double titleW = opts.includeBilingualMonth ? (slotW * 0.48 - 2*padX) : (slotW - padX * 2.0);
             if (isMini) titleFontPt = std::min(titleFontPt, (titleW-padX)/(kMmPerPt*10.4));
             mt.bounds = {mmToUm(mx + padX), mmToUm(my), mmToUm(std::max(4.0, titleW)), mmToUm(headerH)};
             mt.zOrder = opts.baseZOrder + 2;
@@ -807,6 +808,7 @@ std::vector<DocObject> CalendarTableGenerator::generate(
             mt.metadata["textVAlign"] = "middle";
             mt.metadata["textMode"] = "point";
             mt.metadata["styleId"] = "style-month-title";
+            mt.metadata["separateHeading"]="1";
             tagCommon(mt, tableId, tableLabel, "monthTitle", mIdx);
             out.push_back(std::move(mt));
 

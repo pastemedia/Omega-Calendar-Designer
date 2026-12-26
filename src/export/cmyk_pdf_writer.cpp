@@ -1,3 +1,4 @@
+#include "document/heading_fit.hpp"
 #include "document/vector_assets.hpp"
 #include "export/cmyk_pdf_writer.hpp"
 #include "export/image_placement.hpp"
@@ -1735,7 +1736,7 @@ std::string CmykPdfWriter::exportDocumentBytes(
                     std::string rawTxt = isUpper ? toAsciiUpperPdf(obj->text) : obj->text;
                     auto lines = splitLinesPdf(rawTxt);
                     double autoLineH = txBoxH / static_cast<double>(std::max<size_t>(1, lines.size()));
-                    double explicitPt = parseMetaDoublePdf(*obj, "fontSizePt", 0.0);
+                    double explicitPt = document::headingSize(*obj,parseMetaDoublePdf(*obj, "fontSizePt", 0.0));
                     double fpt = 12.0;
                     if (explicitPt > 0.5) {
                         fpt = std::clamp(explicitPt, 4.0, 200.0);
