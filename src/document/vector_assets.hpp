@@ -14,6 +14,7 @@ struct VectorAsset {
     const char* name;
     double aspect;
     const char* path;
+    const char* colour = "#2563eb";
 };
 inline constexpr VectorAsset vectorAssets[] = {
     {"swell","Curves","Swell header",5,"M0 0 L100 0 L100 56 C70 0 38 146 0 80 Z"},
@@ -51,10 +52,12 @@ inline constexpr VectorAsset vectorAssets[] = {
     {"gift","Icons","Gift",1,"M0 29 L26 29 C-9 7 34 -18 50 20 C66 -18 109 7 74 29 L100 29 L100 48 L55 48 L55 29 L45 29 L45 48 L0 48 Z M44 26 C30 -8 10 21 44 26 Z M56 26 C70 -8 90 21 56 26 Z M6 54 L45 54 L45 100 L6 100 Z M55 54 L94 54 L94 100 L55 100 Z"},
     {"cake","Icons","Birthday",1,"M50 0 C68 24 32 24 50 0 Z M45 24 L55 24 L55 40 L93 40 L93 61 C77 81 66 44 50 61 C34 78 23 41 7 61 L7 40 L45 40 Z M7 70 C23 50 34 87 50 70 C66 53 77 90 93 70 L93 91 L100 91 L100 100 L0 100 L0 91 L7 91 Z"},
     {"flag","Icons","Holiday flag",1,"M0 0 L9 0 L9 100 L0 100 Z M14 6 C49 -14 62 28 100 6 L100 61 C62 83 49 41 14 61 Z"},
-    {"check","Icons","Check mark",1.2,"M0 53 L13 37 L39 67 L87 0 L100 14 L40 100 Z"}
+    {"check","Icons","Check mark",1.2,"M0 53 L13 37 L39 67 L87 0 L100 14 L40 100 Z"},
+#include "document/business_assets.inc"
 };
 
 inline const VectorAsset* findAsset(const std::string& id) {
+    if (id.empty()) return nullptr;
     for (const auto& a : vectorAssets) if (id == a.id) return &a;
     return nullptr;
 }

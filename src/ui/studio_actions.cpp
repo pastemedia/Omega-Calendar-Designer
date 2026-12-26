@@ -4,6 +4,7 @@
 #include "ui/project_files.hpp"
 #include "export/pdf_exporter.hpp"
 #include "preflight/preflight_service.hpp"
+#include <QMap>
 #include <QSaveFile>
 #include <QApplication>
 #include <QCheckBox>
@@ -313,15 +314,32 @@ void MainWindow::assetLibrary() {
     auto* layout = new QVBoxLayout(&dialog);
     auto* filters = new QHBoxLayout;
     auto* category = new QComboBox;
-    category->addItems({"All assets","Curves","Shapes","Icons"});
+    category->addItem("All assets");
+    for (const auto& a : document::vectorAssets)
+        if (category->findText(a.category)<0) category->addItem(a.category);
+    category->setMaxVisibleItems(category->count());
     category->setAccessibleName("Asset category");
     auto* search = new QLineEdit;
-    search->setPlaceholderText("Search by name, e.g. header, date or moon");
+    search->setPlaceholderText("Search assets or industries, e.g. school, ring or car");
     search->setClearButtonEnabled(true);
     filters->addWidget(category);
     filters->addWidget(search);
     layout->addLayout(filters);
 
+    const QMap<QString,QString> aliases{
+        {"Education","college university tuition academy coaching"},
+        {"Healthcare","health care clinic medical doctor pharmacy"},
+        {"Construction","builder contractor building tools"},
+        {"Automobiles","cars vehicles motors garage automotive"},
+        {"Jewellery","jewelry jeweller ornaments gold silver"},
+        {"Fashion","boutique clothing tailoring apparel textile"},
+        {"Food and dining","restaurant cafe bakery catering"},
+        {"Travel and hotels","tourism hospitality flights"},
+        {"Agriculture","farming crops garden"},
+        {"Banking and finance","bank insurance accounting money"},
+        {"Real estate","property housing rental"},
+        {"Technology","computer electronics software IT"}
+    };
     auto* list = new QListWidget;
     list->setViewMode(QListView::IconMode);
     list->setMovement(QListView::Static);
@@ -338,12 +356,14 @@ void MainWindow::assetLibrary() {
         QPainter painter(&tile);
         painter.setRenderHint(QPainter::Antialiasing);
         const double h = std::min(56.,114./a.aspect), w = h*a.aspect;
-        painter.fillPath(assetPath(a,{67-w/2,38-h/2,w,h}),QColor("#2156a5"));
+        painter.fillPath(assetPath(a,{67-w/2,38-h/2,w,h}),QColor(a.colour));
         painter.end();
         auto* item = new QListWidgetItem(QIcon(tile),a.name,list);
         item->setData(Qt::UserRole,a.id);
         item->setData(Qt::UserRole+1,a.category);
         item->setToolTip(QString("%1 · %2").arg(a.category,a.name));
+        item->setData(Qt::UserRole+2,item->toolTip()+" "+aliases.value(a.category)
+                      +" "+QString(a.id).section('-',1).replace('-', ' '));
     }
     auto* info = new QLabel;
     layout->addWidget(info);
@@ -353,12 +373,16 @@ void MainWindow::assetLibrary() {
     insert->setDefault(true);
     layout->addWidget(buttons);
     auto filter = [&] {
+        const auto terms=search->text().simplified().split(' ',Qt::SkipEmptyParts);
         QListWidgetItem* first = nullptr;
         int matches = 0;
         for (int i=0; i<list->count(); ++i) {
             auto* item = list->item(i);
-            bool show = (!category->currentIndex() || item->data(Qt::UserRole+1)==category->currentText())
-                && item->toolTip().contains(search->text().trimmed(),Qt::CaseInsensitive);
+            bool show = (!category->currentIndex() || item->data(Qt::UserRole+1)==category->currentText());
+            const QString keywords=item->data(Qt::UserRole+2).toString();
+            for (const auto& term:terms) {
+                if (!keywords.contains(term,Qt::CaseInsensitive)) {show=false;break;}
+            }
             item->setHidden(!show);
             if (show) {
                 if (!first) first=item;
@@ -391,8 +415,16 @@ void MainWindow::assetLibrary() {
             if (QFile::exists(path) && QMessageBox::question(&dialog,"Overwrite file?","Replace "+path+"?")!=QMessageBox::Yes) return;
         }
         auto bytes=QString("<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 %1 100'>"
-                           "<path transform='scale(%2 1)' fill='#2563eb' fill-rule='evenodd' d='%3'/></svg>")
-                       .arg(100*a->aspect).arg(a->aspect).arg(a->path).toUtf8();
+                           "<path transform='scale(%2 1)' fill='%3' fill-rule='evenodd' d='%4'/></svg>")
+                       .arg(100*a->aspect).arg(a->aspect).arg(a->colour).arg(a->path).toUtf8();
+        if (QString(a->id).startsWith("biz-")) {
+            QFile notice(":/licenses/Lucide.txt");
+            if (!notice.open(QIODevice::ReadOnly)) {
+                QMessageBox::warning(&dialog,"Cannot save SVG","Missing icon license. Reinstall the application.");
+                return;
+            }
+            bytes.replace("</svg>",QByteArray("<metadata>")+QString::fromUtf8(notice.readAll()).toHtmlEscaped().toUtf8()+"</metadata></svg>");
+        }
         QSaveFile file(path);
         if (!file.open(QIODevice::WriteOnly) || file.write(bytes)!=bytes.size() || !file.commit())
             QMessageBox::warning(&dialog,"Cannot save SVG",file.errorString());

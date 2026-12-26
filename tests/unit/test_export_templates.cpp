@@ -1792,10 +1792,10 @@ OMEGA_TEST(ASSET_catalog_exports_as_vector_paths) {
         o.id=a.id;
         o.metadata["shapeVariant"]=a.id;
         int i=static_cast<int>(objects.size());
-        o.bounds={10000+45000*(i%6),10000+45000*(i/6),40000,30000};
+        o.bounds={10000+23000*(i%12),10000+26000*(i/12),20000,20000};
         objects.push_back(o);
     }
-    CHECK(ids.size()>=36);
+    CHECK(ids.size()>=180);
     auto svg=export_engine::SvgExporter::exportPage(doc,0,cal,{});
     size_t n=0;
     for (size_t pos=0; (pos=svg.find("<path fill-rule='evenodd'",pos))!=std::string::npos; ++pos) ++n;

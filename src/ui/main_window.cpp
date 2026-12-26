@@ -6072,16 +6072,20 @@ void MainWindow::insertObject(document::ObjectKind kind, int64_t xUm, int64_t yU
     o.name = document::toString(kind);
     o.bounds = {xUm, yUm, wUm, hUm};
     o.zOrder = 20;
+    o.fill = {document::ColorSpace::RGB, 0, 0, 0, 0, "", 37, 99, 235, 1.0};
     if (kind == document::ObjectKind::Rect && !initial.isEmpty()) {
         if (auto* asset = document::findAsset(initial.toStdString())) {
             o.metadata["shapeVariant"] = asset->id;
             o.name = asset->name;
+            const QColor colour(asset->colour);
+            o.fill.r = static_cast<uint8_t>(colour.red());
+            o.fill.g = static_cast<uint8_t>(colour.green());
+            o.fill.b = static_cast<uint8_t>(colour.blue());
             for (const auto& other : doc_.pages[currentPageIndex_].objects)
                 if (other.zOrder >= o.zOrder) o.zOrder = other.zOrder < INT_MAX ? other.zOrder + 1 : INT_MAX;
             doc_.invalidateApproval();
         }
     }
-    o.fill = {document::ColorSpace::RGB, 0, 0, 0, 0, "", 37, 99, 235, 1.0};
     if (kind == document::ObjectKind::Text) {
         o.text = initial.isNull() ? "Type here" : initial.toStdString();
         o.fontFamily = defaultTextFont_.toStdString();

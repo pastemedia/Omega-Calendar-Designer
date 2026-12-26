@@ -211,16 +211,34 @@ int main(int argc,char** argv) {
         auto* category=dialog->findChild<QComboBox*>();
         auto* buttons=dialog->findChild<QDialogButtonBox*>();
         if (!list || !search || !category || !buttons) {dialog->reject();return;}
+        auto visible=[&] {
+            int n=0;
+            for (int i=0;i<list->count();++i) if (!list->item(i)->isHidden()) ++n;
+            return n;
+        };
+        bool groups=category->count()>=16 && QFile::exists(":/licenses/Lucide.txt");
+        for (int i=4;i<category->count();++i) {
+            category->setCurrentIndex(i);
+            groups=groups && visible()>=12;
+        }
+        category->setCurrentIndex(0);
+        search->setText("Health care");
+        groups=groups && visible()==12;
+        search->setText("jewelry ring");
+        groups=groups && visible()>=1;
         category->setCurrentText("Icons");
         search->setText("missing-asset");
         bool empty=!list->currentItem();
         search->setText("moon");
-        browsed=empty && list->count()>=36 && list->currentItem() &&
+        browsed=groups && empty && list->count()>=180 && list->currentItem() &&
                 list->currentItem()->data(Qt::UserRole).toString()=="moon";
+        category->setCurrentText("Jewellery");
+        search->setText("diamond ring");
         dialog->accept();
     });
     VERIFY(run("Asset library…") && browsed);
-    VERIFY(w.document().pages.front().objects.back().metadata.at("shapeVariant")=="moon");
+    VERIFY(w.document().pages.front().objects.back().metadata.at("shapeVariant")=="biz-solitaire");
+    VERIFY(w.document().pages.front().objects.back().fill.r==0x90);
     auto* width=w.findChild<QDoubleSpinBox*>("selectionWidth");
     VERIFY(width);
     width->setValue(35);
@@ -230,7 +248,7 @@ int main(int argc,char** argv) {
     VERIFY(w.document().pages.front().objects.back().fill.r==192);
     VERIFY(w.saveOcal(dir.filePath("assets.ocal")));
     VERIFY(w.loadOcal(dir.filePath("assets.ocal")));
-    VERIFY(w.document().pages.front().objects.back().metadata.at("shapeVariant")=="moon");
+    VERIFY(w.document().pages.front().objects.back().metadata.at("shapeVariant")=="biz-solitaire");
     VERIFY(w.document().pages.front().objects.back().bounds.w==35000);
     VERIFY(w.document().pages.front().objects.back().fill.r==192);
     std::cout<<"Studio audit scenarios passed\n";

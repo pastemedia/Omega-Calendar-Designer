@@ -4,11 +4,17 @@ Omega Calendar Studio is an offline-first desktop studio for designing, localizi
 
 ## SVG asset library
 
-Choose **Design → Asset library** or click **Asset library** when nothing is selected. Search by name or choose Curves, Shapes or Icons. Double-click a preview or press **Insert on page**. The artwork starts in the centre of the current page.
+Choose **Design → Asset library** or click **Asset library** when nothing is selected. Search by name or choose a category. Double-click a preview or press **Insert on page**. The artwork starts in the centre of the current page.
 
 - Use **Curves** to make a header or footer. Stretch a wave across the page and move it behind the title in Layers.
 - Use **Shapes** to ring a date, frame a picture or make a month banner.
 - Use **Icons** for birthdays, anniversaries, holidays, lunar dates and contact details.
+
+### Business collections
+
+There are 12 editable icons in each of 12 industries. Choose Education, Healthcare, Construction, Automobiles, Jewellery, Fashion, Food and dining, Travel and hotels, Agriculture, Banking and finance, Real estate or Technology. Try **clinic**, **jewelry ring**, **boutique** or **rupee** in All assets. Clear the search to see every item in the chosen category.
+
+The preview colour is the initial fill. Match it to a business logo with the colour controls after insertion. Business icons include adapted [Lucide](https://lucide.dev) artwork and original designs. The license is included in the saved business SVGs and in `resources/licenses/Lucide.txt`.
 
 Drag to position the artwork. Use Properties to resize, recolour, add an outline or change the shape style. Save the project to retain those edits. **Save SVG** in the library exports the original single-colour design for use in other programs. For the edited artwork, export the calendar page.
 
