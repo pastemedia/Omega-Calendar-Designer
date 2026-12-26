@@ -1,3 +1,4 @@
+#include "ui/vector_path.hpp"
 #include "canvas/calendar_scene.hpp"
 
 #include "core/rich_text.hpp"
@@ -97,6 +98,10 @@ QString subPartDisplayName(const QString& key) {
 }
 
 bool buildShapePath(QPainterPath& sp, double w, double h, const std::string& variant) {
+    if (auto* a = document::findAsset(variant)) {
+        sp = ui::assetPath(*a, QRectF(0,0,w,h));
+        return true;
+    }
     if (variant == "wave-bottom") {
         sp.moveTo(0, 0); sp.lineTo(w, 0); sp.lineTo(w, h * 0.90);
         sp.cubicTo(w * 0.68, h * 0.72, w * 0.32, h * 1.12, 0, h * 0.86);

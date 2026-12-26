@@ -4,6 +4,7 @@
 #include "ui/project_files.hpp"
 #include "export/pdf_exporter.hpp"
 #include "preflight/preflight_service.hpp"
+#include <QSaveFile>
 #include <QApplication>
 #include <QCheckBox>
 #include <QColorDialog>
@@ -85,6 +86,7 @@ void MainWindow::setupStudioActions(QMenu* menu) {
     addAction(focus);
     focus->setToolTip("F11 to enter or leave full screen");
     guideBar_->addAction(focus);
+    menu->addAction("Asset library…",this,&MainWindow::assetLibrary);
     photosAction_=menu->addAction("Photos",this,&MainWindow::photoManager);
     guideBar_->addAction(photosAction_);
     guideBar_->addAction(menu->addAction("Check calendar",this,&MainWindow::reviewCalendar));
@@ -303,6 +305,112 @@ void MainWindow::updatePhotos() {
     }
     photosAction_->setText(missing?QString("Photos · %1 empty").arg(missing):"Photos");
 }
+void MainWindow::assetLibrary() {
+    if (currentPageIndex_ >= doc_.pages.size()) return;
+    QDialog dialog(this);
+    dialog.setWindowTitle("SVG asset library");
+    dialog.resize(670,475);
+    auto* layout = new QVBoxLayout(&dialog);
+    auto* filters = new QHBoxLayout;
+    auto* category = new QComboBox;
+    category->addItems({"All assets","Curves","Shapes","Icons"});
+    category->setAccessibleName("Asset category");
+    auto* search = new QLineEdit;
+    search->setPlaceholderText("Search by name, e.g. header, date or moon");
+    search->setClearButtonEnabled(true);
+    filters->addWidget(category);
+    filters->addWidget(search);
+    layout->addLayout(filters);
+
+    auto* list = new QListWidget;
+    list->setViewMode(QListView::IconMode);
+    list->setMovement(QListView::Static);
+    list->setResizeMode(QListView::Adjust);
+    list->setGridSize({150,108});
+    list->setIconSize({134,76});
+    list->setUniformItemSizes(true);
+    list->setVerticalScrollMode(QAbstractItemView::ScrollPerPixel);
+    layout->addWidget(list);
+    for (const auto& a : document::vectorAssets) {
+        QPixmap tile(268,152);
+        tile.setDevicePixelRatio(2);
+        tile.fill(QColor("#f1f5f9"));
+        QPainter painter(&tile);
+        painter.setRenderHint(QPainter::Antialiasing);
+        const double h = std::min(56.,114./a.aspect), w = h*a.aspect;
+        painter.fillPath(assetPath(a,{67-w/2,38-h/2,w,h}),QColor("#2156a5"));
+        painter.end();
+        auto* item = new QListWidgetItem(QIcon(tile),a.name,list);
+        item->setData(Qt::UserRole,a.id);
+        item->setData(Qt::UserRole+1,a.category);
+        item->setToolTip(QString("%1 · %2").arg(a.category,a.name));
+    }
+    auto* info = new QLabel;
+    layout->addWidget(info);
+    auto* buttons = new QDialogButtonBox(QDialogButtonBox::Cancel);
+    auto* save = buttons->addButton("Save SVG…",QDialogButtonBox::ActionRole);
+    auto* insert = buttons->addButton("Insert on page",QDialogButtonBox::AcceptRole);
+    insert->setDefault(true);
+    layout->addWidget(buttons);
+    auto filter = [&] {
+        QListWidgetItem* first = nullptr;
+        int matches = 0;
+        for (int i=0; i<list->count(); ++i) {
+            auto* item = list->item(i);
+            bool show = (!category->currentIndex() || item->data(Qt::UserRole+1)==category->currentText())
+                && item->toolTip().contains(search->text().trimmed(),Qt::CaseInsensitive);
+            item->setHidden(!show);
+            if (show) {
+                if (!first) first=item;
+                ++matches;
+            }
+        }
+        list->setCurrentItem(first);
+        if (first) list->scrollToTop();
+        insert->setEnabled(matches>0);
+        save->setEnabled(matches>0);
+        info->setText(matches ? QString("%1 found · Double-click to insert. Drag to move and use Fill to recolour.").arg(matches)
+                              : "No matching assets. Clear the search or choose All assets.");
+    };
+    connect(category,&QComboBox::currentTextChanged,&dialog,filter);
+    connect(search,&QLineEdit::textChanged,&dialog,filter);
+    connect(list,&QListWidget::itemDoubleClicked,&dialog,&QDialog::accept);
+    connect(buttons,&QDialogButtonBox::accepted,&dialog,&QDialog::accept);
+    connect(buttons,&QDialogButtonBox::rejected,&dialog,&QDialog::reject);
+    auto selection = [&]() -> const document::VectorAsset* {
+        auto* item=list->currentItem();
+        return item && !item->isHidden() ? document::findAsset(item->data(Qt::UserRole).toString().toStdString()) : nullptr;
+    };
+    connect(save,&QPushButton::clicked,&dialog,[&] {
+        auto* a=selection();
+        if (!a) return;
+        QString path=QFileDialog::getSaveFileName(&dialog,"Save SVG",QString(a->id)+".svg","SVG (*.svg)");
+        if (path.isEmpty()) return;
+        if (!path.endsWith(".svg",Qt::CaseInsensitive)) {
+            path+=".svg";
+            if (QFile::exists(path) && QMessageBox::question(&dialog,"Overwrite file?","Replace "+path+"?")!=QMessageBox::Yes) return;
+        }
+        auto bytes=QString("<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 %1 100'>"
+                           "<path transform='scale(%2 1)' fill='#2563eb' fill-rule='evenodd' d='%3'/></svg>")
+                       .arg(100*a->aspect).arg(a->aspect).arg(a->path).toUtf8();
+        QSaveFile file(path);
+        if (!file.open(QIODevice::WriteOnly) || file.write(bytes)!=bytes.size() || !file.commit())
+            QMessageBox::warning(&dialog,"Cannot save SVG",file.errorString());
+        else info->setText("Saved "+path);
+    });
+    filter();
+    search->setFocus();
+    if (dialog.exec()!=QDialog::Accepted) return;
+    auto* a=selection();
+    if (!a) return;
+    const auto box=doc_.pages[currentPageIndex_].boxes.safeBox();
+    const double fraction = QString(a->category)=="Curves" ? .85 : a->aspect>=2 ? .42 : .16;
+    const int64_t w=std::min(box.w*fraction,box.h*.32*a->aspect);
+    const int64_t h=w/a->aspect;
+    insertObject(ObjectKind::Rect,box.x+(box.w-w)/2,box.y+(box.h-h)/2,w,h,a->id);
+    statusBar()->showMessage("Drag to move. Resize from the corners or change Fill in Properties.",5500);
+}
+
 void MainWindow::photoManager() {
     QDialog d(this);d.setWindowTitle("Photos by page");d.resize(650,465);
     auto* layout=new QVBoxLayout(&d);

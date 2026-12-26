@@ -1,3 +1,4 @@
+#include "document/vector_assets.hpp"
 #include "calendar/civil_date.hpp"
 #include "core/rich_text.hpp"
 #include "datasets/dataset_service.hpp"
@@ -1775,4 +1776,32 @@ OMEGA_TEST(PHOTO_layouts_keep_header_footer_and_frames_separate) {
         }
         CHECK(dates.size()==365);
     }
+}
+
+OMEGA_TEST(ASSET_catalog_exports_as_vector_paths) {
+    auto cal = calendar::CalendarService::generate({2027,1,1}, {});
+    auto doc = document::TemplateFactory::createDocument("wall-monthly-a3-classic","Assets",2027,1,1);
+    auto& objects = doc.pages.front().objects;
+    objects.clear();
+    std::set<std::string> ids;
+    for (const auto& a : document::vectorAssets) {
+        CHECK(ids.insert(a.id).second);
+        CHECK(a.aspect>0 && document::findAsset(a.id)==&a);
+        document::DocObject o;
+        o.kind=document::ObjectKind::Rect;
+        o.id=a.id;
+        o.metadata["shapeVariant"]=a.id;
+        int i=static_cast<int>(objects.size());
+        o.bounds={10000+45000*(i%6),10000+45000*(i/6),40000,30000};
+        objects.push_back(o);
+    }
+    CHECK(ids.size()>=36);
+    auto svg=export_engine::SvgExporter::exportPage(doc,0,cal,{});
+    size_t n=0;
+    for (size_t pos=0; (pos=svg.find("<path fill-rule='evenodd'",pos))!=std::string::npos; ++pos) ++n;
+    CHECK(n==ids.size());
+    CHECK(svg.find("C ")!=std::string::npos);
+    export_engine::CmykPrepressReport rep;
+    auto pdf=export_engine::CmykPdfWriter::exportDocumentBytes(doc,cal,{},rep);
+    CHECK(rep.ok && !pdf.empty());
 }

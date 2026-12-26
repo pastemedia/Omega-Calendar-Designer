@@ -2,6 +2,18 @@
 
 Omega Calendar Studio is an offline-first desktop studio for designing, localizing, preflighting, imposing, and batch-branding wall and table calendars.
 
+## SVG asset library
+
+Choose **Design → Asset library** or click **Asset library** when nothing is selected. Search by name or choose Curves, Shapes or Icons. Double-click a preview or press **Insert on page**. The artwork starts in the centre of the current page.
+
+- Use **Curves** to make a header or footer. Stretch a wave across the page and move it behind the title in Layers.
+- Use **Shapes** to ring a date, frame a picture or make a month banner.
+- Use **Icons** for birthdays, anniversaries, holidays, lunar dates and contact details.
+
+Drag to position the artwork. Use Properties to resize, recolour, add an outline or change the shape style. Save the project to retain those edits. **Save SVG** in the library exports the original single-colour design for use in other programs. For the edited artwork, export the calendar page.
+
+Open projects with these assets in a version that includes the library. Older versions may display the assets as rectangles.
+
 ## Photo layouts
 
 Choose **New calendar → Photo layouts**. Select a preview to see its print size and sheet count.

@@ -1,3 +1,6 @@
+#include "ui/vector_path.hpp"
+#include <QListWidget>
+#include <QDialogButtonBox>
 #include <QAction>
 #include "ui/main_window.hpp"
 #include "ui/dialogs.hpp"
@@ -27,6 +30,10 @@ using namespace omega;
 int main(int argc,char** argv) {
     QApplication::setAttribute(Qt::AA_DontUseNativeDialogs);
     QApplication app(argc,argv);
+    for (const auto& a : document::vectorAssets) {
+        const auto path=ui::assetPath(a,QRectF(0,0,100,100));
+        VERIFY(!path.isEmpty() && path.boundingRect().width()>75 && path.boundingRect().height()>60);
+    }
     QTemporaryDir dir;
     VERIFY(dir.isValid());
     ui::NewProjectDialog setup;
@@ -195,5 +202,36 @@ int main(int argc,char** argv) {
     VERIFY(w.saveOcal(dir.filePath("exhibit.ocal")));
     VERIFY(w.loadOcal(dir.filePath("exhibit.ocal")));
     VERIFY(countImages(false)==4 && countImages(true)==2);
+    bool browsed=false;
+    QTimer::singleShot(0,[&]{
+        auto* dialog=qobject_cast<QDialog*>(QApplication::activeModalWidget());
+        if (!dialog) return;
+        auto* list=dialog->findChild<QListWidget*>();
+        auto* search=dialog->findChild<QLineEdit*>();
+        auto* category=dialog->findChild<QComboBox*>();
+        auto* buttons=dialog->findChild<QDialogButtonBox*>();
+        if (!list || !search || !category || !buttons) {dialog->reject();return;}
+        category->setCurrentText("Icons");
+        search->setText("missing-asset");
+        bool empty=!list->currentItem();
+        search->setText("moon");
+        browsed=empty && list->count()>=36 && list->currentItem() &&
+                list->currentItem()->data(Qt::UserRole).toString()=="moon";
+        dialog->accept();
+    });
+    VERIFY(run("Asset library…") && browsed);
+    VERIFY(w.document().pages.front().objects.back().metadata.at("shapeVariant")=="moon");
+    auto* width=w.findChild<QDoubleSpinBox*>("selectionWidth");
+    VERIFY(width);
+    width->setValue(35);
+    VERIFY(w.document().pages.front().objects.back().bounds.w==35000);
+    for (auto* chip:w.findChildren<QPushButton*>("swatchChip"))
+        if (chip->toolTip()=="Crimson") {chip->click();break;}
+    VERIFY(w.document().pages.front().objects.back().fill.r==192);
+    VERIFY(w.saveOcal(dir.filePath("assets.ocal")));
+    VERIFY(w.loadOcal(dir.filePath("assets.ocal")));
+    VERIFY(w.document().pages.front().objects.back().metadata.at("shapeVariant")=="moon");
+    VERIFY(w.document().pages.front().objects.back().bounds.w==35000);
+    VERIFY(w.document().pages.front().objects.back().fill.r==192);
     std::cout<<"Studio audit scenarios passed\n";
 }

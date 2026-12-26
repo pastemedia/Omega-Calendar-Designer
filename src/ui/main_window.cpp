@@ -1,3 +1,4 @@
+#include "document/vector_assets.hpp"
 #include <QCollator>
 #include "ui/data_coverage.hpp"
 #include <set>
@@ -248,6 +249,7 @@ void populateShapeVariants(QComboBox* cb) {
     cb->addItem("Ribbon Right", "ribbon-right");
     cb->addItem("Diagonal TL", "diagonal-tl");
     cb->addItem("Diagonal BR", "diagonal-br");
+    for (const auto& a : document::vectorAssets) cb->addItem(a.name, a.id);
 }
 
 void populateClipShapes(QComboBox* cb) {
@@ -1971,6 +1973,9 @@ void MainWindow::setupDocks() {
     actions->addWidget(title);
     actions->addWidget(photo);
     epLay->insertLayout(1, actions);
+    auto* library = new QPushButton("Asset library…", emptyPropsCard_);
+    connect(library, &QPushButton::clicked, this, &MainWindow::assetLibrary);
+    epLay->insertWidget(2,library);
     auto* hint = new QLabel("Drop a photo on the page or double-click text to edit it.", emptyPropsCard_);
     hint->setWordWrap(true);
 
@@ -6067,6 +6072,15 @@ void MainWindow::insertObject(document::ObjectKind kind, int64_t xUm, int64_t yU
     o.name = document::toString(kind);
     o.bounds = {xUm, yUm, wUm, hUm};
     o.zOrder = 20;
+    if (kind == document::ObjectKind::Rect && !initial.isEmpty()) {
+        if (auto* asset = document::findAsset(initial.toStdString())) {
+            o.metadata["shapeVariant"] = asset->id;
+            o.name = asset->name;
+            for (const auto& other : doc_.pages[currentPageIndex_].objects)
+                if (other.zOrder >= o.zOrder) o.zOrder = other.zOrder < INT_MAX ? other.zOrder + 1 : INT_MAX;
+            doc_.invalidateApproval();
+        }
+    }
     o.fill = {document::ColorSpace::RGB, 0, 0, 0, 0, "", 37, 99, 235, 1.0};
     if (kind == document::ObjectKind::Text) {
         o.text = initial.isNull() ? "Type here" : initial.toStdString();
