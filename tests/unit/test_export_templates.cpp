@@ -1734,3 +1734,45 @@ OMEGA_TEST(PRINT_collection_keeps_editable_dates_photos_and_directory) {
         CHECK(keys==64 && entries==64);
     }
 }
+
+OMEGA_TEST(PHOTO_layouts_keep_header_footer_and_frames_separate) {
+    using namespace document;
+    auto cal=calendar::CalendarService::generate({2027,1,12},{});
+    struct Spec { PrintLayout layout; double width,height; int pages,photos; };
+    for(auto s:{Spec{PrintLayout::Panorama,297,420,12,1},Spec{PrintLayout::Triptych,297,420,12,3},
+                Spec{PrintLayout::Portrait,420,297,12,1},Spec{PrintLayout::Mosaic,420,297,12,4},
+                Spec{PrintLayout::Seasons,457,584,6,1},Spec{PrintLayout::Horizon,594,420,4,1},
+                Spec{PrintLayout::Exhibit,594,841,1,5},Spec{PrintLayout::Filmstrip,420,297,12,3}}) {
+        BlankDocumentOptions bo;
+        bo.trimWidthMm=s.width; bo.trimHeightMm=s.height; bo.calendarPages=s.pages; bo.printLayout=s.layout;
+        bo.title="Mountain Studio";bo.subtitle="Field notes";bo.footer="Address";bo.contact="Email";
+        bo.logoWidth=800;bo.logoHeight=400;bo.logoData="sample";bo.logoPath="assets/logo.png";
+        auto doc=CalendarTableGenerator::createBlankDocument(bo,cal);
+        CHECK(int(doc.pages.size())==s.pages);
+        CHECK(doc.assets.size()==1);
+        std::set<std::string> dates;
+        for(const auto& page:doc.pages) {
+            std::set<std::string> ids,links;
+            int photos=0,logos=0;
+            auto safe=page.boxes.safeBox();
+            auto& objects=page.objects;
+            for(auto& o:objects) {
+                CHECK(ids.insert(o.id).second);
+                if(o.metadata.count("designSource"))links.insert(o.metadata.at("designSource"));
+                if(o.metadata.count("calRole") && o.metadata.at("calRole")=="dateNum")dates.insert(o.metadata.at("isoDate"));
+                if(o.kind!=ObjectKind::Image)continue;
+                if(o.assetPath.empty())++photos;
+                else {++logos;CHECK(std::abs(o.bounds.w-2*o.bounds.h)<=1);}
+                const auto& a=o.bounds;
+                CHECK(a.x>=safe.x && a.y>=safe.y && a.x+a.w<=safe.x+safe.w+1 && a.y+a.h<=safe.y+safe.h+1);
+                for(auto& other:objects) {
+                    if(other.id==o.id || other.kind==ObjectKind::Rect) continue;
+                    const auto& b=other.bounds;
+                    CHECK(a.x+a.w<=b.x+1 || b.x+b.w<=a.x+1 || a.y+a.h<=b.y+1 || b.y+b.h<=a.y+1);
+                }
+            }
+            CHECK(photos==s.photos && logos==1 && links.size()==4);
+        }
+        CHECK(dates.size()==365);
+    }
+}

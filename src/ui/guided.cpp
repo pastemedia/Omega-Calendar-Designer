@@ -1,3 +1,7 @@
+#include <array>
+#include "core/sha256.hpp"
+#include <QFile>
+#include <QFileInfo>
 #include "ui/typing.hpp"
 #include "ui/data_coverage.hpp"
 #include <QLabel>
@@ -33,6 +37,7 @@
 #include <QToolButton>
 #include <QUuid>
 #include <QWizard>
+#include <QTabWidget>
 #include <QListWidget>
 #include <QColorDialog>
 #include <QDialogButtonBox>
@@ -270,7 +275,15 @@ void MainWindow::guidedNew() {
         {"Journal · Annual",492.76,736.6,ProductType::Annual,1,PrintLayout::Journal,"Three months across with a custom masthead"},
         {"Gallery · Annual",482.6,736.6,ProductType::Annual,1,PrintLayout::Mount,"One wide and two detail photos above the year"},
         {"Lunar · Quarterly",241.3,495.3,ProductType::Quarterly,4,PrintLayout::Lunar,"Three months stacked on each slim sheet"},
-        {"Campus · Tabletop",242.57,165.1,ProductType::Desk,12,PrintLayout::Campus,"Photo on the left and dates on the right"}
+        {"Campus · Tabletop",242.57,165.1,ProductType::Desk,12,PrintLayout::Campus,"Photo on the left and dates on the right"},
+        {"Panorama · Monthly",297,420,ProductType::Wall,12,PrintLayout::Panorama,"One wide picture above each month"},
+        {"Triptych · Monthly",297,420,ProductType::Wall,12,PrintLayout::Triptych,"One feature photo and two stacked details"},
+        {"Portrait · Monthly",420,297,ProductType::Wall,12,PrintLayout::Portrait,"Tall portrait beside the monthly grid"},
+        {"Mosaic · Monthly",420,297,ProductType::Wall,12,PrintLayout::Mosaic,"Four photographs beside each month"},
+        {"Seasons · 2 months",457,584,ProductType::Wall,6,PrintLayout::Seasons,"A full-width photograph above a central title band"},
+        {"Horizon · Quarterly",594,420,ProductType::Quarterly,4,PrintLayout::Horizon,"One panoramic image above three months"},
+        {"Exhibit · Annual",594,841,ProductType::Annual,1,PrintLayout::Exhibit,"Five photographs, a central masthead and the full year"},
+        {"Filmstrip · Monthly",420,297,ProductType::Wall,12,PrintLayout::Filmstrip,"Three pictures beneath the calendar"}
     };
     QWizard wiz(this);
     wiz.setWindowTitle("New calendar");
@@ -279,10 +292,19 @@ void MainWindow::guidedNew() {
     wiz.setButtonText(QWizard::FinishButton,"Create calendar");
     auto* first = new QWizardPage;
     first->setTitle("Choose a layout");
-    first->setSubTitle("Start with a blank layout or personalise a print design in the second row.");
+    first->setSubTitle("Choose a format, then personalise the printed text and calendar dates.");
     first->setStyleSheet("QToolButton {background:#30343b;color:white;padding:6px;border:2px solid transparent;}"
                          "QToolButton:hover {border-color:#90b6ed;} QToolButton:checked {background:#213e64;border-color:#65a6ff;}");
-    auto* grid = new QGridLayout(first);
+    auto* firstLayout=new QVBoxLayout(first);
+    auto* tabs=new QTabWidget;
+    tabs->setObjectName("templateCategories");
+    firstLayout->addWidget(tabs);
+    auto* basic=new QWidget;
+    auto* photos=new QWidget;
+    tabs->addTab(basic,"Classic && print");
+    tabs->addTab(photos,"Photo layouts");
+    auto* grid=new QGridLayout(basic);
+    auto* photoGrid=new QGridLayout(photos);
     QButtonGroup choices;
     auto options = [&](int i) {
         document::BlankDocumentOptions bo;
@@ -301,7 +323,13 @@ void MainWindow::guidedNew() {
     auto* detail=new QLabel;
     detail->setAlignment(Qt::AlignCenter);
     for (int i=0;i<int(std::size(presets));++i) {
-        auto doc = document::CalendarTableGenerator::createBlankDocument(options(i),sample);
+        auto previewOptions=options(i);
+        if (document::isPhotoLayout(previewOptions.printLayout)) {
+            previewOptions.subtitle="A year in pictures";
+            previewOptions.footer="Manipur";
+            previewOptions.contact="Imphal";
+        }
+        auto doc = document::CalendarTableGenerator::createBlankDocument(previewOptions,sample);
         if (i==1) {
             auto& page=doc.pages.front();
             auto area=page.boxes.safeBox();
@@ -311,16 +339,17 @@ void MainWindow::guidedNew() {
             frame.metadata["placeholder"]="1";
             page.objects.push_back(std::move(frame));
         }
-        auto preview=renderPageThumbnail(doc,0,158,138);
+        auto preview=renderPageThumbnail(doc,0,158,126);
         auto* b = new QToolButton;
         b->setIcon(preview);
-        b->setIconSize({158,138});
+        b->setIconSize({158,126});
         b->setToolTip(presets[i].hint);
         b->setText(presets[i].name);
         b->setToolButtonStyle(Qt::ToolButtonTextUnderIcon);
         b->setCheckable(true);
         choices.addButton(b,i);
-        grid->addWidget(b,i/4,i%4);
+        auto* target=document::isPhotoLayout(presets[i].layout)?photoGrid:grid;
+        target->addWidget(b,(i/4)%2,i%4);
         connect(b,&QToolButton::toggled,first,[&,i](bool checked){
             if (!checked) return;
             const auto& t=presets[i];
@@ -328,7 +357,12 @@ void MainWindow::guidedNew() {
                             .arg(t.w).arg(t.h).arg(t.sheets==1?"1 sheet":QString::number(t.sheets)+" sheets").arg(t.hint));
         });
     }
-    grid->addWidget(detail,2,0,1,4);
+    firstLayout->addWidget(detail);
+    connect(tabs,&QTabWidget::currentChanged,first,[&choices,selected=std::array<int,2>{0,8}](int index) mutable {
+        if(index<0 || index>1)return;
+        selected[1-index]=choices.checkedId();
+        choices.button(selected[index])->setChecked(true);
+    });
     choices.button(0)->setChecked(true);
     wiz.addPage(first);
     auto* second = new QWizardPage;
@@ -336,6 +370,40 @@ void MainWindow::guidedNew() {
     auto* form = new QFormLayout(second);
     auto* title = new QLineEdit("My calendar");
     enableKeyboard(title);
+    auto field=[](QString id,QString hint){
+        auto* edit=new QLineEdit;
+        edit->setObjectName(id);edit->setPlaceholderText(hint);
+        enableKeyboard(edit);
+        return edit;
+    };
+    auto* subtitle=field("printSubtitle","Optional tagline or collection title");
+    auto* footer=field("printFooter","Address, photo credit or message");
+    auto* contact=field("printContact","Phone, email or website");
+    auto* logo=new QPushButton("Choose logo…");
+    logo->setObjectName("headerLogo");
+    QByteArray logoData;
+    QSize logoSize;
+    QString logoExtension;
+    connect(logo,&QPushButton::clicked,second,[&]{
+        if(!logoData.isEmpty()){
+            logoData.clear();logo->setIcon({});logo->setText("Choose logo…");
+            return;
+        }
+        const auto path=QFileDialog::getOpenFileName(&wiz,"Choose header logo",{},"Logo (*.png *.jpg *.jpeg *.webp)");
+        if(path.isEmpty())return;
+        QFile source(path);
+        if(source.open(QIODevice::ReadOnly))logoData=source.readAll();
+        const auto image=QImage::fromData(logoData);
+        if(image.isNull()){
+            logoData.clear();
+            QMessageBox::warning(&wiz,"Header logo","The image could not be opened.");
+            return;
+        }
+        logoSize=image.size();
+        logoExtension=QFileInfo(path).suffix().toLower();
+        logo->setIcon(QPixmap::fromImage(image.scaled(48,32,Qt::KeepAspectRatio,Qt::SmoothTransformation)));
+        logo->setText("Remove logo");
+    });
     auto* start = new QDateEdit(QDate(2027,1,1));
     start->setDateRange({1900,1,1},{2099,12,1});
     start->setDisplayFormat("MMMM yyyy");
@@ -353,19 +421,28 @@ void MainWindow::guidedNew() {
     auto* lunar = new QCheckBox("Include Thaban (lunar dates)");
     hol->setChecked(true); lunar->setChecked(true);
     auto* info = new QLabel;
-    info->setMinimumHeight(165);
+    info->setMinimumHeight(108);
     info->setAlignment(Qt::AlignTop | Qt::AlignLeft);
     info->setTextFormat(Qt::PlainText);
     info->setWordWrap(true);
-    form->addRow("Title",title); form->addRow("First month",start); form->addRow("Week starts",week);
+    form->addRow("Title",title);
+    form->labelForField(title)->setMinimumWidth(86);
+    form->addRow("Header logo",logo);
+    form->addRow("Subtitle",subtitle);
+    form->addRow("Footer left",footer);
+    form->addRow("Footer right",contact);
+    form->addRow("First month",start); form->addRow("Week starts",week);
     form->addRow(hol); form->addRow(lunar); form->addRow(info);
     wiz.addPage(second);
     auto refresh = [&]{
         auto a = start->date();
         const auto& preset=presets[choices.checkedId()];
         const bool branded=preset.layout!=PrintLayout::Standard;
+        form->setRowVisible(logo,document::isPhotoLayout(preset.layout));
+        for(auto* field:{subtitle,footer,contact})
+            form->setRowVisible(field,document::isPhotoLayout(preset.layout));
         if (auto* label=qobject_cast<QLabel*>(form->labelForField(title)))
-            label->setText(branded?"Printed heading":"Title");
+            label->setText(branded?"Heading":"Title");
         const auto infoData=coverage(a,12,holidays_,thaban_,hol->isChecked(),lunar->isChecked());
         auto missing=infoData.missing;
         bool ok = missing.empty();
@@ -383,6 +460,16 @@ void MainWindow::guidedNew() {
     if (!wiz.exec() || !confirmReplacement()) return;
     auto bo = options(choices.checkedId());
     bo.title = title->text().trimmed().toStdString();
+    if (document::isPhotoLayout(bo.printLayout)) {
+        if(!logoData.isEmpty()){
+            bo.logoData=logoData.toStdString();
+            bo.logoWidth=logoSize.width();bo.logoHeight=logoSize.height();
+            bo.logoPath="assets/"+core::sha256Hex(bo.logoData).substr(0,16)+"."+logoExtension.toStdString();
+        }
+        bo.subtitle=subtitle->text().trimmed().toStdString();
+        bo.footer=footer->text().trimmed().toStdString();
+        bo.contact=contact->text().trimmed().toStdString();
+    }
     if (style->currentIndex()==1) bo.tableOptions.gridMode=document::TableGridMode::Borderless;
     if (style->currentIndex()==2) bo.tableOptions.gridMode=document::TableGridMode::HorizontalLines;
     if (style->currentIndex()==3 && hol->isChecked()) bo.tableOptions.includeLegend=true;

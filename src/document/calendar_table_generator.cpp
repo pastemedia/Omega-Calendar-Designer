@@ -408,6 +408,14 @@ void applyStyle(DocObject& o, const StyleSnapshot& s) {
 struct PressPalette { Color ink, accent, pale; };
 PressPalette pressPalette(PrintLayout layout) {
     switch (layout) {
+    case PrintLayout::Panorama: return {makeRgb(12,54,73),makeRgb(14,112,132),makeRgb(220,240,246)};
+    case PrintLayout::Triptych: return {makeRgb(60,31,56),makeRgb(161,53,87),makeRgb(251,231,233)};
+    case PrintLayout::Portrait: return {makeRgb(29,52,45),makeRgb(74,103,55),makeRgb(238,242,222)};
+    case PrintLayout::Mosaic: return {makeRgb(48,42,89),makeRgb(92,73,156),makeRgb(236,233,253)};
+    case PrintLayout::Seasons: return {makeRgb(77,38,28),makeRgb(169,69,30),makeRgb(252,237,214)};
+    case PrintLayout::Horizon: return {makeRgb(15,60,68),makeRgb(12,115,111),makeRgb(220,242,236)};
+    case PrintLayout::Exhibit: return {makeRgb(19,42,79),makeRgb(37,89,164),makeRgb(224,236,255)};
+    case PrintLayout::Filmstrip: return {makeRgb(73,23,35),makeRgb(170,45,59),makeRgb(252,230,227)};
     case PrintLayout::Lunar: return {makeRgb(13,75,58),makeRgb(186,119,39),makeRgb(241,244,222)};
     case PrintLayout::Campus: return {makeRgb(110,24,49),makeRgb(197,129,45),makeRgb(252,241,225)};
     case PrintLayout::Mount: return {makeRgb(19,45,86),makeRgb(0,130,146),makeRgb(223,242,245)};
@@ -451,6 +459,107 @@ void composePrintPage(Page& page,const BlankDocumentOptions& opts,CalendarTableO
         return o;
     };
     const Color white=makeRgb(255,255,255);
+    if (isPhotoLayout(layout)) {
+        // The header, picture frames and footer are separate native layers.
+        // Only the table owns the date range and the space between the bands.
+        const bool side=layout==PrintLayout::Portrait || layout==PrintLayout::Mosaic;
+        const bool bottomStrip=layout==PrintLayout::Filmstrip;
+        const bool insetHeading=layout==PrintLayout::Seasons || layout==PrintLayout::Exhibit;
+        const bool reverse=layout==PrintLayout::Triptych || layout==PrintLayout::Mosaic ||
+                           layout==PrintLayout::Horizon;
+        const double unit=std::min(w,h)/297;
+        const double gutter=3.2*unit;
+        const double headH=(opts.subtitle.empty()?27:36)*unit;
+        const double footH=(opts.footer.empty() && opts.contact.empty()?5:17)*unit;
+        const double footY=h-x-footH;
+        const double bodyH=footY-y-headH-2*gutter;
+        const double band=bodyH*(layout==PrintLayout::Exhibit?0.29:
+            layout==PrintLayout::Horizon?0.54:bottomStrip?0.35:0.51);
+        const double headY=y+(insetHeading?band+gutter:0);
+        const double badgeW=std::min(width*0.25,unit*71);
+        const double pad=unit*5;
+        auto linked=[&](std::string key,std::string label,std::string copy,RectUm box,
+                        Color col,double size,const char* align) {
+            if(copy.empty())return;
+            auto& t=text(label,copy,box,col,size);
+            t.metadata["masterText"]="1";
+            t.metadata["designSource"]="photo-"+key;
+            t.metadata["textAlign"]=align;
+        };
+        const bool dark=reverse || insetHeading;
+        if(dark) add("Header band",ObjectKind::Rect,rect(x,headY,width,headH),palette.ink);
+        const double badgeX=reverse?x:w-x-badgeW;
+        add("Year panel",ObjectKind::Rect,rect(badgeX,headY,badgeW,headH),dark?palette.accent:palette.ink);
+        double headingX=reverse?x+badgeW+pad:x+(dark?pad:0);
+        double headingW=width-badgeW-2*pad;
+        if(!opts.logoData.empty() && !opts.logoPath.empty() && opts.logoWidth>0 && opts.logoHeight>0) {
+            const double scale=std::min(headH*0.82/opts.logoHeight,width*0.16/opts.logoWidth);
+            const double lw=opts.logoWidth*scale,lh=opts.logoHeight*scale;
+            auto& logo=add("Header logo",ObjectKind::Image,rect(headingX,headY+(headH-lh)/2,lw,lh),white);
+            logo.metadata.erase("placeholder");
+            logo.assetPath=opts.logoPath;
+            logo.imagePixelW=opts.logoWidth;
+            logo.imagePixelH=opts.logoHeight;
+            headingX+=lw+pad;
+            headingW-=lw+pad;
+        }
+        const bool twoLines=!opts.subtitle.empty();
+        linked("title","Header",opts.title,rect(headingX,headY+unit,headingW,headH*(twoLines?0.61:0.91)),
+               dark?white:palette.ink,unit*39,"left");
+        linked("subtitle","Subtitle",opts.subtitle,rect(headingX,headY+headH*0.61,headingW,headH*0.33),
+               dark?white:palette.accent,unit*17,"left");
+        auto& stamp=text("Calendar year",years,rect(badgeX+unit,headY,badgeW-2*unit,headH),
+                         white,unit*(years.size()>4?25:54));
+        stamp.metadata["autoYear"]=years;
+        stamp.metadata["textAlign"]="center";
+        const bool lightFoot=reverse || bottomStrip;
+        if(lightFoot) add("Footer rule",ObjectKind::Rect,rect(x,footY,width,unit),palette.accent);
+        else add("Footer band",ObjectKind::Rect,rect(x,footY,width,footH),palette.ink);
+        const Color footInk=lightFoot?palette.ink:white;
+        const double split=opts.contact.empty()?width:width*0.56;
+        linked("footer","Footer",opts.footer,rect(x+pad,footY,split-2*pad,footH),footInk,unit*16,"left");
+        const double contactW=opts.footer.empty()?width:width-split;
+        linked("contact","Contact",opts.contact,rect(w-x-contactW+pad,footY,contactW-2*pad,footH),
+               footInk,unit*15,"right");
+        auto picture=[&](double px,double py,double pw,double ph){
+            auto& frame=add("Photo",ObjectKind::Image,rect(px,py,pw,ph),palette.pale);
+            frame.name=pw>ph*1.45?"Wide photo":ph>pw*1.2?"Portrait photo":"Photo";
+        };
+        const double top=y+headH+gutter;
+        const double photoY=insetHeading?y:bottomStrip?footY-gutter-band:top;
+        if(side) {
+            const double photoW=width*(layout==PrintLayout::Portrait?0.51:0.54);
+            if(layout==PrintLayout::Portrait) {
+                picture(x,top,photoW,bodyH);
+                table.bounds=rect(x+photoW+gutter,top,width-photoW-gutter,bodyH);
+            } else {
+                const double half=(photoW-gutter)/2;
+                const double high=(bodyH-gutter)/2;
+                const double start=w-x-photoW;
+                for(int k=0;k<4;++k)picture(start+(k%2)*(half+gutter),top+(k/2)*(high+gutter),half,high);
+                table.bounds=rect(x,top,width-photoW-gutter,bodyH);
+            }
+        } else {
+            if(layout==PrintLayout::Triptych || layout==PrintLayout::Exhibit) {
+                const double wide=(width-gutter)*0.63;
+                const double small=width-gutter-wide;
+                const double half=(band-gutter)/2;
+                picture(x,photoY,wide,band);
+                const int across=layout==PrintLayout::Exhibit?2:1;
+                const double col=(small-(across-1)*gutter)/across;
+                for(int k=0;k<2*across;++k)
+                    picture(x+wide+gutter+(k%across)*(col+gutter),photoY+(k/across)*(half+gutter),col,half);
+            } else if(bottomStrip) {
+                const double col=(width-2*gutter)/3;
+                for (int k=0;k<3;++k) picture(x+k*(col+gutter),photoY,col,band);
+            } else picture(x,photoY,width,band);
+            table.bounds=rect(x,bottomStrip?top:top+band+gutter,width,bodyH-band-gutter);
+        }
+        table.cols=std::min(3,table.monthCount);
+        table.rows=(table.monthCount+table.cols-1)/table.cols;
+        table.printLayout=layout;
+        return;
+    }
     add("Year panel",ObjectKind::Rect,rect(w-x-badge,y,badge,head),palette.ink);
     add("Masthead rule",ObjectKind::Rect,rect(x,y,width-badge-gap,head*0.055),palette.accent);
     const double leftWidth=width-badge-2*gap;
@@ -1342,6 +1451,8 @@ Document CalendarTableGenerator::createBlankDocument(
     doc.schemaVersion = 2;
     doc.revision = 1;
     doc.productType = opts.productType;
+    if(isPhotoLayout(opts.printLayout) && !opts.logoPath.empty() && !opts.logoData.empty())
+        doc.assets[opts.logoPath]=opts.logoData;
 
     // Seed linked character/paragraph styles for consistent multi-page typography
     {
@@ -1598,7 +1709,7 @@ int CalendarTableGenerator::refreshTablePreserveStyles(
     for (const auto& o:page.objects) if (o.metadata.count("printLayout") &&
         o.metadata.count("tableId") && o.metadata.at("tableId")==tableId) {
         const int layout=parseMetaIntLocal(o,"printLayout",0);
-        if(layout>0 && layout<=static_cast<int>(PrintLayout::Campus)) regenOpts.printLayout=static_cast<PrintLayout>(layout);
+        if(layout>0 && layout<=static_cast<int>(PrintLayout::Filmstrip)) regenOpts.printLayout=static_cast<PrintLayout>(layout);
         break;
     }
     regenOpts.tableId = tableId;

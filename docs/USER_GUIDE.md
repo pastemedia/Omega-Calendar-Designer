@@ -2,9 +2,28 @@
 
 Omega Calendar Studio is an offline-first desktop studio for designing, localizing, preflighting, imposing, and batch-branding wall and table calendars.
 
+## Photo layouts
+
+Choose **New calendar → Photo layouts**. Select a preview to see its print size and sheet count.
+
+| Layout | Sheets | Pictures per sheet |
+| --- | ---: | --- |
+| Panorama | 12 | One wide photo above the month |
+| Triptych | 12 | One large photo and two stacked details |
+| Portrait | 12 | One tall photo on the left |
+| Mosaic | 12 | Four photos on the right |
+| Filmstrip | 12 | Three photos beneath the month |
+| Seasons | 6 | One wide photo over a title band and two months |
+| Horizon | 4 | One panorama above three months |
+| Exhibit | 1 | One main image and four details above the year |
+
+Click **Next** to enter a heading, choose a logo and add a subtitle. Use **Footer left** for a credit or sponsor and **Footer right** for contact details. Leave optional text blank to omit it. Double-click linked text to update it across sheets. To personalise just one page, choose **Design → Detach selected text from master** first.
+
+For multiple empty frames, number your files 01, 02, 03 and choose **Photos → Fill in filename order…**. This fills unlocked empty frames across pages and preserves existing pictures. One Undo reverses the batch. Use high-resolution originals and run **Check calendar** before printing.
+
 ## Print templates
 
-Choose **New calendar** and select a design from the second row. The dimensions and number of sheets appear below the previews. Enter the organisation or publication name in **Printed heading**. The year follows the calendar dates. Double-click a heading to edit it across linked pages, or use **Design → Detach selected text from master** to change one.
+Choose **New calendar** and select a design from the second row of **Classic & print**. The dimensions and number of sheets appear below the previews. Enter the organisation or publication name in **Heading**. The year follows the calendar dates. Double-click a heading to edit it across linked pages, or use **Design → Detach selected text from master** to change one.
 
 | Layout | Finished size | Sheets | Composition |
 | --- | --- | --- | --- |

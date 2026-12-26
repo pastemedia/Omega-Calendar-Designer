@@ -1,3 +1,4 @@
+#include <QCollator>
 #include "ui/data_coverage.hpp"
 #include <set>
 #include "ui/main_window.hpp"
@@ -6850,6 +6851,67 @@ void MainWindow::replaceImageById(const QString& id) {
     replaceImageSlotFromPath(id, path);
 }
 
+static bool embedPhoto(document::Document& doc, document::DocObject* target, const QString& path) {
+    QFile f(path);
+    if (!f.open(QIODevice::ReadOnly)) return false;
+    QByteArray raw = f.readAll();
+    QImage img;
+    img.loadFromData(raw);
+    if (img.isNull()) {
+        return false;
+    }
+    std::string bytes(raw.constData(), static_cast<size_t>(raw.size()));
+    std::string hash = core::sha256Hex(bytes);
+    std::string ext = QFileInfo(path).suffix().toLower().toStdString();
+    if (ext.empty()) ext = "png";
+    std::string assetKey = "assets/" + hash.substr(0, 16) + "." + ext;
+
+    doc.assets[assetKey] = std::move(bytes);
+    target->assetPath = assetKey;
+    target->name = QFileInfo(path).fileName().toStdString();
+    for (const char* field:{"cropLeft","cropTop","cropRight","cropBottom"}) target->metadata.erase(field);
+    target->imagePixelW = img.width();
+    target->imagePixelH = img.height();
+    return true;
+}
+
+void MainWindow::fillEmptyPhotos() {
+    std::vector<document::DocObject*> frames;
+    for(auto& page:doc_.pages) for(auto& obj:page.objects) {
+        if(obj.kind==document::ObjectKind::Image && !obj.locked && obj.assetPath.empty() &&
+           obj.metadata.count("placeholder") && obj.metadata.at("placeholder")=="1") frames.push_back(&obj);
+    }
+    if(frames.empty())return;
+    auto files=QFileDialog::getOpenFileNames(this,"Fill empty frames in filename order",{},
+        "Photos (*.png *.jpg *.jpeg *.webp *.bmp)");
+    if(files.isEmpty()) return;
+    QCollator order;
+    order.setNumericMode(true);
+    order.setCaseSensitivity(Qt::CaseInsensitive);
+    std::sort(files.begin(),files.end(),[&](const auto& a,const auto& b){
+        return order.compare(QFileInfo(a).fileName(),QFileInfo(b).fileName())<0;
+    });
+    auto before=DocumentLayoutSnapshot::capture(doc_);
+    size_t filled=0;
+    QStringList rejected;
+    int unused=0;
+    for(const auto& path:files) {
+        if(filled==frames.size()) {++unused;continue;}
+        if(embedPhoto(doc_,frames[filled],path)) ++filled;
+        else rejected<<QFileInfo(path).fileName();
+    }
+    if(filled) {
+        doc_.invalidateApproval();
+        pushDocMutation("Fill empty photo frames",std::move(before));
+        refreshPagesList();refreshCanvas();syncPropertiesPanel(scene_->selectedObjectId());
+    }
+    QString result=QString("Filled %1 frames in filename order. %2 still empty.").arg(filled).arg(frames.size()-filled);
+    if(unused)result+=QString(" %1 extra files skipped.").arg(unused);
+    if(!rejected.isEmpty())result+="\nCould not read "+rejected.join(", ");
+    if(unused || !rejected.isEmpty()) QMessageBox::information(this,"Photo import",result);
+    else statusBar()->showMessage(result,5500);
+}
+
 void MainWindow::replaceImageSlotFromPath(const QString& objectId, const QString& path) {
     if (currentPageIndex_ >= doc_.pages.size()) return;
     document::DocObject* target = nullptr;
@@ -6860,28 +6922,11 @@ void MainWindow::replaceImageSlotFromPath(const QString& objectId, const QString
         }
     }
     if (!target || target->locked) return;
-    QFile f(path);
-    if (!f.open(QIODevice::ReadOnly)) return;
-    QByteArray raw = f.readAll();
-    QImage img;
-    img.loadFromData(raw);
-    if (img.isNull()) {
-        QMessageBox::warning(this, "Image Error", "Unsupported or corrupt image file.");
+    auto before = DocumentLayoutSnapshot::capture(doc_);
+    if (!embedPhoto(doc_,target,path)) {
+        QMessageBox::warning(this,"Image error","Cannot open this image. Choose another file.");
         return;
     }
-    std::string bytes(raw.constData(), static_cast<size_t>(raw.size()));
-    std::string hash = core::sha256Hex(bytes);
-    std::string ext = QFileInfo(path).suffix().toLower().toStdString();
-    if (ext.empty()) ext = "png";
-    std::string assetKey = "assets/" + hash.substr(0, 16) + "." + ext;
-
-    auto before = DocumentLayoutSnapshot::capture(doc_);
-    doc_.assets[assetKey] = std::move(bytes);
-    target->assetPath = assetKey;
-    target->name = QFileInfo(path).fileName().toStdString();
-    for (const char* field:{"cropLeft","cropTop","cropRight","cropBottom"}) target->metadata.erase(field);
-    target->imagePixelW = img.width();
-    target->imagePixelH = img.height();
     doc_.invalidateApproval();
     pushDocMutation("Replace Slot Image", before);
     refreshPagesList();
@@ -6892,8 +6937,8 @@ void MainWindow::replaceImageSlotFromPath(const QString& objectId, const QString
             QString("Replaced photo in '%1' with %2 (%3×%4 px)")
                 .arg(QString::fromStdString(target->name.empty() ? target->id : target->name))
                 .arg(QFileInfo(path).fileName())
-                .arg(img.width())
-                .arg(img.height()),
+                .arg(target->imagePixelW)
+                .arg(target->imagePixelH),
             4500);
     }
 }

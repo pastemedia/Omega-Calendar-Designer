@@ -133,6 +133,7 @@ private:
     void openKeyboard();
     void setupStudioActions(QMenu* menu);
     void photoManager();
+    void fillEmptyPhotos();
     void eventList();
     void designLibrary();
     void pageSelectionExport();

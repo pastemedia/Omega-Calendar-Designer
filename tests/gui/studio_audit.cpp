@@ -17,6 +17,7 @@
 #include <QSpinBox>
 #include <QTemporaryDir>
 #include <QTimer>
+#include <QTabWidget>
 #include <QToolButton>
 #include <QWizard>
 #include <iostream>
@@ -161,5 +162,38 @@ int main(int argc,char** argv) {
     for(auto& o:w.document().pages.front().objects)
         if(o.metadata.count("calRole") && o.metadata.at("calRole")=="legendItem")++keys;
     VERIFY(keys==65);
+    VERIFY(w.saveOcal(dir.filePath("poster.ocal")));
+    QTimer::singleShot(0,[&]{
+        auto* wizard=qobject_cast<QWizard*>(QApplication::activeModalWidget());
+        auto* tabs=wizard->findChild<QTabWidget*>("templateCategories");
+        tabs->setCurrentIndex(1);
+        for(auto* b:wizard->findChildren<QToolButton*>())
+            if(b->text().startsWith("Exhibit")) b->click();
+        wizard->next();
+        wizard->findChild<QLineEdit*>("printSubtitle")->setText("Studio");
+        wizard->findChild<QLineEdit*>("printFooter")->setText("Office");
+        wizard->findChild<QLineEdit*>("printContact")->setText("Imphal");
+        choose(path);
+        wizard->findChild<QPushButton*>("headerLogo")->click();
+        wizard->button(QWizard::FinishButton)->click();
+    });
+    VERIFY(run("New calendar…"));
+    VERIFY(w.document().pages.size()==1);
+    auto countImages=[&](bool filled){
+        int n=0;
+        for(auto& o:w.document().pages.front().objects)
+            if(o.kind==document::ObjectKind::Image && o.assetPath.empty()!=filled) ++n;
+        return n;
+    };
+    VERIFY(countImages(false)==5 && countImages(true)==1);
+    QTimer::singleShot(0,[&]{
+        static_cast<QDialog*>(QApplication::activeModalWidget())->done(4);
+        choose(path);
+    });
+    VERIFY(run("Photos · 5 empty"));
+    VERIFY(countImages(false)==4 && countImages(true)==2);
+    VERIFY(w.saveOcal(dir.filePath("exhibit.ocal")));
+    VERIFY(w.loadOcal(dir.filePath("exhibit.ocal")));
+    VERIFY(countImages(false)==4 && countImages(true)==2);
     std::cout<<"Studio audit scenarios passed\n";
 }

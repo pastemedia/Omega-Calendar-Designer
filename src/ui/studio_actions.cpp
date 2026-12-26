@@ -307,6 +307,7 @@ void MainWindow::photoManager() {
     QDialog d(this);d.setWindowTitle("Photos by page");d.resize(650,465);
     auto* layout=new QVBoxLayout(&d);
     layout->addWidget(new QLabel("Select a page to add or replace its photo. Drop files directly on frames in the canvas."));
+    int available=0;
     auto* list=new QListWidget;layout->addWidget(list);
     list->setViewMode(QListWidget::IconMode);
     list->setMovement(QListWidget::Static);
@@ -315,9 +316,12 @@ void MainWindow::photoManager() {
     for(size_t i=0;i<doc_.pages.size();++i){
         const auto& p=doc_.pages[i];
         int count=0;
+        const QIcon thumb(renderPageThumbnail(doc_,i,125,100));
         for(auto& o:p.objects) if(o.kind==ObjectKind::Image) {
-            auto* item=new QListWidgetItem(QIcon(renderPageThumbnail(doc_,i,125,100)),
-                qs(p.name)+"\n"+(emptyFrame(o)?"Needs photo":"Photo "+QString::number(count+1)),list);
+            if(emptyFrame(o) && !o.locked)++available;
+            auto* item=new QListWidgetItem(thumb,
+                qs(p.name)+"\n"+QString::number(count+1)+" · "+(emptyFrame(o)?qs(o.name):"Filled"),list);
+            item->setToolTip(qs(o.name));
             item->setData(Qt::UserRole,int(i));item->setData(Qt::UserRole+1,qs(o.id));
             item->setData(Qt::UserRole+2,emptyFrame(o));
             if(i==currentPageIndex_)list->setCurrentItem(item);
@@ -334,6 +338,7 @@ void MainWindow::photoManager() {
         auto* b=new QPushButton(label);row->addWidget(b);
         connect(b,&QPushButton::clicked,&d,[&d,result]{d.done(result);});
     };
+    if(available>1)button("Fill in filename order…",4);
     button("Fill / replace",1);button("Open page",2);button("Remove empty frame",3);
     auto* skip=new QPushButton("Next empty"); row->addWidget(skip);
     connect(skip,&QPushButton::clicked,&d,[list]{
@@ -344,6 +349,7 @@ void MainWindow::photoManager() {
     });
     connect(list,&QListWidget::itemDoubleClicked,&d,&QDialog::accept);
     int choice=d.exec();
+    if(choice==4){fillEmptyPhotos();return;}
     auto* item=list->currentItem();
     if(!choice || !item)return;
     navigatePage(item->data(Qt::UserRole).toInt()-int(currentPageIndex_));

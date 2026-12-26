@@ -28,7 +28,11 @@ enum class CellLabelPlacement : int {
     RightRotatedCCW = 9   // Right edge, rotated -90 deg (bottom-to-top)
 };
 
-enum class PrintLayout { Standard, Journal, Mount, Lunar, Campus };
+enum class PrintLayout { Standard, Journal, Mount, Lunar, Campus,
+                         Panorama, Triptych, Portrait, Mosaic, Seasons, Horizon, Exhibit, Filmstrip };
+constexpr bool isPhotoLayout(PrintLayout layout) {
+    return layout>=PrintLayout::Panorama && layout<=PrintLayout::Filmstrip;
+}
 
 struct CalendarTableOptions {
     int startMonthIndex = 0; // index into calendar.months
@@ -90,6 +94,9 @@ struct BlankDocumentOptions {
     bool autoInsertTables = true;
     CalendarTableOptions tableOptions;
     PrintLayout printLayout = PrintLayout::Standard;
+    std::string subtitle, footer, contact;
+    std::string logoPath, logoData;
+    int logoWidth=0, logoHeight=0;
 };
 
 class CalendarTableGenerator {
