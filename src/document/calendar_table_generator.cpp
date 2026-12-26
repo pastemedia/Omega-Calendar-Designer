@@ -403,6 +403,88 @@ void applyStyle(DocObject& o, const StyleSnapshot& s) {
     }
 }
 
+// The print collection uses regular artwork and generated table objects so a
+// saved project can still be edited without its template or a network connection.
+struct PressPalette { Color ink, accent, pale; };
+PressPalette pressPalette(PrintLayout layout) {
+    switch (layout) {
+    case PrintLayout::Lunar: return {makeRgb(13,75,58),makeRgb(186,119,39),makeRgb(241,244,222)};
+    case PrintLayout::Campus: return {makeRgb(110,24,49),makeRgb(197,129,45),makeRgb(252,241,225)};
+    case PrintLayout::Mount: return {makeRgb(19,45,86),makeRgb(0,130,146),makeRgb(223,242,245)};
+    default: return {makeRgb(18,56,65),makeRgb(11,128,111),makeRgb(227,243,237)};
+    }
+}
+
+void composePrintPage(Page& page,const BlankDocumentOptions& opts,CalendarTableOptions& table,
+                      const std::string& years) {
+    const auto layout=opts.printLayout;
+    const auto palette=pressPalette(layout);
+    const double w=umToMm(page.boxes.trimBox.w),h=umToMm(page.boxes.trimBox.h);
+    const double x=umToMm(page.boxes.safeUm), y=std::max(13.0,x);
+    const double width=w-2*x;
+    const bool desk=layout==PrintLayout::Campus;
+    const bool slim=layout==PrintLayout::Lunar;
+    const double head=desk?20:slim?39:62;
+    const double gap=desk?3:slim?5:7;
+    const double badge=width*(desk?0.21:0.235);
+    auto rect=[](double left,double top,double rw,double rh){
+        return RectUm{mmToUm(left),mmToUm(top),mmToUm(rw),mmToUm(rh)};
+    };
+    auto add=[&](std::string name,ObjectKind kind,RectUm box,Color color)->DocObject& {
+        DocObject o;
+        o.name=name;
+        o.kind=kind;
+        o.bounds=box;
+        o.fill=color;
+        o.id=page.id+"-press-"+std::to_string(page.objects.size());
+        o.zOrder=kind==ObjectKind::Text?7:5;
+        if(kind==ObjectKind::Image) o.metadata["placeholder"]="1";
+        page.objects.push_back(std::move(o));
+        return page.objects.back();
+    };
+    auto text=[&](std::string name,std::string value,RectUm box,Color color,double pt)->DocObject& {
+        auto& o=add(name,ObjectKind::Text,box,color);
+        o.fontFamily="Noto Sans";
+        o.text=value;
+        o.metadata={{"textAlign","left"},{"textVAlign","middle"},{"textMode","paragraph"},
+                    {"fontBold","1"},{"fontSizePt",fmtDouble(fitCaption(o,pt,7))}};
+        return o;
+    };
+    const Color white=makeRgb(255,255,255);
+    add("Year panel",ObjectKind::Rect,rect(w-x-badge,y,badge,head),palette.ink);
+    add("Masthead rule",ObjectKind::Rect,rect(x,y,width-badge-gap,head*0.055),palette.accent);
+    const double leftWidth=width-badge-2*gap;
+    auto& title=text("Organisation",opts.title,rect(x,y+head*0.12,leftWidth,head*0.83),
+                     palette.ink,head*1.33);
+    title.metadata["masterText"]="1";
+    title.metadata["designSource"]="press-title";
+    auto& year=text("Calendar year",years,rect(w-x-badge+1,y,badge-2,head),white,
+                    std::min(head*1.55,badge/(years.size()>4?2.15:1.02)));
+    year.metadata["textAlign"]="center";
+    year.metadata["autoYear"]=years;
+    double top=y+head+gap;
+    double left=x;
+    if (layout==PrintLayout::Mount) {
+        const double band=h*0.19;
+        const double large=(width-2*gap)*0.50;
+        const double small=(width-2*gap-large)/2;
+        add("Feature photo",ObjectKind::Image,rect(x,top,large,band),palette.pale);
+        for(int i=0;i<2;++i) add("Detail photo "+std::to_string(i+1),ObjectKind::Image,
+            rect(x+large+gap+i*(small+gap),top,small,band),palette.pale);
+        top+=band+gap;
+    } else if(desk) {
+        const double photo=width*0.30;
+        add("Monthly photo",ObjectKind::Image,rect(x,top,photo,h-top-x-gap),palette.pale);
+        left+=photo+gap;
+    }
+    const double bottom=h-x-gap;
+    add("Closing rule",ObjectKind::Rect,rect(x,h-x-gap*0.45,width,gap*0.45),palette.accent);
+    table.bounds=rect(left,top,w-x-left,bottom-top);
+    table.cols=desk||slim?1:3;
+    table.rows=(table.monthCount+table.cols-1)/table.cols;
+    table.printLayout=layout;
+}
+
 std::string roleStyleKey(const DocObject& o) {
     auto it = o.metadata.find("calRole");
     if (it == o.metadata.end()) return "";
@@ -471,13 +553,19 @@ std::vector<DocObject> CalendarTableGenerator::generate(
 
     double gapMm = (mCount > 1) ? std::max(1.5, opts.monthGapMm) : 0.0;
     double slotW = (baseW - gapMm * (cols - 1)) / static_cast<double>(cols);
-    double slotH = (baseH - gapMm * (rows - 1)) / static_cast<double>(rows);
+    const bool directory=opts.printLayout==PrintLayout::Journal && mCount==12 &&
+                         baseW>400 && baseH>500 && !opts.includeLegend;
+    const double keyHeight=directory?baseH*0.18:0.0;
+    std::vector<DocObject> entries;
+    double slotH = (baseH - keyHeight - gapMm * (rows - 1)) / static_cast<double>(rows);
     if (slotW < 10.0 || slotH < 10.0) return out;
 
     const bool isMini = (mCount > 1);
     const Color borderColor = makeRgb(203, 213, 225);  // #CBD5E1 hairline
-    const Color headerBg    = makeRgb(241, 245, 249);  // #F1F5F9 neutral
-    const Color dowBgCol    = makeRgb(248, 250, 252);  // #F8FAFC neutral
+    const auto press=opts.printLayout!=PrintLayout::Standard;
+    const auto palette=pressPalette(opts.printLayout);
+    const Color headerBg    = press?palette.ink:makeRgb(241, 245, 249);  // #F1F5F9 neutral
+    const Color dowBgCol    = press?palette.pale:makeRgb(248, 250, 252);  // #F8FAFC neutral
     const Color textDark    = makeRgb(15, 23, 42);     // #0F172A
     const Color textMid     = makeRgb(30, 41, 59);     // #1E293B
     const Color textMuted   = makeRgb(71, 85, 105);    // #475569
@@ -803,7 +891,7 @@ std::vector<DocObject> CalendarTableGenerator::generate(
 
         // Precompute table-consistent cell margins for large cell-filling dates (single & multi-month)
         const bool thActive = opts.includeThaban && (cellW >= 4.0 && cellH >= 4.0);
-        const bool holActive = (opts.includeHolidays || !opts.events.empty()) && (cellW >= 4.0 && cellH >= 4.0);
+        const bool holActive = !directory && (opts.includeHolidays || !opts.events.empty()) && (cellW >= 4.0 && cellH >= 4.0);
         const CellLabelPlacement thPos = opts.thabanPlacement;
         const CellLabelPlacement holPos = opts.holidayPlacement;
 
@@ -1038,7 +1126,7 @@ std::vector<DocObject> CalendarTableGenerator::generate(
             }
 
             // 4d. Holiday Label inside cell (configurable Top/Bottom/Left/Right/Rotated)
-            if (holActive && !cell.isContext && (isHol || (opts.includeHolidays && opts.captions.count(iso)))) {
+            if ((directory || holActive) && !cell.isContext && (isHol || (opts.includeHolidays && opts.captions.count(iso)))) {
                 std::string hText;
                 std::string hFont = "Noto Sans";
                 if (opts.includeHolidays) for (const auto& he : cell.holidays) {
@@ -1074,6 +1162,12 @@ std::vector<DocObject> CalendarTableGenerator::generate(
                     ht.metadata["isoDate"] = iso;
                     ht.metadata["isHoliday"] = "1";
                     if (opts.events.count(iso)) ht.metadata["personalEvent"] = "1";
+                    if (directory) {
+                        tagCommon(ht,tableId,tableLabel,"holidayText",mIdx);
+                        ht.metadata["textVAlign"]="middle";
+                        entries.push_back(std::move(ht));
+                        continue;
+                    }
                     assignSubLabelPlacement(ht, holPos, 1, true);
                     auto pt = fitCaption(ht,hPt,isMini ? 2.5 : 4.5);
                     bool grew=false;
@@ -1161,13 +1255,71 @@ std::vector<DocObject> CalendarTableGenerator::generate(
         }
     }
 
+    // Keep long names out of the annual grid. These remain native, individually
+    // editable captions with the same ISO dates used by the event editor.
+    if (directory) {
+        const auto top=baseY+baseH-keyHeight+4;
+        DocObject panel;
+        panel.kind=ObjectKind::Rect;
+        panel.id=nextId("directory");
+        panel.name="Holiday directory";
+        panel.bounds={target.x,mmToUm(top),target.w,mmToUm(keyHeight-4)};
+        panel.fill=palette.pale;
+        panel.zOrder=opts.baseZOrder;
+        tagCommon(panel,tableId,tableLabel,"directory",startIdx);
+        out.push_back(std::move(panel));
+        std::sort(entries.begin(),entries.end(),[](const auto& a,const auto& b){
+            return a.metadata.at("isoDate")<b.metadata.at("isoDate");
+        });
+        const int perColumn=std::max(1,(int(entries.size())+3)/4);
+        const double line=std::min(8.0,(keyHeight-12)/perColumn);
+        const double col=baseW/4;
+        for (int n=0;n<int(entries.size());++n) {
+            auto& label=entries[n];
+            const auto iso=label.metadata.at("isoDate");
+            const auto left=baseX+col*(n/perColumn)+3;
+            const auto y=top+4+line*(n%perColumn);
+            DocObject day=label;
+            day.id=nextId("key-date");
+            day.metadata["calRole"]="keyDate";
+            day.metadata.erase("styleId");
+            day.metadata.erase("personalEvent");
+            day.text=localization::formatInt(std::stoi(iso.substr(8,2)),opts.numeralScript)+" "+
+                opts.primaryDict.lookup("month."+std::to_string(std::stoi(iso.substr(5,2)))+".short",
+                                        monthShortEn(std::stoi(iso.substr(5,2))));
+            day.fontFamily=fontForLocale(primary);
+            day.name="Directory date "+iso;
+            day.bounds={mmToUm(left),mmToUm(y),mmToUm(16),mmToUm(line)};
+            day.metadata["textAlign"]="left";
+            day.metadata["fontSizePt"]=fmtDouble(std::min(10.5,line*1.9));
+            day.fill=palette.accent;
+            out.push_back(std::move(day));
+            label.bounds={mmToUm(left+17),mmToUm(y),mmToUm(col-23),mmToUm(line)};
+            label.fill=palette.ink;
+            label.metadata["fontBold"]="0";
+            label.metadata["textAlign"]="left";
+            label.metadata["fontSizePt"]=fmtDouble(fitCaption(label,10.5,3.0));
+            out.push_back(std::move(label));
+        }
+    }
+
     for (auto& o : out) {
+        if (press) {
+            auto& role=o.metadata.at("calRole");
+            if (role=="monthTitle" || role=="subMonth")
+                o.fill=opts.gridMode==TableGridMode::Borderless?palette.ink:makeRgb(255,255,255);
+            if ((role=="dowText" || role=="dateNum") && !o.metadata.count("isSunday") &&
+                !o.metadata.count("isHoliday") && !o.metadata.count("isContext")) o.fill=palette.ink;
+            if (role=="thaban") o.fill=palette.ink;
+            if (role=="tableHeaderBg" || role=="dowBg") o.strokeWidthUm=0;
+        }
         if (o.metadata.count("fontSizePt")) o.metadata["generatedPt"] = o.metadata.at("fontSizePt");
         o.metadata["expectsDates"] = opts.includeDateNumbers ? "1" : "0";
         o.metadata["expectsHolidays"] = opts.includeHolidays || opts.includeLegend ? "1" : "0";
         o.metadata["expectsThaban"] = opts.includeThaban ? "1" : "0";
     }
     if (!out.empty()) {
+        if (press) out.front().metadata["printLayout"]=std::to_string(static_cast<int>(opts.printLayout));
         out.front().metadata["tableCols"] = std::to_string(cols);
         out.front().metadata["tableRows"] = std::to_string(rows);
         out.front().metadata["tableGridMode"] = std::to_string(static_cast<int>(opts.gridMode));
@@ -1283,6 +1435,13 @@ Document CalendarTableGenerator::createBlankDocument(
             double th = std::max(20.0, h - ty - safe);
             to.bounds = {mmToUm(tx), mmToUm(ty), mmToUm(tw), mmToUm(th)};
 
+            if (opts.printLayout!=PrintLayout::Standard) {
+                const auto& m=calendar.months[startIdx];
+                const int end=calendar.months[startIdx+to.monthCount-1].year;
+                auto years=std::to_string(m.year);
+                if (end!=m.year) years+="-"+std::to_string(end);
+                composePrintPage(page,opts,to,years);
+            }
             auto objs = generate(calendar, to);
             for (auto& o : objs) page.objects.push_back(std::move(o));
         }
@@ -1436,6 +1595,12 @@ int CalendarTableGenerator::refreshTablePreserveStyles(
     }
 
     CalendarTableOptions regenOpts = opts;
+    for (const auto& o:page.objects) if (o.metadata.count("printLayout") &&
+        o.metadata.count("tableId") && o.metadata.at("tableId")==tableId) {
+        const int layout=parseMetaIntLocal(o,"printLayout",0);
+        if(layout>0 && layout<=static_cast<int>(PrintLayout::Campus)) regenOpts.printLayout=static_cast<PrintLayout>(layout);
+        break;
+    }
     regenOpts.tableId = tableId;
     regenOpts.bounds = {minX, minY, std::max(mmToUm(10.0), maxX - minX), std::max(mmToUm(10.0), maxY - minY)};
     regenOpts.baseZOrder = minZ;
@@ -1487,7 +1652,10 @@ int CalendarTableGenerator::refreshTablePreserveStyles(
                 months.insert(parseMetaIntLocal(o,"calMonthIndex",-1));
         if (months.empty()) return 0;
         auto affected = [&](const DocObject& o) {
-            if (!matches(o,"tableId",tableId) || !months.count(parseMetaIntLocal(o,"calMonthIndex",-1))) return false;
+            if (!matches(o,"tableId",tableId)) return false;
+            if (regenOpts.printLayout==PrintLayout::Journal &&
+                (matches(o,"calRole","keyDate") || matches(o,"calRole","holidayText"))) return true;
+            if (!months.count(parseMetaIntLocal(o,"calMonthIndex",-1))) return false;
             return (matches(o,"calRole","holidayText") && matches(o,"isoDate",opts.editedEventDate)) ||
                    matches(o,"calRole","legendItem") || matches(o,"calRole","legendTitle");
         };

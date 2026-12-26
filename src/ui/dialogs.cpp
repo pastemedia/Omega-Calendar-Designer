@@ -1742,6 +1742,8 @@ InsertCalendarTableDialog::InsertCalendarTableDialog(
     layoutCombo_->addItem("2 × 2 (Four Months)", "2x2");
     layoutCombo_->addItem("3 × 2 (Half Year)", "3x2");
     layoutCombo_->addItem("4 × 3 (Annual Grid)", "4x3");
+    layoutCombo_->addItem("3 × 4 (Annual portrait)", "3x4");
+    layoutCombo_->addItem("1 × 3 (Slim quarterly)", "1x3");
 
     weekStartCombo_ = new QComboBox(rangeBox);
     weekStartCombo_->addItems({"Sunday", "Monday"});
@@ -1993,6 +1995,8 @@ document::CalendarTableOptions InsertCalendarTableDialog::tableOptions() const {
     else if (lk == "3x1") { o.cols = 3; o.rows = 1; }
     else if (lk == "2x2") { o.cols = 2; o.rows = 2; }
     else if (lk == "3x2") { o.cols = 3; o.rows = 2; }
+    else if (lk == "3x4") { o.cols = 3; o.rows = 4; }
+    else if (lk == "1x3") { o.cols = 1; o.rows = 3; }
     else if (lk == "4x3") { o.cols = 4; o.rows = 3; }
     else                  { o.cols = 1; o.rows = 1; }
     o.gridMode = static_cast<document::TableGridMode>(gridModeCombo_->currentData().toInt());

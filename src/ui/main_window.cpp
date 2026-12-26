@@ -3458,6 +3458,8 @@ void MainWindow::setupDocks() {
     tblLayout_->addItem("2 × 2 (4 months)", "2x2");
     tblLayout_->addItem("3 × 2 (6 months)", "3x2");
     tblLayout_->addItem("4 × 3 (12 months)", "4x3");
+    tblLayout_->addItem("3 × 4 (Annual portrait)", "3x4");
+    tblLayout_->addItem("1 × 3 (Slim quarterly)", "1x3");
     tblGridMode_ = new QComboBox(tblBox);
     tblGridMode_->addItem("Grid Boxes (Hairline)", static_cast<int>(document::TableGridMode::GridBoxes));
     tblGridMode_->addItem("Horizontal Lines", static_cast<int>(document::TableGridMode::HorizontalLines));
@@ -5987,6 +5989,17 @@ void MainWindow::updateCalendar(const QString& actionLabel, bool overrideMonthGr
             if (minMi >= 0 && minMi < static_cast<int>(calendar_.months.size())) {
                 maxMi = std::clamp(maxMi, minMi, static_cast<int>(calendar_.months.size()) - 1);
                 const auto& mFirst = calendar_.months[static_cast<size_t>(minMi)];
+                const auto lastYear=calendar_.months[static_cast<size_t>(maxMi)].year;
+                for(auto& o:page.objects) if (o.metadata.count("autoYear") && !o.locked &&
+                                                o.text==o.metadata.at("autoYear")) {
+                    if ((o.text.size()>4)!=(lastYear!=mFirst.year)) {
+                        auto pt=parseMetaDoubleSafe(o,"fontSizePt",12.0);
+                        o.metadata["fontSizePt"]=std::to_string(pt*(lastYear!=mFirst.year?0.48:1.0/0.48));
+                    }
+                    o.text=std::to_string(mFirst.year);
+                    if(lastYear!=mFirst.year) o.text+="-"+std::to_string(lastYear);
+                    o.metadata["autoYear"]=o.text;
+                }
                 if (minMi == maxMi) {
                     page.name = std::string(kFullMonths[(mFirst.month - 1) % 12]) + " " + std::to_string(mFirst.year);
                 } else {
@@ -8180,6 +8193,8 @@ document::CalendarTableOptions MainWindow::currentTableTabOptions() const {
     else if (lk == "3x1") { o.cols = 3; o.rows = 1; o.monthCount = 3; }
     else if (lk == "2x2") { o.cols = 2; o.rows = 2; o.monthCount = 4; }
     else if (lk == "3x2") { o.cols = 3; o.rows = 2; o.monthCount = 6; }
+    else if (lk == "3x4") { o.cols = 3; o.rows = 4; o.monthCount = 12; }
+    else if (lk == "1x3") { o.cols = 1; o.rows = 3; o.monthCount = 3; }
     else if (lk == "4x3") { o.cols = 4; o.rows = 3; o.monthCount = 12; }
     else                  { o.cols = 1; o.rows = 1; o.monthCount = 1; }
     o.gridMode = tblGridMode_

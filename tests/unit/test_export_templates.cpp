@@ -14,6 +14,7 @@
 #include <cstdint>
 #include <fstream>
 #include <limits>
+#include <set>
 #include <string>
 
 using namespace omega;
@@ -1667,4 +1668,69 @@ OMEGA_TEST(EXP_cmyk_mixed_keyboard_scripts) {
     CHECK(report.embeddedUnicodeFontCount == 3);
     CHECK(pdf.find("/F7 ") != std::string::npos);
     CHECK(pdf.find("OmegaNotoDevanagari") != std::string::npos);
+}
+
+OMEGA_TEST(PRINT_collection_keeps_editable_dates_photos_and_directory) {
+    using namespace document;
+    auto cal=calendar::CalendarService::generate({2027,1,12},{});
+    auto hol=datasets::DatasetService::previewImport(readFixture("resources/datasets/manipur_holiday_list_2027.csv"),
+        {},datasets::DatasetKind::Holiday,2027,"holiday.csv");
+    auto lunar=datasets::DatasetService::previewImport(readFixture("resources/datasets/manipur_thaban_list_2027.csv"),
+        {},datasets::DatasetKind::Thaban,2027,"lunar.csv");
+    calendar::CalendarService::attachDatasets(cal,hol.holidays,"",hol.sha256,lunar.thaban,"",lunar.sha256);
+    struct Sample { PrintLayout layout; double w,h; int pages,photos,cols,rows; };
+    for(auto sample:{Sample{PrintLayout::Journal,492.76,736.6,1,0,3,4},
+                     Sample{PrintLayout::Mount,482.6,736.6,1,3,3,4},
+                     Sample{PrintLayout::Lunar,241.3,495.3,4,0,1,3},
+                     Sample{PrintLayout::Campus,242.57,165.1,12,12,1,1}}) {
+        BlankDocumentOptions opts;
+        opts.printLayout=sample.layout;
+        opts.calendarPages=sample.pages;
+        opts.trimWidthMm=sample.w;
+        opts.trimHeightMm=sample.h;
+        opts.title="Manipur";
+        if (sample.layout==PrintLayout::Campus) opts.safeMarginMm=6;
+        auto doc=CalendarTableGenerator::createBlankDocument(opts,cal);
+        CHECK(int(doc.pages.size())==sample.pages);
+        int photos=0,tables=0;
+        std::map<std::string,int> roles;
+        std::set<std::string> dates;
+        for (auto& page:doc.pages) {
+            std::set<std::string> ids;
+            for(auto& o:page.objects) {
+                CHECK(ids.insert(o.id).second);
+                if(o.kind==ObjectKind::Image && o.metadata.count("placeholder")) ++photos;
+                if(o.metadata.count("tableCols")) {
+                    ++tables;
+                    CHECK(std::stoi(o.metadata.at("tableCols"))==sample.cols);
+                    CHECK(std::stoi(o.metadata.at("tableRows"))==sample.rows);
+                }
+                if(o.metadata.count("calRole")) {
+                    const auto& role=o.metadata.at("calRole");
+                    ++roles[role];
+                    if(role=="dateNum") dates.insert(o.metadata.at("isoDate"));
+                    if(role=="holidayText") CHECK(std::stod(o.metadata.at("fontSizePt"))>=5);
+                }
+            }
+        }
+        CHECK(photos==sample.photos && tables==sample.pages);
+        CHECK(dates.size()==365 && roles["dateNum"]==365 && roles["thaban"]==365);
+        CHECK(roles["holidayText"]==63 && roles["monthTitle"]==12);
+        if(sample.layout!=PrintLayout::Journal) continue;
+        CHECK(roles["keyDate"]==63);
+        auto& page=doc.pages.front();
+        CalendarTableOptions edit;
+        edit.editedEventDate="2027-01-05";
+        edit.events[edit.editedEventDate]="Birthday";
+        std::string table;
+        for (auto& o:page.objects) if(o.metadata.count("tableId"))table=o.metadata.at("tableId");
+        CHECK(CalendarTableGenerator::refreshTablePreserveStyles(page,table,cal,edit)>0);
+        int keys=0,entries=0;
+        for (auto& o:page.objects) if(o.metadata.count("calRole")) {
+            const auto& role=o.metadata.at("calRole");
+            if(role=="keyDate")++keys;
+            if(role=="holidayText")++entries;
+        }
+        CHECK(keys==64 && entries==64);
+    }
 }

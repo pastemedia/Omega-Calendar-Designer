@@ -252,17 +252,36 @@ void MainWindow::welcome() {
 }
 
 void MainWindow::guidedNew() {
-    struct Template { QString name; int w,h; document::ProductType type; };
     using document::ProductType;
-    const Template presets[] = {{"Wall · A4",210,297,ProductType::Wall},{"Photo · A3",297,420,ProductType::Wall},
-        {"Desk · 203 × 152 mm",203,152,ProductType::Desk},{"Year · 457 × 584 mm",457,584,ProductType::Annual}};
+    using document::PrintLayout;
+    struct Template {
+        QString name;
+        double w,h;
+        ProductType type;
+        int sheets;
+        PrintLayout layout;
+        QString hint;
+    };
+    const Template presets[] = {
+        {"Wall · A4",210,297,ProductType::Wall,12,PrintLayout::Standard,"Open space for your own artwork"},
+        {"Photo · A3",297,420,ProductType::Wall,12,PrintLayout::Standard,"One wide photo per month"},
+        {"Desk · 203 × 152 mm",203,152,ProductType::Desk,12,PrintLayout::Standard,"Landscape monthly grid"},
+        {"Year · 457 × 584 mm",457,584,ProductType::Annual,1,PrintLayout::Standard,"Four months across"},
+        {"Journal · Annual",492.76,736.6,ProductType::Annual,1,PrintLayout::Journal,"Three months across with a custom masthead"},
+        {"Gallery · Annual",482.6,736.6,ProductType::Annual,1,PrintLayout::Mount,"One wide and two detail photos above the year"},
+        {"Lunar · Quarterly",241.3,495.3,ProductType::Quarterly,4,PrintLayout::Lunar,"Three months stacked on each slim sheet"},
+        {"Campus · Tabletop",242.57,165.1,ProductType::Desk,12,PrintLayout::Campus,"Photo on the left and dates on the right"}
+    };
     QWizard wiz(this);
     wiz.setWindowTitle("New calendar");
-    wiz.setMinimumSize(550,465);
+    wiz.setMinimumSize(760,528);
     wiz.setStyleSheet("QWizard QPushButton:disabled { color: #9097a3; background: #454950; }");
     wiz.setButtonText(QWizard::FinishButton,"Create calendar");
     auto* first = new QWizardPage;
     first->setTitle("Choose a layout");
+    first->setSubTitle("Start with a blank layout or personalise a print design in the second row.");
+    first->setStyleSheet("QToolButton {background:#30343b;color:white;padding:6px;border:2px solid transparent;}"
+                         "QToolButton:hover {border-color:#90b6ed;} QToolButton:checked {background:#213e64;border-color:#65a6ff;}");
     auto* grid = new QGridLayout(first);
     QButtonGroup choices;
     auto options = [&](int i) {
@@ -270,32 +289,46 @@ void MainWindow::guidedNew() {
         bo.trimWidthMm = presets[i].w;
         bo.trimHeightMm = presets[i].h;
         bo.productType = presets[i].type;
-        bo.calendarPages = i==3 ? 1 : 12;
+        bo.printLayout=presets[i].layout;
+        bo.calendarPages=presets[i].sheets;
+        bo.title="Manipur";
+        if (bo.printLayout==PrintLayout::Campus) bo.safeMarginMm=6;
         bo.tableOptions.monthCount = 12/bo.calendarPages;
         return bo;
     };
     auto sample = calendar::CalendarService::generate({2027,1,12},{});
-    for (int i=0;i<4;++i) {
+    calendar::CalendarService::attachDatasets(sample,holidays_,"","",thaban_,"","");
+    auto* detail=new QLabel;
+    detail->setAlignment(Qt::AlignCenter);
+    for (int i=0;i<int(std::size(presets));++i) {
         auto doc = document::CalendarTableGenerator::createBlankDocument(options(i),sample);
-        auto preview = renderPageThumbnail(doc,0,175,129);
         if (i==1) {
-            QPainter p(&preview);
-            QRect area(48,8,79,37);
-            p.fillRect(area,QColor("#c5e6f4"));
-            p.setBrush(QColor("#ffa743")); p.setPen(Qt::NoPen);
-            p.drawEllipse(area.topRight()+QPoint(-14,11),7,7);
-            p.setBrush(QColor("#277468"));
-            p.drawPolygon(QPolygon{area.bottomLeft(),area.center(),area.bottomRight()});
+            auto& page=doc.pages.front();
+            auto area=page.boxes.safeBox();
+            document::DocObject frame;
+            frame.kind=document::ObjectKind::Image;
+            frame.bounds={area.x,area.y,area.w,page.boxes.trimBox.h*36/100-area.y};
+            frame.metadata["placeholder"]="1";
+            page.objects.push_back(std::move(frame));
         }
+        auto preview=renderPageThumbnail(doc,0,158,138);
         auto* b = new QToolButton;
         b->setIcon(preview);
-        b->setIconSize({175,129});
+        b->setIconSize({158,138});
+        b->setToolTip(presets[i].hint);
         b->setText(presets[i].name);
         b->setToolButtonStyle(Qt::ToolButtonTextUnderIcon);
         b->setCheckable(true);
         choices.addButton(b,i);
-        grid->addWidget(b,i/2,i%2);
+        grid->addWidget(b,i/4,i%4);
+        connect(b,&QToolButton::toggled,first,[&,i](bool checked){
+            if (!checked) return;
+            const auto& t=presets[i];
+            detail->setText(QString("%1 × %2 mm   ·   %3   ·   %4")
+                            .arg(t.w).arg(t.h).arg(t.sheets==1?"1 sheet":QString::number(t.sheets)+" sheets").arg(t.hint));
+        });
     }
+    grid->addWidget(detail,2,0,1,4);
     choices.button(0)->setChecked(true);
     wiz.addPage(first);
     auto* second = new QWizardPage;
@@ -311,6 +344,11 @@ void MainWindow::guidedNew() {
     auto* style=new QComboBox;
     style->addItems({"Classic grid","Open · borderless","Ledger · ruled rows","Holiday key · list below grid","Large print · four quarterly sheets","A1 year poster · 594 × 841 mm with holiday key"});
     form->addRow("Style",style);
+    connect(&choices,&QButtonGroup::idToggled,second,[style](int i,bool checked){
+        if(!checked)return;
+        if(i>=4 && style->currentIndex()>=4) style->setCurrentIndex(0);
+        for(int row=4;row<=5;++row) style->setItemData(row,i>=4?QVariant(0):QVariant(),Qt::UserRole-1);
+    });
     auto* hol = new QCheckBox("Include public holidays");
     auto* lunar = new QCheckBox("Include Thaban (lunar dates)");
     hol->setChecked(true); lunar->setChecked(true);
@@ -324,11 +362,15 @@ void MainWindow::guidedNew() {
     wiz.addPage(second);
     auto refresh = [&]{
         auto a = start->date();
+        const auto& preset=presets[choices.checkedId()];
+        const bool branded=preset.layout!=PrintLayout::Standard;
+        if (auto* label=qobject_cast<QLabel*>(form->labelForField(title)))
+            label->setText(branded?"Printed heading":"Title");
         const auto infoData=coverage(a,12,holidays_,thaban_,hol->isChecked(),lunar->isChecked());
         auto missing=infoData.missing;
         bool ok = missing.empty();
         info->setText(span(a,12) + QString(" · %1 page(s)\n").arg(style->currentIndex()==4?4:style->currentIndex()==5?1:options(choices.checkedId()).calendarPages)
-            + infoData.holidays+"\n"+infoData.lunar+"\n"
+            + (branded?preset.hint+"\n":QString{}) + infoData.holidays+"\n"+infoData.lunar+"\n"
             + (ok ? "Double-click a date to add a birthday or event." :
             "Missing records — " + missing.join(", ") + ". Uncheck missing layers or use Advanced setup to load CSV files."));
         wiz.button(QWizard::FinishButton)->setEnabled(ok);

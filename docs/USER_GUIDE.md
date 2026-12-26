@@ -2,6 +2,19 @@
 
 Omega Calendar Studio is an offline-first desktop studio for designing, localizing, preflighting, imposing, and batch-branding wall and table calendars.
 
+## Print templates
+
+Choose **New calendar** and select a design from the second row. The dimensions and number of sheets appear below the previews. Enter the organisation or publication name in **Printed heading**. The year follows the calendar dates. Double-click a heading to edit it across linked pages, or use **Design → Detach selected text from master** to change one.
+
+| Layout | Finished size | Sheets | Composition |
+| --- | --- | --- | --- |
+| Journal | 492.76 × 736.6 mm | 1 | Three columns and four rows with a dated holiday directory below |
+| Gallery | 482.6 × 736.6 mm | 1 | One panoramic frame and two detail frames above a full year |
+| Lunar | 241.3 × 495.3 mm | 4 | Three bilingual months stacked vertically on each sheet |
+| Campus | 242.57 × 165.1 mm | 12 | Monthly tabletop calendar with a portrait frame on the left |
+
+Use **Photos** to fill the frames or drop images directly on them. Blank frames must be filled or removed before full export. The Journal uses a single directory with Classic grid. Choosing the Holiday key style switches to per-month lists. Use **Check calendar** before printing, especially after adding long names.
+
 ## Type directly on the canvas
 
 Choose **Type** on the Design toolbar or double-click an unlocked text frame. If the whole line is selected, typing replaces it. Click inside it to place the caret. While editing, use the language buttons on the canvas or press **Ctrl+Space** to cycle through them. A small text frame automatically zooms in from Fit Page.

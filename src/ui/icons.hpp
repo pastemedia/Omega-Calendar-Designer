@@ -549,6 +549,22 @@ inline QPixmap renderPageThumbnail(const document::Document& doc, size_t pageInd
                     p.setBrush(QColor("#cbd5e1"));
                     if (hasClip) p.drawPath(makeClip());
                     else p.drawRect(rr);
+                    if (o->metadata.count("placeholder") && !hasClip) {
+                        p.save();
+                        p.setClipRect(rr, Qt::IntersectClip);
+                        p.fillRect(rr,QColor("#cce8ee"));
+                        p.setPen(Qt::NoPen);
+                        const auto radius=std::min(rr.width(),rr.height())*0.13;
+                        p.setBrush(QColor("#eca83c"));
+                        p.drawEllipse(rr.topLeft()+QPointF(rr.width()*0.7,rr.height()*0.3),radius,radius);
+                        p.setBrush(QColor("#5599a4"));
+                        p.drawPolygon(QPolygonF{rr.bottomLeft(),rr.topLeft()+QPointF(rr.width()*0.34,rr.height()*0.29),
+                                                rr.bottomRight()});
+                        p.setBrush(QColor("#135768"));
+                        p.drawPolygon(QPolygonF{rr.bottomLeft(),rr.center(),rr.bottomRight()-QPointF(0,rr.height()*0.38),
+                                                rr.bottomRight()});
+                        p.restore();
+                    }
                 }
                 break;
             }
