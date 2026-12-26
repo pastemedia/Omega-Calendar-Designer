@@ -44,7 +44,7 @@ public:
     static PreflightReport check(
         const document::Document& doc,
         const calendar::CalendarModel& calendar,
-        const PreflightOptions& opts = {}
+        const PreflightOptions& opts = {}, int pageIndex = -1
     );
 };
 

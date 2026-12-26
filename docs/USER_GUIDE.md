@@ -2,6 +2,55 @@
 
 Omega Calendar Studio is an offline-first desktop studio for designing, localizing, preflighting, imposing, and batch-branding wall and table calendars.
 
+## Photo layouts
+
+Choose **New calendar → Photo layouts**. Select a preview to see its print size and sheet count.
+
+| Layout | Sheets | Pictures per sheet |
+| --- | ---: | --- |
+| Panorama | 12 | One wide photo above the month |
+| Triptych | 12 | One large photo and two stacked details |
+| Portrait | 12 | One tall photo on the left |
+| Mosaic | 12 | Four photos on the right |
+| Filmstrip | 12 | Three photos beneath the month |
+| Seasons | 6 | One wide photo over a title band and two months |
+| Horizon | 4 | One panorama above three months |
+| Exhibit | 1 | One main image and four details above the year |
+
+Click **Next** to enter a heading, choose a logo and add a subtitle. Use **Footer left** for a credit or sponsor and **Footer right** for contact details. Leave optional text blank to omit it. Double-click linked text to update it across sheets. To personalise just one page, choose **Design → Detach selected text from master** first.
+
+For multiple empty frames, number your files 01, 02, 03 and choose **Photos → Fill in filename order…**. This fills unlocked empty frames across pages and preserves existing pictures. One Undo reverses the batch. Use high-resolution originals and run **Check calendar** before printing.
+
+## Print templates
+
+Choose **New calendar** and select a design from the second row of **Classic & print**. The dimensions and number of sheets appear below the previews. Enter the organisation or publication name in **Heading**. The year follows the calendar dates. Double-click a heading to edit it across linked pages, or use **Design → Detach selected text from master** to change one.
+
+| Layout | Finished size | Sheets | Composition |
+| --- | --- | --- | --- |
+| Journal | 492.76 × 736.6 mm | 1 | Three columns and four rows with a dated holiday directory below |
+| Gallery | 482.6 × 736.6 mm | 1 | One panoramic frame and two detail frames above a full year |
+| Lunar | 241.3 × 495.3 mm | 4 | Three bilingual months stacked vertically on each sheet |
+| Campus | 242.57 × 165.1 mm | 12 | Monthly tabletop calendar with a portrait frame on the left |
+
+Use **Photos** to fill the frames or drop images directly on them. Blank frames must be filled or removed before full export. The Journal uses a single directory with Classic grid. Choosing the Holiday key style switches to per-month lists. Use **Check calendar** before printing, especially after adding long names.
+
+## Type directly on the canvas
+
+Choose **Type** on the Design toolbar or double-click an unlocked text frame. If the whole line is selected, typing replaces it. Click inside it to place the caret. While editing, use the language buttons on the canvas or press **Ctrl+Space** to cycle through them. A small text frame automatically zooms in from Fit Page.
+
+| Mode | Type on a physical keyboard | Canvas result |
+| --- | --- | --- |
+| ABC | English or your operating system input method | Original text |
+| Meitei Mayek | `meitei mayek` | ꯃꯩꯇꯩ ꯃꯌꯦꯛ |
+| Bengali | `baanglaa 2027` | বাংলা ২০২৭ |
+| Hindi | `namaste hindii 2027` | नमस्ते हिन्दी २०२७ |
+
+The three phonetic modes work offline. Each word changes as you type it. Backspace corrects the last Roman keystroke in the active word. Use **ABC** for native keyboards, English names and text that should stay literal. You can mix scripts on one line. Switching preserves the existing text and the last mode is remembered.
+
+For Bengali and Hindi, use **aa**, **ii**, **uu** for long vowels, **kh** and **sh** for letter combinations, and **a** between consonants to keep the inherent vowel. **T**, **D** and **N** are retroflex sounds. Use **M** for the nasal dot. The input follows spelling rules and does not translate or predict words. Check the spelling of names before printing.
+
+Press **Ctrl+Enter** or **Done** to finish. **Esc** cancels the edit. For individual characters, the optional **Design → Keyboard** command opens a key palette. The keyboard icon in title, holiday and event fields opens the same palette. Date numbers stay protected. Double-click a date to edit its event.
+
 ## 1. Quick Start Workflow
 1. **Create a calendar** with `Ctrl+N`. Pick a wall, desk or poster size, or set a custom size. Choose the number of pages, year and starting month. For a blank layout, clear **Auto-insert editable calendar tables**. Select **Create Document** and save with `Ctrl+S`.
 2. **Import Data**:
@@ -50,3 +99,15 @@ Projects save as atomic `.ocal` ZIP archives containing `document.json`, embedde
 omega-calendar-cli --help
 ```
 Build with CMake (`-DOMEGA_BUILD_GUI=ON -DOMEGA_BUILD_TESTS=ON`) and verify via `ctest --output-on-failure`.
+
+## Workspace and updates
+
+With nothing selected, use **Properties → Quick actions** to add text or photos. Choose **Dates**, **Weekdays**, **Thaban** or **Holidays** to style matching unlocked layers in the first table on the page. For other tables, select a layer in that table and use the selection menu.
+
+The Pages panel lets you jump to a month, move one page at a time or switch to large previews. **Duplicate** opens the copy for editing. Use **Proof** to inspect final artwork at print size.
+
+The Windows wizard offers a destination folder, Start menu folder and optional desktop shortcut. **Help → About Omega Calendar Studio** identifies the installed version, author SB Luwang and publisher Omega Offset Printers.
+
+On startup, Studio checks GitHub Releases at most once per day. The request identifies the app and version. No artwork or calendar data is sent. Clear **Help → Check GitHub daily for updates** to work without automatic checks. **Check for updates** starts a manual check. The app works offline.
+
+On Windows, approve the download of a newer stable installer. Studio checks its size and SHA-256 against GitHub release metadata before asking to start setup. Save your project when prompted. Cancel to keep working. If a verified installer is unavailable, Studio offers the release page. Earlier versions without the updater need a manual installation first.

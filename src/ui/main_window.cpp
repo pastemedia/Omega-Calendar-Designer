@@ -1,4 +1,10 @@
+#include <QCollator>
+#include "ui/data_coverage.hpp"
+#include <set>
 #include "ui/main_window.hpp"
+#include "ui/studio_info.hpp"
+#include "ui/project_files.hpp"
+#include <QSettings>
 
 #include "canvas/canvas_view.hpp"
 #include "canvas/rulers.hpp"
@@ -288,6 +294,12 @@ bool isTextEditingWidget(QWidget* w) {
            qobject_cast<QPlainTextEdit*>(w) != nullptr;
 }
 
+QIcon pageIcon(const QPixmap& preview) {
+    QIcon icon(preview);
+    icon.addPixmap(preview, QIcon::Selected);
+    return icon;
+}
+
 uint64_t computePageThumbSig(const document::Page& page) {
     uint64_t h = 14695981039346656037ULL;
     auto mixByte = [&](uint8_t b) {
@@ -320,6 +332,7 @@ uint64_t computePageThumbSig(const document::Page& page) {
 
     static constexpr const char* kThumbMetaKeys[] = {
         "noFill", "rotationDeg", "shapeVariant", "cornerRadiusMm",
+        "cropLeft", "cropTop", "cropRight", "cropBottom", "fontSizePt", "fontBold",
         "clipShape", "textAlign", "monthsPerPage", "gridCols", "gridRows", "legendStyle"
     };
     for (const auto& o : page.objects) {
@@ -339,11 +352,9 @@ uint64_t computePageThumbSig(const document::Page& page) {
             mixU64(static_cast<uint64_t>(o.strokeWidthUm));
         }
         mixStr(o.assetPath);
-        mixU64(o.text.size());
-        if (!o.text.empty()) {
-            mixByte(static_cast<uint8_t>(o.text.front()));
-            mixByte(static_cast<uint8_t>(o.text.back()));
-        }
+        mixStr(o.text);
+        mixStr(o.fontFamily);
+        mixU64(static_cast<uint64_t>(std::clamp(o.opacity, 0.0, 1.0) * 1000));
         for (const char* mk : kThumbMetaKeys) {
             auto it = o.metadata.find(mk);
             if (it != o.metadata.end()) {
@@ -436,11 +447,11 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
             if (cit != pageThumbCache_.end() && cit.value().first == sig) {
                 pm = cit.value().second;
             } else {
-                pm = renderPageThumbnail(doc_, currentPageIndex_, 64, 48);
+                pm = renderPageThumbnail(doc_, currentPageIndex_, 136, 108);
                 if (pageThumbCache_.size() > 64) pageThumbCache_.clear();
                 pageThumbCache_.insert(key, qMakePair(sig, pm));
             }
-            pagesList_->item(static_cast<int>(currentPageIndex_))->setIcon(QIcon(pm));
+            pagesList_->item(static_cast<int>(currentPageIndex_))->setIcon(pageIcon(pm));
         }
     });
 
@@ -685,7 +696,10 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
                 auto before = DocumentLayoutSnapshot::capture(doc_);
                 for (auto& o : doc_.pages[currentPageIndex_].objects) {
                     if (QString::fromStdString(o.id) == id) {
+                        if (parseMetaStrSafe(o, "calRole") == "dateNum") return;
                         o.text = newText.toStdString();
+                        saveCaption(o);
+                        syncMasterText(o);
                         if (parseMetaStrSafe(o, "textMode", "paragraph") == "point") {
                             expandPointTextBounds(o);
                         }
@@ -792,6 +806,7 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
     setupToolRail();
     setupOptionsBar();
     setupDocks();
+    setupGuidedTools();
     syncCalendarDataTabControls();
     refreshPagesList();
     refreshCanvas();
@@ -801,12 +816,15 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
 
     resetRecovery();
     savedDigest_ = projectDigest();
+    updateCaption();
     qApp->installEventFilter(this);
 }
 
 void MainWindow::setupMenus() {
     auto* fileMenu = menuBar()->addMenu("&File");
-    fileMenu->addAction("New Document…", QKeySequence::New, this, &MainWindow::openNewProjectDialog);
+    fileMenu->addAction("Welcome and recent projects…", this, &MainWindow::welcome);
+    fileMenu->addAction("New calendar…", QKeySequence::New, this, [this] { if (beginner_) guidedNew(); else openNewProjectDialog(); });
+    fileMenu->addAction("Advanced document setup…", this, &MainWindow::openNewProjectDialog);
     fileMenu->addAction("Open .ocal Project…", QKeySequence::Open, this, [this]() { loadOcal(); });
     fileMenu->addAction("Recover autosave…", this, [this] {
         const auto path = QFileDialog::getOpenFileName(this, "Recover an autosaved project",
@@ -814,11 +832,13 @@ void MainWindow::setupMenus() {
         if (!path.isEmpty() && loadOcal(path)) {
             currentFilePath_.clear();
             savedDigest_.clear();
+            updateCaption();
         }
     });
     fileMenu->addAction("Save .ocal", QKeySequence::Save, this, [this]() { saveOcal(currentFilePath_); });
     fileMenu->addAction("Save .ocal As…", QKeySequence::SaveAs, this, [this]() { saveOcal(""); });
     fileMenu->addSeparator();
+    fileMenu->addAction("Export calendar…",this,&MainWindow::simpleExport);
     fileMenu->addAction("Print Proof & 2-Up Preview…", QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_P), this, &MainWindow::openPrintProofDialog);
     fileMenu->addAction("Print Studio / Export CMYK PDF…", QKeySequence(Qt::CTRL | Qt::Key_P), this, &MainWindow::openPrintStudio);
     fileMenu->addSeparator();
@@ -973,6 +993,7 @@ void MainWindow::setupMenus() {
 
     auto* helpMenu = menuBar()->addMenu("&Help");
     helpMenu->addAction("Keyboard Shortcuts…", QKeySequence(Qt::Key_F1), this, &MainWindow::openShortcutsDialog);
+    setupStudioHelp(helpMenu, this);
 }
 
 void MainWindow::setupToolRail() {
@@ -982,7 +1003,7 @@ void MainWindow::setupToolRail() {
     toolsBar_->setMovable(false);
     toolsBar_->setFloatable(false);
     toolsBar_->setOrientation(Qt::Vertical);
-    toolsBar_->setIconSize(QSize(20, 20));
+    toolsBar_->setIconSize(QSize(22, 22));
     toolsBar_->setToolButtonStyle(Qt::ToolButtonTextUnderIcon);
     toolsBar_->setFixedWidth(82);
     addToolBar(Qt::LeftToolBarArea, toolsBar_);
@@ -998,7 +1019,9 @@ void MainWindow::setupToolRail() {
             {canvas::CanvasTool::CalendarGrid, "Calendar"}, {canvas::CanvasTool::Hand, "Pan"},
             {canvas::CanvasTool::Zoom, "Zoom"}
         };
-        auto* a = toolsBar_->addAction(makeIcon(iconName, ic, 20), labels.value(tool));
+        QIcon glyph = makeIcon(iconName, ic, 22);
+        glyph.addPixmap(makeIcon(iconName, Qt::white, 22).pixmap(44, 44), QIcon::Normal, QIcon::On);
+        auto* a = toolsBar_->addAction(glyph, labels.value(tool));
         a->setObjectName(QStringLiteral("tool_") + iconName);
         if (auto* button = toolsBar_->widgetForAction(a)) button->setAccessibleName(a->text());
         a->setToolTip(tip);
@@ -1056,7 +1079,7 @@ void MainWindow::setupOptionsBar() {
     };
 
     // Left cluster: File + Undo/Redo
-    addIconAct("new",  "New Project (Ctrl+N)", [this]() { openNewProjectDialog(); });
+    addIconAct("new",  "New Project (Ctrl+N)", [this]() { if (beginner_) guidedNew(); else openNewProjectDialog(); });
     addIconAct("open", "Open .ocal Project (Ctrl+O)", [this]() { loadOcal(); });
     addIconAct("save", "Save Project (Ctrl+S)", [this]() { saveOcal(currentFilePath_); });
     optionsBar_->addSeparator();
@@ -1088,9 +1111,7 @@ void MainWindow::setupOptionsBar() {
     {
         QHBoxLayout* l = nullptr;
         auto* p0 = makeCtxPage(l);
-        auto* tag = new QLabel("Page:", p0);
-        tag->setObjectName("sectionHdr");
-        l->addWidget(tag);
+
         ctxGuideToggle_ = new QToolButton(p0);
         ctxGuideToggle_->setObjectName("ctxToggle");
         ctxGuideToggle_->setText("Guides");
@@ -1122,29 +1143,22 @@ void MainWindow::setupOptionsBar() {
         l->addSpacing(8);
         auto* insTblBtn = new QToolButton(p0);
         insTblBtn->setIcon(makeIcon("grid", ic, 15));
-        insTblBtn->setText("+ Insert Table…");
+        insTblBtn->setText("Add calendar…");
         insTblBtn->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
         insTblBtn->setToolTip("Insert editable calendar data table (G)");
         connect(insTblBtn, &QToolButton::clicked, this, [this]() { openInsertCalendarTableDialog(); });
-        auto* holBtn = new QToolButton(p0);
-        holBtn->setIcon(makeIcon("holidays", ic, 15));
-        holBtn->setText("Holidays");
-        holBtn->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
-        connect(holBtn, &QToolButton::clicked, this, [this]() { openDatasetManager(datasets::DatasetKind::Holiday); });
-        auto* thBtn = new QToolButton(p0);
-        thBtn->setIcon(makeIcon("thaban", ic, 15));
-        thBtn->setText("Thaban");
-        thBtn->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
-        connect(thBtn, &QToolButton::clicked, this, [this]() { openDatasetManager(datasets::DatasetKind::Thaban); });
-        auto* batBtn = new QToolButton(p0);
-        batBtn->setIcon(makeIcon("batch", ic, 15));
-        batBtn->setText("Batch");
-        batBtn->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
-        connect(batBtn, &QToolButton::clicked, this, &MainWindow::openBatchDialog);
+        auto* data = new QToolButton(p0);
+        data->setText("Data");
+        data->setToolTip("Holidays, Thaban, languages and batch printing");
+        data->setPopupMode(QToolButton::InstantPopup);
+        auto* actions = new QMenu(data);
+        actions->addAction(makeIcon("holidays", ic, 16), "Holidays…", this, [this] { openDatasetManager(datasets::DatasetKind::Holiday); });
+        actions->addAction(makeIcon("thaban", ic, 16), "Thaban…", this, [this] { openDatasetManager(datasets::DatasetKind::Thaban); });
+        actions->addAction("Language and numerals…", this, &MainWindow::openLanguageDialog);
+        actions->addAction(makeIcon("batch", ic, 16), "Batch printing…", this, &MainWindow::openBatchDialog);
+        data->setMenu(actions);
         l->addWidget(insTblBtn);
-        l->addWidget(holBtn);
-        l->addWidget(thBtn);
-        l->addWidget(batBtn);
+        l->addWidget(data);
         l->addStretch(1);
     }
 
@@ -1912,9 +1926,9 @@ void MainWindow::setupDocks() {
     };
 
     // Card 0: Empty / Page Overview
-    emptyPropsCard_ = new QGroupBox("PAGE OVERVIEW", propsBody);
+    emptyPropsCard_ = new QGroupBox("QUICK ACTIONS", propsBody);
     auto* epLay = new QVBoxLayout(emptyPropsCard_);
-    epLay->setSpacing(6);
+    epLay->setSpacing(4);
     emptyPageInfo_ = new QLabel(emptyPropsCard_);
     emptyPageInfo_->setWordWrap(true);
     emptyPageInfo_->setObjectName("pageDetails");
@@ -1959,7 +1973,28 @@ void MainWindow::setupDocks() {
     epLay->insertLayout(1, actions);
     auto* hint = new QLabel("Drop a photo on the page or double-click text to edit it.", emptyPropsCard_);
     hint->setWordWrap(true);
-    epLay->insertWidget(2, hint);
+
+    auto* pick = new QLabel("Select calendar layers to edit", emptyPropsCard_);
+    epLay->addWidget(pick);
+    auto* quick = new QGridLayout;
+    quick->setSpacing(4);
+    auto shortcut = [&](int index, const QString& label, const QString& mode, const QString& icon) {
+        auto* button = new QPushButton(makeIcon(icon, ic, 16), label, emptyPropsCard_);
+        button->setObjectName("secondaryBtn");
+        button->setProperty("quickSelect", mode);
+        button->setToolTip("Select matching layers in the first calendar table on this page");
+        connect(button, &QPushButton::clicked, this, [this, mode] {
+            selectTool(canvas::CanvasTool::Select);
+            selectTableSubset(mode);
+        });
+        quick->addWidget(button, index / 2, index % 2);
+    };
+    shortcut(0, "Dates", "dateNum", "grid");
+    shortcut(1, "Weekdays", "dowText", "text");
+    shortcut(2, "Thaban", "thaban", "thaban");
+    shortcut(3, "Holidays", "holidayText", "holidays");
+    epLay->addLayout(quick);
+    epLay->addWidget(hint);
     connect(title, &QPushButton::clicked, this, [this] {
         if (currentPageIndex_ >= doc_.pages.size()) return;
         const auto trim = doc_.pages[currentPageIndex_].boxes.trimBox;
@@ -1978,7 +2013,7 @@ void MainWindow::setupDocks() {
     epLay->addWidget(emptyBleedChk_);
     auto* tplBtn = new QPushButton("New calendar…", emptyPropsCard_);
     tplBtn->setObjectName("secondaryBtn");
-    connect(tplBtn, &QPushButton::clicked, this, &MainWindow::openNewProjectDialog);
+    connect(tplBtn, &QPushButton::clicked, this, [this] { if (beginner_) guidedNew(); else openNewProjectDialog(); });
     auto* thBtn = new QPushButton("Open Calendar Data →", emptyPropsCard_);
     thBtn->setObjectName("secondaryBtn");
     connect(thBtn, &QPushButton::clicked, this, &MainWindow::openCalendarTab);
@@ -2101,7 +2136,7 @@ void MainWindow::setupDocks() {
     tForm->setSpacing(5);
 
     propText_ = new QPlainTextEdit(textPropsCard_);
-    propText_->setPlaceholderText("Enter text… (supports English, Meitei Mayek, Bengali)");
+    propText_->setPlaceholderText("Type or paste text · Ctrl+Alt+K for keyboard");
     propText_->setFixedHeight(44);
     propText_->setTabChangesFocus(true);
 
@@ -3270,9 +3305,10 @@ void MainWindow::setupDocks() {
         calStartMonth_->addItem(QLocale().monthName(month), month);
     calCount_ = new QSpinBox(srcBox); calCount_->setRange(1, 240); calCount_->setValue(12);
     calCount_->setKeyboardTracking(false);
-    calCount_->setToolTip("Months of date data available to tables. Existing pages are kept.");
+    calCount_->setToolTip("Printed months. Preview the new dates and number of sheets before applying.");
     calWeekStart_ = new QComboBox(srcBox); calWeekStart_->addItems({"Sunday", "Monday"});
     calNumeral_ = new QComboBox(srcBox);
+    calNumeral_->setObjectName("calendarDigits");
     calNumeral_->addItems({"Latin (0-9)", "Meitei Mayek", "Bengali", "Devanagari"});
     calThabanScript_ = new QComboBox(srcBox);
     calThabanScript_->addItems({"Meitei Mayek (ꯄꯣꯏꯅꯨ)", "Bengali (পোইনু)", "English (Poinu)"});
@@ -3341,7 +3377,7 @@ void MainWindow::setupDocks() {
     });
     connect(calCount_, QOverload<int>::of(&QSpinBox::valueChanged), this, [this](int) {
         if (updatingProps_) return;
-        applyCalendarDataTabToAllPages("Change Month Count", false);
+        adjustLayout(calCount_->value());
     });
     connect(calWeekStart_, QOverload<int>::of(&QComboBox::currentIndexChanged), this, [this](int) {
         if (updatingProps_) return;
@@ -3416,13 +3452,15 @@ void MainWindow::setupDocks() {
     tbForm->setSpacing(4);
     tblLayout_ = new QComboBox(tblBox);
     tblLayout_->setObjectName("monthLayout");
-    tblLayout_->setToolTip("Months per table. Keeps existing pages and assigns months in sequence.");
+    tblLayout_->setToolTip("Choose whether to keep your dates or your sheets.");
     tblLayout_->addItem("1 × 1 (1 month)", "1x1");
     tblLayout_->addItem("2 × 1 (2 months)", "2x1");
     tblLayout_->addItem("3 × 1 (3 months)", "3x1");
     tblLayout_->addItem("2 × 2 (4 months)", "2x2");
     tblLayout_->addItem("3 × 2 (6 months)", "3x2");
     tblLayout_->addItem("4 × 3 (12 months)", "4x3");
+    tblLayout_->addItem("3 × 4 (Annual portrait)", "3x4");
+    tblLayout_->addItem("1 × 3 (Slim quarterly)", "1x3");
     tblGridMode_ = new QComboBox(tblBox);
     tblGridMode_->addItem("Grid Boxes (Hairline)", static_cast<int>(document::TableGridMode::GridBoxes));
     tblGridMode_->addItem("Horizontal Lines", static_cast<int>(document::TableGridMode::HorizontalLines));
@@ -3474,7 +3512,7 @@ void MainWindow::setupDocks() {
 
     connect(tblLayout_, QOverload<int>::of(&QComboBox::currentIndexChanged), this, [this](int) {
         if (updatingProps_) return;
-        applyCalendarDataTabToAllPages("Change Calendar Layout", true);
+        adjustLayout();
     });
     connect(tblGridMode_, QOverload<int>::of(&QComboBox::currentIndexChanged), this, [this](int) {
         if (updatingProps_) return;
@@ -3794,10 +3832,13 @@ void MainWindow::setupDocks() {
     pagesList_->setWrapping(false);
     pagesList_->setMovement(QListView::Static);
     pagesList_->setResizeMode(QListView::Adjust);
-    pagesList_->setIconSize(QSize(64, 48));
-    pagesList_->setGridSize(QSize(80, 68));
+    pagesList_->setObjectName("studioPages");
+    pagesList_->setStyleSheet("QListWidget#studioPages::item {padding: 1px; margin: 1px; border-radius: 5px;}"
+                              "QListWidget#studioPages::item:selected {background: #2357bc; color: white; border: 1px solid #6ea6ff;}");
+    pagesList_->setIconSize(QSize(76, 56));
+    pagesList_->setGridSize(QSize(84, 78));
     pagesList_->setSpacing(3);
-    pagesList_->setFixedHeight(86);
+    pagesList_->setFixedHeight(98);
     pagesList_->setHorizontalScrollMode(QAbstractItemView::ScrollPerPixel);
     pagesList_->setAccessibleName("Calendar pages");
     connect(pagesList_, &QListWidget::currentRowChanged, this, [this](int row) {
@@ -3810,9 +3851,47 @@ void MainWindow::setupDocks() {
             updateStatusBar();
         }
     });
+    auto* controls = new QVBoxLayout;
+    controls->setSpacing(4);
+    pageJump_ = new QComboBox(pContainer);
+    pageJump_->setObjectName("jumpToPage");
+    pageJump_->setAccessibleName("Go to page");
+    pageJump_->setToolTip("Go directly to a page");
+    pageJump_->setFixedWidth(128);
+    controls->addWidget(pageJump_);
+    connect(pageJump_, &QComboBox::activated, this, [this](int row) {
+        navigatePage(row - static_cast<int>(currentPageIndex_));
+    });
+    auto* navigation = new QHBoxLayout;
+    navigation->setSpacing(3);
+    auto pageButton = [&](QString icon, QString label) {
+        auto* button = new QToolButton(pContainer);
+        button->setObjectName(icon);
+        button->setIcon(makeIcon(icon, ic, 18));
+        button->setFixedSize(39, 28);
+        button->setToolTip(label);
+        button->setAccessibleName(label);
+        navigation->addWidget(button);
+        return button;
+    };
+    previousPage_ = pageButton("previous", "Previous page (Page Up)");
+    nextPage_ = pageButton("next", "Next page (Page Down)");
+    auto* expand = pageButton("expandPages", "Large page previews");
+    expand->setCheckable(true);
+    connect(previousPage_, &QToolButton::clicked, this, [this] { navigatePage(-1); });
+    connect(nextPage_, &QToolButton::clicked, this, [this] { navigatePage(1); });
+    connect(expand, &QToolButton::toggled, this, [this](bool large) {
+        pagesList_->setIconSize(large ? QSize(136, 108) : QSize(76, 56));
+        pagesList_->setGridSize(large ? QSize(144, 132) : QSize(84, 78));
+        pagesList_->setFixedHeight(large ? 152 : 98);
+        pagesList_->doItemsLayout();
+        if (pagesList_->currentItem()) pagesList_->scrollToItem(pagesList_->currentItem());
+    });
+    controls->addLayout(navigation);
+    pagesLay->addLayout(controls);
     pagesLay->addWidget(pagesList_, 1);
 
-    auto* dupBtn = new QPushButton("+ Page", pContainer);
+    auto* dupBtn = new QPushButton("Copy month", pContainer);
     dupBtn->setIcon(makeIcon("duplicate", ic, 14));
     dupBtn->setObjectName("secondaryBtn");
     dupBtn->setToolTip("Duplicate current page");
@@ -3823,8 +3902,11 @@ void MainWindow::setupDocks() {
         copy.id += "-copy-" + std::to_string(doc_.pages.size() + 1);
         copy.name += " Copy";
         doc_.pages.insert(doc_.pages.begin() + static_cast<ptrdiff_t>(currentPageIndex_ + 1), copy);
+        doc_.invalidateApproval();
         pushDocMutation("Duplicate Page", before);
+        statusBar()->showMessage("Copied the dates too. Use Apply design to reuse only artwork.",8000);
         refreshPagesList();
+        navigatePage(1);
     });
     pagesLay->addWidget(dupBtn);
     pagesDock_->setWidget(pContainer);
@@ -4980,8 +5062,8 @@ void MainWindow::syncPropertiesPanel(const QString& /*objectId*/) {
     bool hasObj = (obj != nullptr);
     emptyPropsCard_->setVisible(!hasObj);
     transformCard_->setVisible(hasObj);
-    selDupBtn_->setEnabled(hasObj);
-    selDelBtn_->setEnabled(hasObj);
+    selDupBtn_->setVisible(hasObj);
+    selDelBtn_->setVisible(hasObj);
 
     bool allText = hasObj;
     bool allShapes = hasObj;
@@ -5001,7 +5083,12 @@ void MainWindow::syncPropertiesPanel(const QString& /*objectId*/) {
 
     textPropsCard_->setVisible(isText);
     if (propTextContentLbl_) propTextContentLbl_->setVisible(isText && selCount == 1);
-    if (propText_) propText_->setVisible(isText && selCount == 1);
+    if (propText_) {
+        const bool date = obj && parseMetaStrSafe(*obj, "calRole") == "dateNum";
+        propText_->setReadOnly(date);
+        propText_->setToolTip(date ? "Date numbers are protected. Double-click a date to add an event." : "Edit the selected text");
+        propText_->setVisible(isText && selCount == 1);
+    }
     imagePropsCard_->setVisible(isImg);
     shapePropsCard_->setVisible(isRect || isEll);
     calObjPropsCard_->setVisible(isCal);
@@ -5011,14 +5098,11 @@ void MainWindow::syncPropertiesPanel(const QString& /*objectId*/) {
         selIconLabel_->setPixmap(makeIcon("new", QColor("#9ca3af"), 16).pixmap(16, 16));
         if (currentPageIndex_ < doc_.pages.size()) {
             const auto& p = doc_.pages[currentPageIndex_];
-            emptyPageInfo_->setText(
-                QString("%1\n%2 × %3 mm  (Bleed %4 mm)\nPage %5 of %6")
-                    .arg(QString::fromStdString(p.name))
-                    .arg(document::umToMm(p.boxes.trimBox.w), 0, 'f', 1)
-                    .arg(document::umToMm(p.boxes.trimBox.h), 0, 'f', 1)
-                    .arg(document::umToMm(p.boxes.bleedUm), 0, 'f', 1)
-                    .arg(currentPageIndex_ + 1)
-                    .arg(doc_.pages.size()));
+            selLabel_->setText(QString("%1   ·   Page %2 of %3").arg(QString::fromStdString(p.name).toHtmlEscaped())
+                                   .arg(currentPageIndex_ + 1).arg(doc_.pages.size()));
+            emptyPageInfo_->setText(QString("%1 × %2 mm   ·   %3 mm bleed")
+                .arg(document::umToMm(p.boxes.trimBox.w)).arg(document::umToMm(p.boxes.trimBox.h))
+                .arg(document::umToMm(p.boxes.bleedUm)));
         }
         if (emptyRulersChk_) emptyRulersChk_->setChecked(showRulers_);
         if (emptyGuidesChk_) emptyGuidesChk_->setChecked(guideColumns_ > 0 || showCenterGuides_);
@@ -5236,7 +5320,10 @@ void MainWindow::commitPropertyText() {
     std::string next = propText_->toPlainText().toStdString();
     if (next == obj->text) return;
     auto before = DocumentLayoutSnapshot::capture(doc_);
+    if (parseMetaStrSafe(*obj, "calRole") == "dateNum") return;
     obj->text = next;
+    saveCaption(*obj);
+    syncMasterText(*obj);
     doc_.invalidateApproval();
     pushDocMutation("Edit Text", before);
     refreshCanvas();
@@ -5244,6 +5331,11 @@ void MainWindow::commitPropertyText() {
 
 void MainWindow::refreshCanvas() {
     if (!scene_ || currentPageIndex_ >= doc_.pages.size()) return;
+    if (pageJump_) {
+        pageJump_->setCurrentIndex(static_cast<int>(currentPageIndex_));
+        previousPage_->setEnabled(currentPageIndex_ > 0);
+        nextPage_->setEnabled(currentPageIndex_ + 1 < doc_.pages.size());
+    }
     const calendar::MonthGrid* month = nullptr;
     const auto& page = doc_.pages[currentPageIndex_];
     for (const auto& m : calendar_.months) {
@@ -5290,16 +5382,22 @@ void MainWindow::refreshCanvas() {
         if (cit != pageThumbCache_.end() && cit.value().first == sig) {
             pm = cit.value().second;
         } else {
-            pm = renderPageThumbnail(doc_, currentPageIndex_, 64, 48);
+            pm = renderPageThumbnail(doc_, currentPageIndex_, 136, 108);
             if (pageThumbCache_.size() > 64) pageThumbCache_.clear();
             pageThumbCache_.insert(key, qMakePair(sig, pm));
         }
-        pagesList_->item(static_cast<int>(currentPageIndex_))->setIcon(QIcon(pm));
+        pagesList_->item(static_cast<int>(currentPageIndex_))->setIcon(pageIcon(pm));
     }
 }
 
 void MainWindow::refreshPagesList() {
     if (!pagesList_) return;
+    updatePhotos();
+    if (currentPageIndex_ >= doc_.pages.size()) currentPageIndex_ = doc_.pages.empty() ? 0 : doc_.pages.size() - 1;
+    pageJump_->clear();
+    for (size_t i = 0; i < doc_.pages.size(); ++i)
+        pageJump_->addItem(QString::number(i + 1) + "   " + QString::fromStdString(doc_.pages[i].name));
+    pageJump_->setCurrentIndex(static_cast<int>(currentPageIndex_));
     auto cachedThumb = [this](size_t idx) -> QPixmap {
         const auto& p = doc_.pages[idx];
         QString key = QString::fromStdString(p.id);
@@ -5308,7 +5406,7 @@ void MainWindow::refreshPagesList() {
         if (cit != pageThumbCache_.end() && cit.value().first == sig) {
             return cit.value().second;
         }
-        QPixmap pm = renderPageThumbnail(doc_, idx, 64, 48);
+        QPixmap pm = renderPageThumbnail(doc_, idx, 136, 108);
         if (pageThumbCache_.size() > 64) pageThumbCache_.clear();
         pageThumbCache_.insert(key, qMakePair(sig, pm));
         return pm;
@@ -5329,7 +5427,7 @@ void MainWindow::refreshPagesList() {
         QSignalBlocker block(pagesList_);
         pagesList_->setCurrentRow(static_cast<int>(currentPageIndex_));
         for (int i = 0; i < pagesList_->count(); ++i) {
-            pagesList_->item(i)->setIcon(QIcon(cachedThumb(static_cast<size_t>(i))));
+            pagesList_->item(i)->setIcon(pageIcon(cachedThumb(static_cast<size_t>(i))));
         }
         return;
     }
@@ -5341,7 +5439,7 @@ void MainWindow::refreshPagesList() {
         if (p.role == "month" && QRegularExpression("^[A-Za-z]+ [0-9]{4}$").match(label).hasMatch())
             label = label.left(3) + " " + label.right(4);
         else label = pagesList_->fontMetrics().elidedText(label, Qt::ElideRight, 64);
-        auto* item = new QListWidgetItem(QIcon(cachedThumb(i)), label);
+        auto* item = new QListWidgetItem(pageIcon(cachedThumb(i)), label);
         item->setData(Qt::UserRole, QString::fromStdString(p.id));
         item->setToolTip(QString::fromStdString(p.name));
         item->setTextAlignment(Qt::AlignHCenter | Qt::AlignBottom);
@@ -5494,6 +5592,8 @@ void MainWindow::setPanelsHidden(bool hidden) {
     panelsHidden_ = hidden;
     if (toolsBar_) toolsBar_->setVisible(!hidden);
     if (optionsBar_) optionsBar_->setVisible(!hidden);
+    if (guideBar_) guideBar_->setVisible(!hidden);
+    if(floatingTools_ && hidden) floatingTools_->hide();
     if (rightDock_) rightDock_->setVisible(!hidden);
     if (pagesDock_) pagesDock_->setVisible(!hidden);
     fitPage();
@@ -5510,7 +5610,7 @@ void MainWindow::syncCalendarDataTabControls() {
     bool foundThabanObj = false;
     bool foundMonthTitle = false, foundSubMonth = false, foundWeekday = false;
     bool foundDateNum = false, foundCellBoxes = false, foundLegend = false;
-    bool foundHolObj = false, foundIsoObj = false, foundAdjObj = false;
+    bool foundIsoObj = false, foundAdjObj = false;
     bool foundAnyTable = false;
     localization::LocaleId detectedThabanLoc = thabanScript_;
 
@@ -5553,7 +5653,6 @@ void MainWindow::syncCalendarDataTabControls() {
                 if (parseMetaStrSafe(o, "isContext") == "1") foundAdjObj = true;
             } else if (role == "cellBg") foundCellBoxes = true;
             else if (role == "legendTitle" || role == "legendItem") foundLegend = true;
-            else if (role == "holidayText") foundHolObj = true;
             else if (role == "isoWeek" || role == "isoWeekHeader") foundIsoObj = true;
             else if (role == "thaban") {
                 if (!foundThabanObj && !o.text.empty()) {
@@ -5601,7 +5700,7 @@ void MainWindow::syncCalendarDataTabControls() {
 
     if (foundAnyTable) {
         if (calIso_) calIso_->setChecked(foundIsoObj);
-        if (calShowHol_) calShowHol_->setChecked(foundHolObj || showHolidays_);
+        if (calShowHol_) calShowHol_->setChecked(showHolidays_);
         if (calShowThaban_) calShowThaban_->setChecked(foundThabanObj || showThaban_);
         if (calShowAdjacent_) calShowAdjacent_->setChecked(foundAdjObj);
 
@@ -5651,9 +5750,12 @@ void MainWindow::syncCalendarDataTabControls() {
         if (calShowThaban_) calShowThaban_->setChecked(showThaban_);
         if (calShowAdjacent_) calShowAdjacent_->setChecked(showAdjacentDates_);
     }
-    if (calHolCountLbl_) calHolCountLbl_->setText(QString("Loaded: %1 holidays").arg(holidays_.size()));
-    if (calThabanCountLbl_) calThabanCountLbl_->setText(QString("Loaded: %1 thaban entries").arg(thaban_.size()));
-
+    const auto& r = calendar_.range;
+    const auto info = coverage(QDate(r.startYear,r.startMonth,1),r.monthCount,holidays_,thaban_,showHolidays_,showThaban_);
+    calHolCountLbl_->setText(info.holidays);
+    calThabanCountLbl_->setWordWrap(true);
+    calThabanCountLbl_->setText(info.lunar+"\n"+info.missing.join(" · "));
+    calThabanCountLbl_->setStyleSheet(info.missing.empty() ? "" : "color:#fbbf24;");
     updatingProps_ = prevUpdating;
 }
 
@@ -5706,7 +5808,8 @@ void MainWindow::applyCalendarDataTabToAllPages(const QString& actionLabel, bool
 }
 
 void MainWindow::updateCalendar(const QString& actionLabel, bool overrideMonthGrid, bool contentOnly,
-                                std::function<void()> prepare) {
+                                std::function<void()> prepare, const std::string& eventDate) {
+    if (propTextTimer_->isActive()) commitPropertyText();
     if (scene_) scene_->commitActiveInlineTextEdit();
     auto before = captureCalendarState();
     if (prepare) prepare();
@@ -5741,6 +5844,9 @@ void MainWindow::updateCalendar(const QString& actionLabel, bool overrideMonthGr
     }
 
     auto baseOpts = currentTableTabOptions();
+    baseOpts.editedEventDate = eventDate;
+    baseOpts.retainDateFrames = actionLabel.startsWith("Import ") || actionLabel=="Toggle Holidays" || actionLabel=="Toggle Thaban Labels" ||
+        actionLabel=="Toggle Holiday List" || actionLabel=="Edit event";
     baseOpts.overrideTableLayout = !contentOnly;
     baseOpts.preserveGeometry = contentOnly;
     baseOpts.overrideMonthGrid = overrideMonthGrid;
@@ -5758,8 +5864,15 @@ void MainWindow::updateCalendar(const QString& actionLabel, bool overrideMonthGr
     const int yr = calYear_ ? calYear_->value() : 2027;
     const int sm = calStartMonth_ ? calStartMonth_->currentData().toInt() : 1;
     const int uiCount = calCount_ ? calCount_->value() : 12;
-    const int monthsNeeded = std::max({12, uiCount, maxExistingMonthIdx + 1,
-                                       static_cast<int>(doc_.pages.size()) * std::max(1, baseOpts.monthCount)});
+    int tableCount = 0;
+    for (const auto& page : doc_.pages) {
+        std::set<std::string> ids;
+        for (const auto& o : page.objects) if (o.metadata.count("tableId")) ids.insert(o.metadata.at("tableId"));
+        tableCount += static_cast<int>(ids.size());
+    }
+    const int monthsNeeded = reflow_ ? calendar_.range.monthCount :
+        std::max({uiCount, maxExistingMonthIdx + 1, overrideMonthGrid ? tableCount * baseOpts.monthCount : 1});
+    { QSignalBlocker guard(calCount_); calCount_->setValue(monthsNeeded); }
 
     calendar_ = calendar::CalendarService::generate({yr, sm, monthsNeeded}, rules);
     calendar::CalendarService::attachDatasets(calendar_, holidays_, "", doc_.holidayDatasetHash,
@@ -5805,8 +5918,14 @@ void MainWindow::updateCalendar(const QString& actionLabel, bool overrideMonthGr
         }
     }
 
-    // Update any legacy v1 CalendarGrid objects if present
-    document::LayoutService::regenerate(doc_, calendar_);
+    baseOpts.events=recurringEvents();
+    bool legacy=false;
+    for (auto& page:doc_.pages) {
+        for (const auto& o:page.objects) if (o.kind==document::ObjectKind::CalendarGrid) legacy=true;
+        if (std::any_of(page.objects.begin(),page.objects.end(),[](const auto& o){return o.metadata.count("tableId");}))
+            std::erase_if(page.objects,[](const auto& o){return o.kind==document::ObjectKind::DateCell;});
+    }
+    if (legacy) document::LayoutService::regenerate(doc_, calendar_);
 
     static constexpr const char* kFullMonths[12] = {
         "January", "February", "March", "April", "May", "June",
@@ -5871,6 +5990,17 @@ void MainWindow::updateCalendar(const QString& actionLabel, bool overrideMonthGr
             if (minMi >= 0 && minMi < static_cast<int>(calendar_.months.size())) {
                 maxMi = std::clamp(maxMi, minMi, static_cast<int>(calendar_.months.size()) - 1);
                 const auto& mFirst = calendar_.months[static_cast<size_t>(minMi)];
+                const auto lastYear=calendar_.months[static_cast<size_t>(maxMi)].year;
+                for(auto& o:page.objects) if (o.metadata.count("autoYear") && !o.locked &&
+                                                o.text==o.metadata.at("autoYear")) {
+                    if ((o.text.size()>4)!=(lastYear!=mFirst.year)) {
+                        auto pt=parseMetaDoubleSafe(o,"fontSizePt",12.0);
+                        o.metadata["fontSizePt"]=std::to_string(pt*(lastYear!=mFirst.year?0.48:1.0/0.48));
+                    }
+                    o.text=std::to_string(mFirst.year);
+                    if(lastYear!=mFirst.year) o.text+="-"+std::to_string(lastYear);
+                    o.metadata["autoYear"]=o.text;
+                }
                 if (minMi == maxMi) {
                     page.name = std::string(kFullMonths[(mFirst.month - 1) % 12]) + " " + std::to_string(mFirst.year);
                 } else {
@@ -5886,9 +6016,12 @@ void MainWindow::updateCalendar(const QString& actionLabel, bool overrideMonthGr
         convertStandaloneThabanOnPage(mp);
     }
 
+    if(protectDates_) for(auto& page:doc_.pages) for(auto& o:page.objects)
+        if(o.metadata.count("tableId") && !o.locked){o.locked=true;o.metadata["studioLock"]="1";}
     doc_.invalidateApproval();
     captureSettings();
     pushDocMutation(actionLabel, std::move(before));
+    syncCalendarDataTabControls();
     refreshPagesList();
     refreshCanvas();
     syncPropertiesPanel(scene_ ? scene_->selectedObjectId() : "");
@@ -5908,6 +6041,7 @@ void MainWindow::regenerateCalendarFromInspector() {
 }
 
 void MainWindow::pushDocMutation(const QString& label, DocumentLayoutSnapshot beforeState) {
+    setWindowModified(true);
     auto after = beforeState.restoreCalendar ? captureCalendarState() : DocumentLayoutSnapshot::capture(doc_);
     undoStack_.push(new MutateDocumentCommand(
         label, &doc_,
@@ -5915,6 +6049,7 @@ void MainWindow::pushDocMutation(const QString& label, DocumentLayoutSnapshot be
         std::move(after),
         [this]() {
             syncCalendarDataTabControls();
+            updateCaption();
             refreshPagesList();
             refreshCanvas();
             syncPropertiesPanel(scene_ ? scene_->selectedObjectId() : "");
@@ -5923,7 +6058,7 @@ void MainWindow::pushDocMutation(const QString& label, DocumentLayoutSnapshot be
     ));
 }
 
-void MainWindow::insertObject(document::ObjectKind kind, int64_t xUm, int64_t yUm, int64_t wUm, int64_t hUm) {
+void MainWindow::insertObject(document::ObjectKind kind, int64_t xUm, int64_t yUm, int64_t wUm, int64_t hUm, const QString& initial) {
     if (currentPageIndex_ >= doc_.pages.size()) return;
     auto before = DocumentLayoutSnapshot::capture(doc_);
     document::DocObject o;
@@ -5934,7 +6069,7 @@ void MainWindow::insertObject(document::ObjectKind kind, int64_t xUm, int64_t yU
     o.zOrder = 20;
     o.fill = {document::ColorSpace::RGB, 0, 0, 0, 0, "", 37, 99, 235, 1.0};
     if (kind == document::ObjectKind::Text) {
-        o.text = "Type here";
+        o.text = initial.isNull() ? "Type here" : initial.toStdString();
         o.fontFamily = defaultTextFont_.toStdString();
         o.metadata["fontSizePt"] = std::to_string(defaultTextSizePt_);
         o.metadata["fontBold"] = defaultTextBold_ ? "1" : "0";
@@ -5951,9 +6086,10 @@ void MainWindow::insertObject(document::ObjectKind kind, int64_t xUm, int64_t yU
     refreshCanvas();
     selectObjectById(QString::fromStdString(newId));
     selectTool(canvas::CanvasTool::Select);
-    if (kind == document::ObjectKind::Text && scene_) {
+    if (kind == document::ObjectKind::Text && scene_ && initial.isNull()) {
+        view_->setFocus();
         scene_->beginInlineTextEdit(QString::fromStdString(newId));
-        statusBar()->showMessage("Type to replace the selection   ·   Ctrl+Enter to finish   ·   Esc to cancel");
+        statusBar()->showMessage("Choose a language on the canvas   ·   Ctrl+Space to switch   ·   Ctrl+Enter to finish");
     }
 }
 
@@ -5961,6 +6097,12 @@ void MainWindow::insertImageFromDisk(int64_t xUm, int64_t yUm, int64_t wUm, int6
     if (currentPageIndex_ >= doc_.pages.size()) return;
     QString path = QFileDialog::getOpenFileName(this, "Insert Image", "", "Images (*.png *.jpg *.jpeg *.webp *.bmp *.svg)");
     if (path.isEmpty()) return;
+    for (auto& o : doc_.pages[currentPageIndex_].objects) {
+        if (o.kind == document::ObjectKind::Image && !o.locked && o.assetPath.empty() && o.metadata.count("placeholder")) {
+            replaceImageSlotFromPath(QString::fromStdString(o.id),path);
+            return;
+        }
+    }
     insertImagePath(path, xUm, yUm, wUm, hUm);
 }
 
@@ -6538,6 +6680,7 @@ void MainWindow::navigatePage(int delta) {
     if (pagesList_) {
         pagesList_->blockSignals(true);
         pagesList_->setCurrentRow(next);
+        pagesList_->scrollToItem(pagesList_->currentItem());
         pagesList_->blockSignals(false);
     }
     refreshCanvas();
@@ -6708,6 +6851,67 @@ void MainWindow::replaceImageById(const QString& id) {
     replaceImageSlotFromPath(id, path);
 }
 
+static bool embedPhoto(document::Document& doc, document::DocObject* target, const QString& path) {
+    QFile f(path);
+    if (!f.open(QIODevice::ReadOnly)) return false;
+    QByteArray raw = f.readAll();
+    QImage img;
+    img.loadFromData(raw);
+    if (img.isNull()) {
+        return false;
+    }
+    std::string bytes(raw.constData(), static_cast<size_t>(raw.size()));
+    std::string hash = core::sha256Hex(bytes);
+    std::string ext = QFileInfo(path).suffix().toLower().toStdString();
+    if (ext.empty()) ext = "png";
+    std::string assetKey = "assets/" + hash.substr(0, 16) + "." + ext;
+
+    doc.assets[assetKey] = std::move(bytes);
+    target->assetPath = assetKey;
+    target->name = QFileInfo(path).fileName().toStdString();
+    for (const char* field:{"cropLeft","cropTop","cropRight","cropBottom"}) target->metadata.erase(field);
+    target->imagePixelW = img.width();
+    target->imagePixelH = img.height();
+    return true;
+}
+
+void MainWindow::fillEmptyPhotos() {
+    std::vector<document::DocObject*> frames;
+    for(auto& page:doc_.pages) for(auto& obj:page.objects) {
+        if(obj.kind==document::ObjectKind::Image && !obj.locked && obj.assetPath.empty() &&
+           obj.metadata.count("placeholder") && obj.metadata.at("placeholder")=="1") frames.push_back(&obj);
+    }
+    if(frames.empty())return;
+    auto files=QFileDialog::getOpenFileNames(this,"Fill empty frames in filename order",{},
+        "Photos (*.png *.jpg *.jpeg *.webp *.bmp)");
+    if(files.isEmpty()) return;
+    QCollator order;
+    order.setNumericMode(true);
+    order.setCaseSensitivity(Qt::CaseInsensitive);
+    std::sort(files.begin(),files.end(),[&](const auto& a,const auto& b){
+        return order.compare(QFileInfo(a).fileName(),QFileInfo(b).fileName())<0;
+    });
+    auto before=DocumentLayoutSnapshot::capture(doc_);
+    size_t filled=0;
+    QStringList rejected;
+    int unused=0;
+    for(const auto& path:files) {
+        if(filled==frames.size()) {++unused;continue;}
+        if(embedPhoto(doc_,frames[filled],path)) ++filled;
+        else rejected<<QFileInfo(path).fileName();
+    }
+    if(filled) {
+        doc_.invalidateApproval();
+        pushDocMutation("Fill empty photo frames",std::move(before));
+        refreshPagesList();refreshCanvas();syncPropertiesPanel(scene_->selectedObjectId());
+    }
+    QString result=QString("Filled %1 frames in filename order. %2 still empty.").arg(filled).arg(frames.size()-filled);
+    if(unused)result+=QString(" %1 extra files skipped.").arg(unused);
+    if(!rejected.isEmpty())result+="\nCould not read "+rejected.join(", ");
+    if(unused || !rejected.isEmpty()) QMessageBox::information(this,"Photo import",result);
+    else statusBar()->showMessage(result,5500);
+}
+
 void MainWindow::replaceImageSlotFromPath(const QString& objectId, const QString& path) {
     if (currentPageIndex_ >= doc_.pages.size()) return;
     document::DocObject* target = nullptr;
@@ -6717,29 +6921,15 @@ void MainWindow::replaceImageSlotFromPath(const QString& objectId, const QString
             break;
         }
     }
-    if (!target) return;
-    QFile f(path);
-    if (!f.open(QIODevice::ReadOnly)) return;
-    QByteArray raw = f.readAll();
-    QImage img;
-    img.loadFromData(raw);
-    if (img.isNull()) {
-        QMessageBox::warning(this, "Image Error", "Unsupported or corrupt image file.");
+    if (!target || target->locked) return;
+    auto before = DocumentLayoutSnapshot::capture(doc_);
+    if (!embedPhoto(doc_,target,path)) {
+        QMessageBox::warning(this,"Image error","Cannot open this image. Choose another file.");
         return;
     }
-    std::string bytes(raw.constData(), static_cast<size_t>(raw.size()));
-    std::string hash = core::sha256Hex(bytes);
-    std::string ext = QFileInfo(path).suffix().toLower().toStdString();
-    if (ext.empty()) ext = "png";
-    std::string assetKey = "assets/" + hash.substr(0, 16) + "." + ext;
-
-    auto before = DocumentLayoutSnapshot::capture(doc_);
-    doc_.assets[assetKey] = std::move(bytes);
-    target->assetPath = assetKey;
-    target->imagePixelW = img.width();
-    target->imagePixelH = img.height();
     doc_.invalidateApproval();
     pushDocMutation("Replace Slot Image", before);
+    refreshPagesList();
     refreshCanvas();
     syncPropertiesPanel(objectId);
     if (statusBar()) {
@@ -6747,8 +6937,8 @@ void MainWindow::replaceImageSlotFromPath(const QString& objectId, const QString
             QString("Replaced photo in '%1' with %2 (%3×%4 px)")
                 .arg(QString::fromStdString(target->name.empty() ? target->id : target->name))
                 .arg(QFileInfo(path).fileName())
-                .arg(img.width())
-                .arg(img.height()),
+                .arg(target->imagePixelW)
+                .arg(target->imagePixelH),
             4500);
     }
 }
@@ -6895,10 +7085,8 @@ void MainWindow::reorderSelected(bool toFront) {
 
 void MainWindow::openNewProjectDialog() {
     NewProjectDialog dlg(this, holidays_.size(), thaban_.size());
+    dlg.setRecords(holidays_,thaban_);
     if (dlg.exec() != QDialog::Accepted || !confirmReplacement()) return;
-    currentFilePath_.clear();
-    resetRecovery();
-    savedDigest_.clear();
 
     if (dlg.hasCustomHolidayCsv()) {
         holidays_ = dlg.customHolidayReport().holidays;
@@ -6916,6 +7104,14 @@ void MainWindow::openNewProjectDialog() {
     rules.firstWeekday = dlg.weekStart();
     rules.fixedSixRows = dlg.fixedSixRows();
     rules.compactFiveRowWrap = dlg.compactFiveRowWrap();
+    createProject(bo, rules, dlg.startYear(), dlg.startMonth(), false);
+}
+
+void MainWindow::createProject(document::BlankDocumentOptions bo, calendar::WeekRules rules, int year, int month, bool photo) {
+    protectDates_=false;
+    currentFilePath_.clear();
+    savedDigest_.clear();
+    resetRecovery();
     compactFiveRowWrap_ = rules.compactFiveRowWrap;
     bilingualWeekdays_ = bo.tableOptions.includeBilingualWeekdays;
     showHolidays_ = bo.tableOptions.includeHolidays;
@@ -6928,7 +7124,7 @@ void MainWindow::openNewProjectDialog() {
 
     int totalMonths = std::max(12, bo.calendarPages * std::max(1, bo.tableOptions.monthCount));
     calendar_ = calendar::CalendarService::generate(
-        {dlg.startYear(), dlg.startMonth(), totalMonths}, rules);
+        {year, month, totalMonths}, rules);
     std::string savedHolCsv = doc_.holidayCsv;
     std::string savedHolHash = doc_.holidayDatasetHash;
     std::string savedThCsv = doc_.thabanCsv;
@@ -6941,8 +7137,21 @@ void MainWindow::openNewProjectDialog() {
     doc_.holidayDatasetHash = std::move(savedHolHash);
     doc_.thabanCsv = std::move(savedThCsv);
     doc_.thabanDatasetHash = std::move(savedThHash);
-
+    if (photo) for (auto& page : doc_.pages) {
+        if (page.role != "month") continue;
+        auto area = page.boxes.safeBox();
+        document::DocObject frame;
+        frame.kind = document::ObjectKind::Image;
+        frame.id = page.id + "-photo";
+        frame.name = "Drop a photo here or double-click";
+        frame.metadata["placeholder"] = "1";
+        frame.bounds = {area.x, area.y, area.w, page.boxes.trimBox.h * 36 / 100 - area.y};
+        frame.zOrder = 5;
+        page.objects.push_back(std::move(frame));
+    }
+    captureSettings();
     currentPageIndex_ = 0;
+    pageThumbCache_.clear();
     undoStack_.clear();
     if (scene_) {
         scene_->clearSelectionAndModes();
@@ -6954,6 +7163,7 @@ void MainWindow::openNewProjectDialog() {
     syncPropertiesPanel("");
     view_->fitPage();
     updateStatusBar();
+    updateCaption();
 }
 
 void MainWindow::openDatasetManager(datasets::DatasetKind kind) {
@@ -7002,6 +7212,7 @@ void MainWindow::openPrintStudio() {
     opts.secondaryWeekdayLocale = secondaryWeekdayLocale_;
     PrintStudioDialog dlg(&doc_, &calendar_, currentPageIndex_, opts, this);
     dlg.exec();
+    if (!dlg.issueLocation.isEmpty()) jumpToIssue(dlg.issueLocation,dlg.issueCode,dlg.fixIssue);
     updateStatusBar();
 }
 
@@ -7098,7 +7309,7 @@ bool MainWindow::saveOcal(const QString& path) {
     QString target = path;
     if (target.isEmpty()) {
         target = QFileDialog::getSaveFileName(this, "Save Omega Calendar Project",
-                                              QString::fromStdString(doc_.documentId) + ".ocal",
+                                              projectName(doc_) + ".ocal",
                                               "Omega Calendar (*.ocal)");
     }
     if (target.isEmpty()) return false;
@@ -7110,7 +7321,9 @@ bool MainWindow::saveOcal(const QString& path) {
         return false;
     }
     currentFilePath_ = target;
+    rememberProject();
     savedDigest_ = digest;
+    updateCaption();
     QFile::remove(recoveryPath_);
     statusBar()->showMessage("Saved: " + target, 5000);
     return true;
@@ -7200,8 +7413,10 @@ bool MainWindow::loadOcal(const QString& path) {
     calendar_ = std::move(model);
     doc_ = std::move(loaded);
     currentFilePath_ = target;
+    rememberProject();
     resetRecovery();
     currentPageIndex_ = 0;
+    pageThumbCache_.clear();
     undoStack_.clear();
     if (scene_) {
         scene_->clearSelectionAndModes();
@@ -7214,6 +7429,7 @@ bool MainWindow::loadOcal(const QString& path) {
     view_->fitPage();
     updateStatusBar();
     savedDigest_ = projectDigest();
+    updateCaption();
     return true;
 }
 
@@ -8022,6 +8238,8 @@ document::CalendarTableOptions MainWindow::currentTableTabOptions() const {
     else if (lk == "3x1") { o.cols = 3; o.rows = 1; o.monthCount = 3; }
     else if (lk == "2x2") { o.cols = 2; o.rows = 2; o.monthCount = 4; }
     else if (lk == "3x2") { o.cols = 3; o.rows = 2; o.monthCount = 6; }
+    else if (lk == "3x4") { o.cols = 3; o.rows = 4; o.monthCount = 12; }
+    else if (lk == "1x3") { o.cols = 1; o.rows = 3; o.monthCount = 3; }
     else if (lk == "4x3") { o.cols = 4; o.rows = 3; o.monthCount = 12; }
     else                  { o.cols = 1; o.rows = 1; o.monthCount = 1; }
     o.gridMode = tblGridMode_
@@ -8050,6 +8268,20 @@ document::CalendarTableOptions MainWindow::currentTableTabOptions() const {
     o.thabanScript = thabanScript_;
     o.secondaryWeekdayLocale = secondaryWeekdayLocale_;
     o.primaryDict = dict_;
+    const auto& settings=doc_.calendarSettings;
+    if (settings.contains("holidayLocale")) o.holidayLocale=settings.at("holidayLocale").asStringOr();
+    if (settings.contains("weekdayLocale")) {
+        auto locale=settings.at("weekdayLocale").asStringOr();
+        if (!locale.empty()) {
+            QFile file(":/dictionaries/"+QString::fromStdString(locale)+".json");
+            std::string error;
+            if (file.open(QIODevice::ReadOnly)) o.weekdayDict.loadFromJsonString(file.readAll().toStdString(),error);
+        }
+    }
+    for (const auto& [date, metadata] : doc_.dateStyleOverrides) {
+        if (metadata.count("caption")) o.captions[date] = metadata.at("caption");
+    }
+    o.events=recurringEvents();
     o.startMonthIndex = std::clamp(static_cast<int>(currentPageIndex_), 0,
                                    std::max(0, static_cast<int>(calendar_.months.size()) - 1));
     return o;
@@ -8072,6 +8304,7 @@ void MainWindow::openInsertCalendarTableDialog(int64_t xUm, int64_t yUm, int64_t
     int defMonth = offset % 12 + 1;
     int defYear = calendar_.range.startYear + offset / 12;
     InsertCalendarTableDialog dlg(defYear, defMonth, 1, this, holidays_.size(), thaban_.size());
+    dlg.setRecords(holidays_,thaban_);
     if (dlg.exec() != QDialog::Accepted) return;
     selectTool(canvas::CanvasTool::Select);
 
@@ -8707,6 +8940,10 @@ void MainWindow::openPreflightAuditDialog() {
         okItem->setForeground(0, QColor("#10B981"));
         okItem->setText(3, "No production, font, contrast, ink, or overflow issues detected.");
     }
+    connect(tree,&QTreeWidget::itemDoubleClicked,&dlg,[this,&dlg](QTreeWidgetItem* item,int) {
+        dlg.accept();
+        jumpToIssue(item->text(2),item->text(1),false);
+    });
     lay->addWidget(tree, 1);
 
     auto* closeBtn = new QPushButton("Close", &dlg);

@@ -17,6 +17,7 @@ struct DocumentLayoutSnapshot {
     std::vector<document::Page> pages;
     std::vector<document::NamedTextStyle> textStyles;
     std::map<std::string, std::map<std::string, std::string>> dateStyleOverrides;
+    core::JsonValue calendarSettings;
     document::ApprovalRecord approval;
     // Only calendar actions need to restore the editor's generation inputs.
     std::function<void()> restoreCalendar{};
@@ -31,6 +32,7 @@ struct DocumentLayoutSnapshot {
             doc.pages,
             doc.textStyles,
             doc.dateStyleOverrides,
+            doc.calendarSettings,
             doc.approval
         };
     }
@@ -44,6 +46,7 @@ struct DocumentLayoutSnapshot {
         doc.pages = pages;
         doc.textStyles = textStyles;
         doc.dateStyleOverrides = dateStyleOverrides;
+        doc.calendarSettings=calendarSettings;
         doc.approval = approval;
         if (restoreCalendar) restoreCalendar();
     }

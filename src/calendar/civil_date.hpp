@@ -1,4 +1,5 @@
 #pragma once
+#include <set>
 
 #include <cstdint>
 #include <optional>
@@ -99,6 +100,7 @@ struct CalendarModel {
     std::string thabanDatasetId;
     std::string thabanDatasetHash;
     std::vector<MonthGrid> months;
+    std::set<int> holidayYears;
 };
 
 // Pure Gregorian date helpers (supported range 1900..2199 by default).

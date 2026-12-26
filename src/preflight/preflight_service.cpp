@@ -5,6 +5,8 @@
 #include <algorithm>
 #include <cmath>
 #include <set>
+#include <sstream>
+#include "localization/locale.hpp"
 
 namespace omega::preflight {
 
@@ -26,13 +28,24 @@ int PreflightReport::warningCount() const {
 PreflightReport PreflightService::check(
     const document::Document& doc,
     const calendar::CalendarModel& calendar,
-    const PreflightOptions& opts
+    const PreflightOptions& opts, int pageIndex
 ) {
     PreflightReport report;
+    if(pageIndex < -1 || pageIndex >= int(doc.pages.size())) {
+        report.findings.push_back({FindingSeverity::Error,"INVALID_PAGE","Document","No such page.","Choose an existing page."});
+        return report;
+    }
+    std::set<int> selectedMonths;
+    if(pageIndex>=0) for(const auto& o:doc.pages[pageIndex].objects) {
+        if(o.metadata.count("calMonthIndex")) {
+            try{selectedMonths.insert(std::stoi(o.metadata.at("calMonthIndex")));}catch(...){}
+        }
+    }
 
     // 1. Calendar date audit: every primary date appears once and has correct weekday
     std::set<std::string> seenPrimary;
     for (const auto& month : calendar.months) {
+        if(pageIndex>=0 && !selectedMonths.count(int(&month-calendar.months.data())))continue;
         int expectedDim = calendar::daysInMonth(month.year, month.month);
         int actualPrimaryCount = 0;
         for (const auto& cell : month.cells) {
@@ -66,8 +79,156 @@ PreflightReport PreflightService::check(
         }
     }
 
+    // Inspect printed labels independently of the source model. Repeated months on
+    // separate sheets are valid, so compare each table with its own month.
+    auto holidayYears = calendar.holidayYears;
+    for (const auto& month : calendar.months)
+        for (const auto& cell : month.cells)
+            if (!cell.holidays.empty()) holidayYears.insert(cell.date.year);
+    const auto& settings = doc.calendarSettings;
+    auto enabled = [&](const std::string& key) {
+        return settings.contains(key) && settings.at(key).asBool();
+    };
+    const int script = settings.contains("numerals") ? int(settings.at("numerals").asInt()) : -1;
+    std::set<int> absentYears, printedMonths;
+    auto intersects = [](const document::RectUm& a,const document::RectUm& b,double fraction) {
+        const auto w=std::min(a.x+a.w,b.x+b.w)-std::max(a.x,b.x);
+        const auto h=std::min(a.y+a.h,b.y+b.h)-std::max(a.y,b.y);
+        return w>0 && h>0 && double(w)*h >= fraction*std::min(double(a.w)*a.h,double(b.w)*b.h);
+    };
+    for (const auto& page : doc.pages) {
+        if(pageIndex>=0 && &page!=&doc.pages[pageIndex])continue;
+        using Object = document::DocObject;
+        std::map<std::pair<std::string,std::string>,document::RectUm> cells;
+        std::vector<const Object*> headings, dates;
+        bool smallText=false;
+        for (const auto& o:page.objects) {
+            const auto& m=o.metadata;
+            if (!m.count("calRole")) {
+                if (o.visible && o.opacity>0 && !o.text.empty() && o.kind==document::ObjectKind::Text) {
+                    for (auto* prev:headings) if (intersects(o.bounds,prev->bounds,0.90)) {
+                        bool linked=m.count("designSource") || prev->metadata.count("designSource");
+                        report.findings.push_back({linked ? FindingSeverity::Error : FindingSeverity::Warning,
+                            "TEXT_COLLISION",page.id+"/"+o.id,"Overlapping headings: "+prev->text+" / "+o.text,
+                            "Move one heading or remove the extra copy."});
+                        break;
+                    }
+                    headings.push_back(&o);
+                }
+                continue;
+            }
+            const auto& role=m.at("calRole");
+            if (role=="cellBg" && m.count("tableId") && m.count("isoDate") && o.bounds.h>1000)
+                cells[{m.at("tableId"),m.at("isoDate")}]=o.bounds;
+            if (!smallText && (role=="thaban" || role=="holidayText") && m.count("fontSizePt")) {
+                try { smallText=std::stod(m.at("fontSizePt")) < 5.0; } catch (...) {}
+                if (smallText) report.findings.push_back({FindingSeverity::Warning,"SMALL_LABEL",page.id+"/"+o.id,
+                    "Labels below 5 pt may be difficult to read.", "Proof at actual size or use a larger layout."});
+            }
+        }
+        struct PrintedMonth {
+            bool dates = false;
+            bool holidays = false;
+            bool lunar = false;
+            std::map<std::string, int> seen;
+            std::set<std::string> lunarLabels;
+        };
+        std::map<std::pair<std::string, int>, PrintedMonth> groups;
+        for (const auto& o : page.objects) {
+            auto get = [&](const char* key) -> std::string {
+                auto i = o.metadata.find(key);
+                return i == o.metadata.end() ? "" : i->second;
+            };
+            auto table = get("tableId"), role = get("calRole");
+            if (table.empty() || get("calMonthIndex").empty()) continue;
+            int index = -1;
+            try { index = std::stoi(get("calMonthIndex")); } catch (...) {}
+            const auto where = page.id + "/" + o.id;
+            if (index < 0 || size_t(index) >= calendar.months.size()) {
+                report.findings.push_back({FindingSeverity::Error, "MONTH_RANGE", where,
+                    "Table refers to a month outside the project.", "Refresh calendar data."});
+                continue;
+            }
+            auto& group = groups[{table, index}];
+            group.dates |= role == "dateNum" || get("expectsDates") == "1";
+            group.holidays |= get("expectsHolidays") == "1" ||
+                              (get("expectsHolidays").empty() && enabled("showHolidays"));
+            group.lunar |= get("expectsThaban") == "1" ||
+                           (get("expectsThaban").empty() && enabled("showThaban"));
+            auto iso = get("isoDate");
+            if (role == "thaban" && o.visible && o.opacity > 0 && !o.text.empty()) group.lunarLabels.insert(iso);
+            if (role != "dateNum" || get("isContext") == "1") continue;
+            const auto& month = calendar.months[index];
+            bool correct = false;
+            for (const auto& cell : month.cells) {
+                if (cell.isContext || cell.date.toIsoString() != iso) continue;
+                for (int i = 0; i < 4; ++i) {
+                    if (script >= 0 && i != script) continue;
+                    if (o.text == localization::formatInt(cell.date.day, static_cast<localization::NumeralScript>(i)))
+                        correct = true;
+                }
+                break;
+            }
+            document::RectUm cell;
+            auto frame=cells.find({table,iso});
+            if (frame!=cells.end()) cell=frame->second;
+            else if (!get("dayCell").empty()) {
+                std::istringstream data(get("dayCell"));
+                data >> cell.x >> cell.y >> cell.w >> cell.h;
+            }
+            const auto& b=o.bounds;
+            bool misplaced=cell.isValid() && (b.x+b.w/2 < cell.x || b.x+b.w/2 > cell.x+cell.w ||
+                                               b.y+b.h/2 < cell.y || b.y+b.h/2 > cell.y+cell.h);
+            bool collision=std::any_of(dates.begin(),dates.end(),[&](const auto* prev){
+                return intersects(prev->bounds,b,0.50);
+            });
+            dates.push_back(&o);
+            if (misplaced || collision || !page.boxes.trimBox.contains(b))
+                report.findings.push_back({FindingSeverity::Error,"DATE_POSITION",where,
+                    "Date outside its cell, clipped or overlapping: "+iso, "Restore the date or reposition it in its cell."});
+            if (++group.seen[iso] != 1 || !correct || !o.visible || o.opacity <= 0 || !o.bounds.isValid())
+                report.findings.push_back({FindingSeverity::Error, "PRINTED_DATE", where,
+                    "Wrong, repeated or hidden date for " + iso, "Restore generated dates."});
+        }
+        for (const auto& [key, group] : groups) {
+            const auto& month = calendar.months[key.second];
+            if (group.dates && !printedMonths.insert(key.second).second)
+                report.findings.push_back({FindingSeverity::Warning,"REPEATED_MONTH",page.id,
+                    "Month printed more than once: "+std::to_string(month.year)+"-"+std::to_string(month.month),
+                    "Check the page order and remove unintentional duplicates."});
+            int missing = 0;
+            std::string first;
+            for (const auto& cell : month.cells) {
+                if (cell.isContext) continue;
+                const auto iso = cell.date.toIsoString();
+                if (group.dates && !group.seen.count(iso))
+                    report.findings.push_back({FindingSeverity::Error, "PRINTED_DATE", page.id,
+                        "Missing date " + iso, "Restore generated dates."});
+                if (group.lunar && (cell.thaban.empty() || !group.lunarLabels.count(iso))) {
+                    if (!missing) first = iso;
+                    ++missing;
+                }
+            }
+            if (missing)
+                report.findings.push_back({FindingSeverity::Error, "THABAN_GAP", page.id,
+                    std::to_string(missing) + " missing Thaban labels from " + first,
+                    "Load matching data or turn off Thaban for this project."});
+            if (group.holidays && !holidayYears.count(month.year) && absentYears.insert(month.year).second)
+                report.findings.push_back({FindingSeverity::Error, "HOLIDAY_GAP", page.id,
+                    "No holiday records for " + std::to_string(month.year),
+                    "Load matching holidays or turn off holiday labels."});
+        }
+    }
+
+    if (pageIndex<0 && !printedMonths.empty() && printedMonths.size()!=calendar.months.size() && settings.contains("count"))
+        report.findings.push_back({FindingSeverity::Warning,"PRINTED_RANGE","Calendar",
+            std::to_string(printedMonths.size())+" different months on sheets, "+
+            std::to_string(calendar.months.size())+" months in project settings.",
+            "Review the printed month range before approval."});
+
     // 2. Document page boxes, assets, resolution, and binding clearance checks
     for (const auto& page : doc.pages) {
+        if(pageIndex>=0 && &page!=&doc.pages[pageIndex])continue;
         if (!page.boxes.trimBox.isValid()) {
             report.findings.push_back({
                 FindingSeverity::Error, "INVALID_TRIM", page.id,
@@ -81,7 +242,9 @@ PreflightReport PreflightService::check(
                 if (obj.assetPath.empty() || doc.assets.find(obj.assetPath) == doc.assets.end()) {
                     report.findings.push_back({
                         FindingSeverity::Error, "MISSING_ASSET", page.id + "/" + obj.id,
-                        "Missing embedded asset: " + obj.assetPath,
+                        obj.assetPath.empty() && obj.metadata.count("placeholder")
+                            ? "Add a photo or choose Design > Remove unused photo frames."
+                            : "Missing embedded asset: " + obj.assetPath,
                         "Relink or re-embed the image before production export"
                     });
                 }

@@ -1,3 +1,6 @@
+#include "ui/typing.hpp"
+#include "ui/data_coverage.hpp"
+#include "ui/project_files.hpp"
 #include "ui/dialogs.hpp"
 
 #include "batch/batch_service.hpp"
@@ -80,6 +83,7 @@ export_engine::CmykPdfOptions buildCmykExportOptions(
     cmykOpts.thabanScript = baseOpts.thabanScript;
     cmykOpts.meiteiFontPath = resolveDialogFontPath("NotoSansMeeteiMayek-Regular.ttf");
     cmykOpts.bengaliFontPath = resolveDialogFontPath("NotoSansBengali-Regular.ttf");
+    cmykOpts.devanagariFontPath = resolveDialogFontPath("NotoSansDevanagari-Regular.ttf");
 
     // Decode non-JPEG artwork with Qt and composite transparent pixels on paper white.
     for (const auto& [assetKey, bytes] : doc.assets) {
@@ -231,6 +235,7 @@ NewProjectDialog::NewProjectDialog(
     auto* dForm = new QFormLayout(docBox);
     dForm->setSpacing(6);
     titleEdit_ = new QLineEdit("2027 Calendar Design", docBox);
+    enableKeyboard(titleEdit_);
     calPagesCombo_ = new QComboBox(docBox);
     calPagesCombo_->addItem("1 page (Annual / Single Sheet)", 1);
     calPagesCombo_->addItem("2 pages (6 months / page)", 2);
@@ -407,7 +412,19 @@ NewProjectDialog::NewProjectDialog(
     right->addStretch(1);
     auto* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, this);
     buttons->button(QDialogButtonBox::Ok)->setText("Create Document");
-    connect(buttons, &QDialogButtonBox::accepted, this, &QDialog::accept);
+    connect(startMonthSpin_,&QComboBox::currentIndexChanged,this,[this]{refreshDatasetStatus();});
+    for (auto* check : {chkHolidays_,chkThaban_,chkLegend_})
+        if (check) connect(check,&QCheckBox::toggled,this,[this]{refreshDatasetStatus();});
+
+    connect(buttons,&QDialogButtonBox::accepted,this,[this] {
+        refreshDatasetStatus();
+        if (autoInsertChk_->isChecked() && datasetStatusLbl_->property("missing").toBool()) {
+            QMessageBox::warning(this,"Missing calendar data",datasetStatusLbl_->text()+
+                "\nLoad matching CSV files or uncheck the missing layers.");
+            return;
+        }
+        accept();
+    });
     connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);
     right->addWidget(buttons);
     main->addLayout(right, 4);
@@ -417,35 +434,31 @@ NewProjectDialog::NewProjectDialog(
 }
 
 void NewProjectDialog::refreshDatasetStatus() {
-    if (!datasetStatusLbl_) return;
-    const size_t hCount = hasCustomHolidays_ ? customHolidayRep_.holidays.size() : activeHolCount_;
-    const size_t tCount = hasCustomThaban_ ? customThabanRep_.thaban.size() : activeThabanCount_;
-    const int yr = yearSpin_ ? yearSpin_->value() : 2027;
-    if (hCount > 0 || tCount > 0) {
-        QString extra = (!hasCustomHolidays_ && !hasCustomThaban_ && yr != 2027)
-                            ? QString(" (Bundled dataset is 2027 — load %1 CSVs above for %1 dates)").arg(yr)
-                            : QString{};
-        datasetStatusLbl_->setText(
-            QString("✓ Active data: %1 holidays • %2 Thaban entries%3")
-                .arg(hCount)
-                .arg(tCount)
-                .arg(extra));
-        datasetStatusLbl_->setStyleSheet(
-            (!extra.isEmpty()) ? "color: #fbbf24; font-size: 10px;" : "color: #34d399; font-size: 10px;");
-    } else {
-        datasetStatusLbl_->setText("No Holiday/Thaban CSV loaded yet — click Load CSV above to attach.");
-        datasetStatusLbl_->setStyleSheet("color: #fbbf24; font-size: 10px;");
-    }
+    if (!datasetStatusLbl_ || !chkHolidays_ || !chkThaban_) return;
+    const auto info = coverage(QDate(startYear(),startMonth(),1),12,
+        hasCustomHolidays_ ? customHolidayRep_.holidays : holidays_,
+        hasCustomThaban_ ? customThabanRep_.thaban : lunar_,
+        chkHolidays_->isChecked() || (chkLegend_ && chkLegend_->isChecked()),chkThaban_->isChecked());
+    datasetStatusLbl_->setWordWrap(true);
+    datasetStatusLbl_->setText(info.holidays+"\n"+info.lunar+"\n"+
+        (info.missing.empty() ? "Check the holiday list against your source." : info.missing.join(" · ")));
+    datasetStatusLbl_->setStyleSheet(info.missing.empty() ? "color:#b9d5ff;" : "color:#fbbf24;");
+    datasetStatusLbl_->setProperty("missing",!info.missing.empty());
 }
 
 bool NewProjectDialog::loadHolidayCsvBytes(const std::string& csvBytes, const QString& sourceName, QString* errOut) {
     int yr = yearSpin_ ? yearSpin_->value() : 2027;
     auto rep = datasets::DatasetService::previewImport(
         csvBytes, {}, datasets::DatasetKind::Holiday, yr, sourceName.toStdString());
-    if (rep.holidays.empty()) {
+    if (rep.hasErrors() || rep.holidays.empty()) {
         QString msg = rep.findings.empty()
                           ? QStringLiteral("No valid holiday rows found in CSV.")
                           : QString::fromStdString(rep.findings.front().message);
+        if (rep.hasErrors()) {
+            msg="Import stopped. Correct the following rows and try again.";
+            for (auto& issue:rep.findings) if (issue.severity==datasets::Severity::Error)
+                msg+=QString("\nRow %1 · %2").arg(issue.rowNumber).arg(QString::fromStdString(issue.message));
+        }
         if (errOut) *errOut = msg;
         return false;
     }
@@ -460,10 +473,15 @@ bool NewProjectDialog::loadThabanCsvBytes(const std::string& csvBytes, const QSt
     int yr = yearSpin_ ? yearSpin_->value() : 2027;
     auto rep = datasets::DatasetService::previewImport(
         csvBytes, {}, datasets::DatasetKind::Thaban, yr, sourceName.toStdString());
-    if (rep.thaban.empty()) {
+    if (rep.hasErrors() || rep.thaban.empty()) {
         QString msg = rep.findings.empty()
                           ? QStringLiteral("No valid Thaban lunar rows found in CSV.")
                           : QString::fromStdString(rep.findings.front().message);
+        if (rep.hasErrors()) {
+            msg="Import stopped. Correct the following rows and try again.";
+            for (auto& issue:rep.findings) if (issue.severity==datasets::Severity::Error)
+                msg+=QString("\nRow %1 · %2").arg(issue.rowNumber).arg(QString::fromStdString(issue.message));
+        }
         if (errOut) *errOut = msg;
         return false;
     }
@@ -702,6 +720,10 @@ void DatasetManagerDialog::approveAndApply() {
     const size_t validCount = (kind_ == datasets::DatasetKind::Holiday)
                                   ? report_.holidays.size()
                                   : report_.thaban.size();
+    if (report_.hasErrors()) {
+        QMessageBox::warning(this,"Import stopped","Correct the rejected rows in the preview before applying this file.");
+        return;
+    }
     if (validCount == 0) {
         QMessageBox::warning(this, "Validation Errors", "No valid rows could be parsed from this CSV file.");
         return;
@@ -710,14 +732,14 @@ void DatasetManagerDialog::approveAndApply() {
     if (reviewer_.isEmpty()) reviewer_ = QStringLiteral("Operator");
     if (db_) {
         std::string err;
-        const auto policy = report_.hasErrors()
-                                ? datasets::CommitPolicy::AllowPartialWithApproval
-                                : datasets::CommitPolicy::AllOrNothing;
+        const auto policy = datasets::CommitPolicy::AllOrNothing;
         auto rev = db_->commitImport(report_, policy, err);
         if (rev) {
             auto ts = QDateTime::currentDateTimeUtc().toString(Qt::ISODate).toStdString();
-            db_->approve(rev->id, reviewer_.toStdString(), ts, err);
-        }
+            if (!db_->approve(rev->id, reviewer_.toStdString(), ts, err)) {
+                QMessageBox::warning(this,"Approval failed",QString::fromStdString(err)); return;
+            }
+        } else { QMessageBox::warning(this,"Import failed",QString::fromStdString(err)); return; }
     }
     approved_ = true;
     accept();
@@ -754,7 +776,34 @@ PrintStudioDialog::PrintStudioDialog(
     preflightTable_->setColumnCount(4);
     preflightTable_->setHorizontalHeaderLabels({"Severity", "Code", "Location", "Message"});
     preflightTable_->horizontalHeader()->setStretchLastSection(true);
+    preflightTable_->setEditTriggers(QAbstractItemView::NoEditTriggers);
+    preflightTable_->setSelectionBehavior(QAbstractItemView::SelectRows);
+    preflightTable_->setColumnWidth(2, 255);
     preLay->addWidget(preflightTable_);
+    auto jump = [this](bool fix) {
+        int row = preflightTable_->currentRow();
+        if (row < 0) return;
+        issueCode = preflightTable_->item(row,1)->text();
+        issueLocation = preflightTable_->item(row,2)->data(Qt::UserRole).toString();
+        fixIssue = fix;
+        accept();
+    };
+    auto* actions = new QHBoxLayout;
+    auto* show = new QPushButton("Show on page");
+    auto* repair = new QPushButton("Review selected");
+    connect(preflightTable_,&QTableWidget::currentCellChanged,this,[this,repair](int row,int,int,int){
+        auto* cell=row>=0 ? preflightTable_->item(row,1) : nullptr;
+        const auto code=cell ? cell->text() : QString{};
+        repair->setText(code=="MISSING_ASSET" ? "Choose photo" :
+            code=="TEXT_OVERFLOW" ? "Fit text" : code=="DATE_POSITION" ? "Fix date placement" :
+            code=="PRINTED_DATE" ? "Restore dates" : code.endsWith("_GAP") ? "Calendar data" : "Review selected");
+    });
+    actions->addWidget(show);
+    actions->addWidget(repair);
+    preLay->addLayout(actions);
+    connect(show,&QPushButton::clicked,this,[jump]{jump(false);});
+    connect(repair,&QPushButton::clicked,this,[jump]{jump(true);});
+    connect(preflightTable_,&QTableWidget::cellDoubleClicked,this,[jump]{jump(false);});
     layout->addWidget(preGroup, 1);
 
     // Prepress marks & imposition options
@@ -853,7 +902,20 @@ void PrintStudioDialog::runPreflight() {
         preflightTable_->setItem(i, 0, new QTableWidgetItem(
             f.severity == preflight::FindingSeverity::Error ? "ERROR" : "WARNING"));
         preflightTable_->setItem(i, 1, new QTableWidgetItem(QString::fromStdString(f.code)));
-        preflightTable_->setItem(i, 2, new QTableWidgetItem(QString::fromStdString(f.location)));
+        auto* location = new QTableWidgetItem(QString::fromStdString(f.location));
+        location->setData(Qt::UserRole,location->text());
+        for (const auto& page : doc_->pages) {
+            if (page.id != f.location && !f.location.starts_with(page.id+"/")) continue;
+            location->setText(QString::fromStdString(page.name));
+            for (const auto& o : page.objects) if (page.id+"/"+o.id==f.location) {
+                auto date = o.metadata.count("isoDate") ? o.metadata.at("isoDate") : page.name;
+                location->setText(QString::fromStdString(date+" · "+(o.text.empty()?o.name:o.text)));
+                break;
+            }
+            break;
+        }
+        location->setToolTip(location->text()+"\n"+QString::fromStdString(f.remediation));
+        preflightTable_->setItem(i, 2, location);
         preflightTable_->setItem(i, 3, new QTableWidgetItem(QString::fromStdString(f.message)));
     }
 }
@@ -886,7 +948,7 @@ bool PrintStudioDialog::productionReady() {
 
 void PrintStudioDialog::exportPdf() {
     if (!productionReady()) return;
-    QString path = QFileDialog::getSaveFileName(this, "Export Print PDF", QString::fromStdString(doc_->documentId) + ".pdf", "PDF Files (*.pdf)");
+    QString path = QFileDialog::getSaveFileName(this, "Export Print PDF", projectName(*doc_) + ".pdf", "PDF Files (*.pdf)");
     if (path.isEmpty()) return;
     QString err;
     if (!export_engine::PdfExporter::exportDocumentPdf(path, *doc_, *calendar_, currentOptions(), err)) {
@@ -899,7 +961,7 @@ void PrintStudioDialog::exportPdf() {
 void PrintStudioDialog::exportCmykPdf() {
     if (!productionReady()) return;
     QString path = QFileDialog::getSaveFileName(this, "Export CMYK Prepress PDF",
-                                                QString::fromStdString(doc_->documentId) + "-cmyk.pdf",
+                                                projectName(*doc_) + "-cmyk.pdf",
                                                 "PDF Files (*.pdf)");
     if (path.isEmpty()) return;
     auto cmykOpts = buildCmykExportOptions(
@@ -927,7 +989,7 @@ void PrintStudioDialog::exportCmykPdf() {
 void PrintStudioDialog::exportImposedPdf() {
     if (!productionReady()) return;
     if (doc_->pages.empty()) return;
-    QString path = QFileDialog::getSaveFileName(this, "Export Imposed PDF", QString::fromStdString(doc_->documentId) + "-imposed.pdf", "PDF Files (*.pdf)");
+    QString path = QFileDialog::getSaveFileName(this, "Export Imposed PDF", projectName(*doc_) + "-imposed.pdf", "PDF Files (*.pdf)");
     if (path.isEmpty()) return;
     auto stocks = imposition::ImpositionService::builtInStocks();
     size_t idx = static_cast<size_t>(std::max(0, stockCombo_->currentIndex()));
@@ -948,7 +1010,13 @@ void PrintStudioDialog::exportImposedPdf() {
 }
 
 void PrintStudioDialog::exportSvg() {
-    QString path = QFileDialog::getSaveFileName(this, "Export Page SVG", QString::fromStdString(doc_->documentId) + ".svg", "SVG Files (*.svg)");
+    auto page=preflight::PreflightService::check(*doc_,*calendar_,{},int(currentPageIndex_));
+    if(page.hasBlockingErrors()){
+        runPreflight();
+        QMessageBox::warning(this,"Page needs attention","Resolve the errors for this sheet before exporting.");
+        return;
+    }
+    QString path = QFileDialog::getSaveFileName(this, "Export Page SVG", projectName(*doc_) + ".svg", "SVG Files (*.svg)");
     if (path.isEmpty()) return;
     std::string err;
     if (!export_engine::SvgExporter::exportPageToFile(path.toStdString(), *doc_, currentPageIndex_, *calendar_, currentOptions(), err)) {
@@ -959,7 +1027,13 @@ void PrintStudioDialog::exportSvg() {
 }
 
 void PrintStudioDialog::exportPngProof() {
-    QString path = QFileDialog::getSaveFileName(this, "Export PNG Proof", QString::fromStdString(doc_->documentId) + "-proof.png", "PNG Images (*.png)");
+    auto page=preflight::PreflightService::check(*doc_,*calendar_,{},int(currentPageIndex_));
+    if(page.hasBlockingErrors()){
+        runPreflight();
+        QMessageBox::warning(this,"Page needs attention","Resolve the errors for this sheet before exporting.");
+        return;
+    }
+    QString path = QFileDialog::getSaveFileName(this, "Export PNG Proof", projectName(*doc_) + "-proof.png", "PNG Images (*.png)");
     if (path.isEmpty()) return;
     std::string svg = export_engine::PdfExporter::pageForQt(*doc_, currentPageIndex_, *calendar_, currentOptions());
     QSvgRenderer renderer(QByteArray(svg.data(), static_cast<int>(svg.size())));
@@ -1245,14 +1319,15 @@ PrintProofDialog::PrintProofDialog(
     nextBtn->setObjectName("secondaryBtn");
 
     zoomCombo_ = new QComboBox(this);
-    zoomCombo_->addItems({"Fit", "50%", "100%", "150%"});
+    zoomCombo_->addItems({"Fit", "50%", "Print size", "150%"});
+    zoomCombo_->setToolTip("Print size uses the screen’s reported physical DPI. Check a ruler before signing off.");
 
     bleedCropChk_ = new QCheckBox("Bleed && Crop", this);
-    bleedCropChk_->setChecked(true);
+    bleedCropChk_->setChecked(false);
     regColorChk_ = new QCheckBox("Registration && Color Bar", this);
-    regColorChk_->setChecked(true);
+    regColorChk_->setChecked(false);
     bindingFoldChk_ = new QCheckBox("Binding Marks", this);
-    bindingFoldChk_->setChecked(true);
+    bindingFoldChk_->setChecked(false);
     spreadChk_ = new QCheckBox("2-Up Spread", this);
     spreadChk_->setChecked(false);
     spreadChk_->setEnabled(doc_ && doc_->pages.size() >= 2);
@@ -1348,7 +1423,7 @@ export_engine::SvgExportOptions PrintProofDialog::currentOptions() const {
     opts.includeCropMarks = bleedCropChk_->isChecked();
     opts.includeRegistrationMarks = regColorChk_->isChecked();
     opts.includeColorBar = regColorChk_->isChecked();
-    opts.includeBindingMarks = bindingFoldChk_->isChecked();
+    opts.includeBindingMarks = opts.includeFoldLines = bindingFoldChk_->isChecked();
     return opts;
 }
 
@@ -1373,15 +1448,16 @@ void PrintProofDialog::renderProof() {
             double maxW = showSpread ? (viewport->width() - 24) / 2.0 : viewport->width() - 8;
             double maxH = viewport->height() - 8;
             scale = std::min(maxW / sz.width(), maxH / sz.height());
-        } else if (zIdx == 1) {
-            scale = 0.5;
-        } else if (zIdx == 2) {
-            scale = 1.0;
         } else {
-            scale = 1.5;
+            const auto& boxes=doc_->pages[idx].boxes;
+            const double bleed=opts.includeBleed ? document::umToMm(boxes.bleedUm) : 0;
+            const double marks=opts.includeCropMarks || opts.includeRegistrationMarks || opts.includeColorBar ? 12 : 0;
+            const double width=document::umToMm(boxes.trimBox.w)+2*(bleed+marks);
+            scale=width*screen()->physicalDotsPerInchX()/25.4/sz.width()*(zIdx==1 ? 0.5 : zIdx==3 ? 1.5 : 1.0);
         }
-        int outW = std::clamp(static_cast<int>(std::lround(sz.width() * scale)), 120, 2200);
-        int outH = std::clamp(static_cast<int>(std::lround(sz.height() * scale)), 120, 2200);
+        scale=std::clamp(scale,0.001,6000.0/std::max(sz.width(),sz.height()));
+        int outW = std::max(1,int(std::lround(sz.width()*scale)));
+        int outH = std::max(1,int(std::lround(sz.height()*scale)));
         QImage img(outW, outH, QImage::Format_ARGB32_Premultiplied);
         img.fill(Qt::white);
         QPainter p(&img);
@@ -1420,7 +1496,7 @@ void PrintProofDialog::renderProof() {
     const auto& pg = doc_->pages[pageIndex_];
     double trimW = document::umToMm(pg.boxes.trimBox.w);
     double trimH = document::umToMm(pg.boxes.trimBox.h);
-    double bleedMm = document::umToMm(pg.boxes.bleedUm);
+    double bleedMm = opts.includeBleed ? document::umToMm(pg.boxes.bleedUm) : 0.0;
     auto rep = preflight::PreflightService::check(*doc_, *calendar_);
     summaryLabel_->setText(
         QString("Trim: %1×%2 mm | Bleed: %3 mm | Pages: %4 | Preflight: %5 error(s), %6 warning(s)")
@@ -1431,7 +1507,7 @@ void PrintProofDialog::renderProof() {
 void PrintProofDialog::exportPdf() {
     if (!doc_ || !calendar_) return;
     QString path = QFileDialog::getSaveFileName(
-        this, "Export Print PDF", QString::fromStdString(doc_->documentId) + ".pdf", "PDF Files (*.pdf)");
+        this, "Export Print PDF", projectName(*doc_) + ".pdf", "PDF Files (*.pdf)");
     if (path.isEmpty()) return;
     QString err;
     if (!export_engine::PdfExporter::exportDocumentPdf(path, *doc_, *calendar_, currentOptions(), err)) {
@@ -1444,7 +1520,7 @@ void PrintProofDialog::exportPdf() {
 void PrintProofDialog::exportCmykPdf() {
     if (!doc_ || !calendar_) return;
     QString path = QFileDialog::getSaveFileName(
-        this, "Export CMYK Prepress PDF", QString::fromStdString(doc_->documentId) + "-cmyk.pdf", "PDF Files (*.pdf)");
+        this, "Export CMYK Prepress PDF", projectName(*doc_) + "-cmyk.pdf", "PDF Files (*.pdf)");
     if (path.isEmpty()) return;
     auto cmykOpts = buildCmykExportOptions(
         *doc_, baseOpts_,
@@ -1571,6 +1647,8 @@ ShortcutsDialog::ShortcutsDialog(QWidget* parent) : QDialog(parent) {
         {"File", "Live Print Proof & 2-Up Spread", "Ctrl + Shift + P"},
         {"File", "Print Studio / CMYK PDF Export", "Ctrl + P"},
         {"File", "Previous / Next Page", "Page Up / Page Down"},
+        {"Text", "Cycle on-canvas typing language", "Ctrl + Space"},
+        {"Text", "Meitei Mayek, Bengali and Hindi keyboard", "Ctrl + Alt + K"},
         {"Help", "Open Keyboard Shortcuts", "F1  /  Ctrl + /  /  ?"},
     };
 
@@ -1664,6 +1742,8 @@ InsertCalendarTableDialog::InsertCalendarTableDialog(
     layoutCombo_->addItem("2 × 2 (Four Months)", "2x2");
     layoutCombo_->addItem("3 × 2 (Half Year)", "3x2");
     layoutCombo_->addItem("4 × 3 (Annual Grid)", "4x3");
+    layoutCombo_->addItem("3 × 4 (Annual portrait)", "3x4");
+    layoutCombo_->addItem("1 × 3 (Slim quarterly)", "1x3");
 
     weekStartCombo_ = new QComboBox(rangeBox);
     weekStartCombo_->addItems({"Sunday", "Monday"});
@@ -1799,41 +1879,49 @@ InsertCalendarTableDialog::InsertCalendarTableDialog(
 
     auto* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, this);
     buttons->button(QDialogButtonBox::Ok)->setText("Insert Table Layers");
-    connect(buttons, &QDialogButtonBox::accepted, this, &QDialog::accept);
+    connect(startMonthSpin_,&QComboBox::currentIndexChanged,this,[this]{refreshDatasetStatus();});
+    for (auto* check : {chkHolidays_,chkThaban_,chkLegend_})
+        if (check) connect(check,&QCheckBox::toggled,this,[this]{refreshDatasetStatus();});
+    connect(monthCountCombo_,&QComboBox::currentIndexChanged,this,[this]{refreshDatasetStatus();});
+    connect(buttons,&QDialogButtonBox::accepted,this,[this] {
+        refreshDatasetStatus();
+        if (datasetStatusLbl_->property("missing").toBool()) {
+            QMessageBox::warning(this,"Missing calendar data",datasetStatusLbl_->text()+
+                "\nLoad matching CSV files or uncheck the missing layers.");
+            return;
+        }
+        accept();
+    });
     connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);
     shell->addWidget(buttons);
 }
 
 void InsertCalendarTableDialog::refreshDatasetStatus() {
-    if (!datasetStatusLbl_) return;
-    const size_t hCount = hasCustomHolidays_ ? customHolidayRep_.holidays.size() : activeHolCount_;
-    const size_t tCount = hasCustomThaban_ ? customThabanRep_.thaban.size() : activeThabanCount_;
-    const int yr = yearSpin_ ? yearSpin_->value() : 2027;
-    if (hCount > 0 || tCount > 0) {
-        QString extra = (!hasCustomHolidays_ && !hasCustomThaban_ && yr != 2027)
-                            ? QString(" (Bundled dataset is 2027 — load %1 CSVs above for %1 dates)").arg(yr)
-                            : QString{};
-        datasetStatusLbl_->setText(
-            QString("✓ Active data: %1 holidays • %2 Thaban entries%3")
-                .arg(hCount)
-                .arg(tCount)
-                .arg(extra));
-        datasetStatusLbl_->setStyleSheet(
-            (!extra.isEmpty()) ? "color: #fbbf24; font-size: 10px;" : "color: #34d399; font-size: 10px;");
-    } else {
-        datasetStatusLbl_->setText("No Holiday/Thaban CSV loaded yet — click Load CSV above to attach.");
-        datasetStatusLbl_->setStyleSheet("color: #fbbf24; font-size: 10px;");
-    }
+    if (!datasetStatusLbl_ || !chkHolidays_ || !chkThaban_) return;
+    const auto info = coverage(QDate(startYear(),startMonth(),1),monthCountCombo_->currentData().toInt(),
+        hasCustomHolidays_ ? customHolidayRep_.holidays : holidays_,
+        hasCustomThaban_ ? customThabanRep_.thaban : lunar_,
+        chkHolidays_->isChecked() || (chkLegend_ && chkLegend_->isChecked()),chkThaban_->isChecked());
+    datasetStatusLbl_->setWordWrap(true);
+    datasetStatusLbl_->setText(info.holidays+"\n"+info.lunar+"\n"+
+        (info.missing.empty() ? "Check the holiday list against your source." : info.missing.join(" · ")));
+    datasetStatusLbl_->setStyleSheet(info.missing.empty() ? "color:#b9d5ff;" : "color:#fbbf24;");
+    datasetStatusLbl_->setProperty("missing",!info.missing.empty());
 }
 
 bool InsertCalendarTableDialog::loadHolidayCsvBytes(const std::string& csvBytes, const QString& sourceName, QString* errOut) {
     int yr = yearSpin_ ? yearSpin_->value() : 2027;
     auto rep = datasets::DatasetService::previewImport(
         csvBytes, {}, datasets::DatasetKind::Holiday, yr, sourceName.toStdString());
-    if (rep.holidays.empty()) {
+    if (rep.hasErrors() || rep.holidays.empty()) {
         QString msg = rep.findings.empty()
                           ? QStringLiteral("No valid holiday rows found in CSV.")
                           : QString::fromStdString(rep.findings.front().message);
+        if (rep.hasErrors()) {
+            msg="Import stopped. Correct the following rows and try again.";
+            for (auto& issue:rep.findings) if (issue.severity==datasets::Severity::Error)
+                msg+=QString("\nRow %1 · %2").arg(issue.rowNumber).arg(QString::fromStdString(issue.message));
+        }
         if (errOut) *errOut = msg;
         return false;
     }
@@ -1848,10 +1936,15 @@ bool InsertCalendarTableDialog::loadThabanCsvBytes(const std::string& csvBytes, 
     int yr = yearSpin_ ? yearSpin_->value() : 2027;
     auto rep = datasets::DatasetService::previewImport(
         csvBytes, {}, datasets::DatasetKind::Thaban, yr, sourceName.toStdString());
-    if (rep.thaban.empty()) {
+    if (rep.hasErrors() || rep.thaban.empty()) {
         QString msg = rep.findings.empty()
                           ? QStringLiteral("No valid Thaban lunar rows found in CSV.")
                           : QString::fromStdString(rep.findings.front().message);
+        if (rep.hasErrors()) {
+            msg="Import stopped. Correct the following rows and try again.";
+            for (auto& issue:rep.findings) if (issue.severity==datasets::Severity::Error)
+                msg+=QString("\nRow %1 · %2").arg(issue.rowNumber).arg(QString::fromStdString(issue.message));
+        }
         if (errOut) *errOut = msg;
         return false;
     }
@@ -1902,6 +1995,8 @@ document::CalendarTableOptions InsertCalendarTableDialog::tableOptions() const {
     else if (lk == "3x1") { o.cols = 3; o.rows = 1; }
     else if (lk == "2x2") { o.cols = 2; o.rows = 2; }
     else if (lk == "3x2") { o.cols = 3; o.rows = 2; }
+    else if (lk == "3x4") { o.cols = 3; o.rows = 4; }
+    else if (lk == "1x3") { o.cols = 1; o.rows = 3; }
     else if (lk == "4x3") { o.cols = 4; o.rows = 3; }
     else                  { o.cols = 1; o.rows = 1; }
     o.gridMode = static_cast<document::TableGridMode>(gridModeCombo_->currentData().toInt());

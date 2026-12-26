@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256">
+ <defs>
+  <linearGradient id="blue" x2="0.8" y2="1"><stop stop-color="#3587ff"/><stop offset="1" stop-color="#2141c8"/></linearGradient>
+  <linearGradient id="paper" x2="0" y2="1"><stop stop-color="white"/><stop offset="1" stop-color="#d7ebff"/></linearGradient>
+ </defs>
+ <rect x="6" y="6" width="244" height="244" rx="56" fill="url(#blue)"/>
+ <rect x="34" y="54" width="188" height="168" rx="24" fill="#172c92"/>
+ <rect x="34" y="45" width="188" height="168" rx="24" fill="url(#paper)"/>
+ <path d="M34 91V69Q34 45 58 45H198Q222 45 222 69V91Z" fill="#102960"/>
+ <path d="M79 36V61M177 36V61" stroke="white" stroke-width="15" stroke-linecap="round"/>
+ <path d="M70 122H79M114 122H123M70 161H79" stroke="#3463e5" stroke-width="20" stroke-linecap="round"/>
+ <g transform="rotate(42 176 160)">
+  <path d="M153 97Q153 88 162 88H190Q199 88 199 97V197L176 231L153 197Z" fill="#132d63" stroke="#132d63" stroke-linejoin="round" stroke-width="8"/>
+  <path d="M157 115H195V190H157Z" fill="#ffbc37"/><path d="M157 115H171V190H157Z" fill="#ffe285"/>
+  <path d="M157 108V99Q157 92 164 92H188Q195 92 195 99V108Z" fill="#ff696a"/>
+  <path d="M158 196H194L182 214H170Z" fill="#fff5d4"/>
+ </g>
+</svg>

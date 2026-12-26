@@ -1,3 +1,4 @@
+#include "app/version.hpp"
 #include "export/pdf_exporter.hpp"
 #include "export/svg_exporter.hpp"
 #include "document/template_factory.hpp"
@@ -18,9 +19,10 @@ int main(int argc, char* argv[]) {
     QApplication app(argc, argv);
     app.setApplicationName("Omega Calendar Studio");
     app.setOrganizationName("Omega Offset Printers");
-    app.setApplicationVersion("2.3.0");
+    app.setApplicationVersion(omega::studioVersion);
+    app.setWindowIcon(QIcon(":/brand/calendar.png"));
 
-    // Load bundled SIL OFL Noto Meitei Mayek & Bengali fonts so Windows/Linux render identically
+    // Load bundled SIL OFL Noto Meitei Mayek, Devanagari and Bengali fonts so Windows/Linux render identically
     const QStringList fontDirs = {
         QCoreApplication::applicationDirPath() + "/resources/fonts",
         QStringLiteral("resources/fonts")
@@ -32,6 +34,12 @@ int main(int argc, char* argv[]) {
             QFontDatabase::addApplicationFont(dir.absoluteFilePath(fileName));
         }
     }
+
+#if QT_VERSION >= QT_VERSION_CHECK(6, 8, 0)
+    QFontDatabase::addApplicationFallbackFontFamily(QChar::Script_MeeteiMayek, "Noto Sans Meetei Mayek");
+    QFontDatabase::addApplicationFallbackFontFamily(QChar::Script_Bengali, "Noto Sans Bengali");
+    QFontDatabase::addApplicationFallbackFontFamily(QChar::Script_Devanagari, "Noto Sans Devanagari");
+#endif
 
     // Optional headless verification mode: --snapshot <out_ui.png> <out_wall.pdf> <out_desk.png>
     if (argc >= 5 && QString(argv[1]) == "--snapshot") {
@@ -78,6 +86,7 @@ int main(int argc, char* argv[]) {
         return 0;
     }
 
+    app.setProperty("studioUpdates", true);
     omega::ui::MainWindow win;
     const auto available = win.screen()->availableGeometry().size();
     win.resize(QSize(1440, 900).boundedTo(available - QSize(20, 50)));

@@ -119,6 +119,46 @@ protected:
 
 private:
     void setupMenus();
+    void setupGuidedTools();
+    void setupCanvasTyping();
+    void welcome();
+    void guidedNew();
+    void createProject(document::BlankDocumentOptions bo, calendar::WeekRules rules, int year, int month, bool photo);
+    void rememberProject();
+    void updateCaption();
+    void editEvent(QString date = {});
+    void applyDesign();
+    void movePage(int delta);
+    void adjustLayout(int requestedMonths=0);
+    void openKeyboard();
+    void setupStudioActions(QMenu* menu);
+    void photoManager();
+    void fillEmptyPhotos();
+    void eventList();
+    void designLibrary();
+    void pageSelectionExport();
+    void reviewCalendar();
+    void languageSettings();
+    void fixDatePositions();
+    void updatePhotos();
+    void changeBackground();
+    void showSelectionTools();
+    QAction* photosAction_=nullptr;
+    QToolBar* floatingTools_=nullptr;
+    bool protectDates_=false;
+    void lockCalendar(bool lock);
+    std::map<std::string,std::string> recurringEvents() const;
+    void simpleExport();
+    void jumpToIssue(QString location, QString code, bool fix);
+    void restoreDates();
+    void fitPageLabels(bool allPages);
+    void saveCaption(document::DocObject& obj);
+    void syncMasterText(const document::DocObject& obj);
+    void setBeginner(bool beginner);
+    void proposeSpacing();
+    bool beginner_ = false;
+    bool reflow_ = false;
+    QToolBar* guideBar_ = nullptr;
     void setupToolRail();
     void setupOptionsBar();
     void setupDocks();
@@ -162,7 +202,7 @@ private:
     void regenerateCalendarFromInspector();
     void loadBundledManipur2027Datasets();
     void pushDocMutation(const QString& label, DocumentLayoutSnapshot beforeState);
-    void insertObject(document::ObjectKind kind, int64_t xUm, int64_t yUm, int64_t wUm, int64_t hUm);
+    void insertObject(document::ObjectKind kind, int64_t xUm, int64_t yUm, int64_t wUm, int64_t hUm, const QString& initial = {});
     void insertImageFromDisk(int64_t xUm, int64_t yUm, int64_t wUm, int64_t hUm);
     void insertImagePath(const QString& path, int64_t xUm, int64_t yUm, int64_t wUm, int64_t hUm);
     void replaceImageById(const QString& id);
@@ -217,7 +257,7 @@ private:
     void captureSettings();
     DocumentLayoutSnapshot captureCalendarState();
     void updateCalendar(const QString& label, bool overrideMonthGrid, bool contentOnly,
-                        std::function<void()> prepare = {});
+                        std::function<void()> prepare = {}, const std::string& eventDate = {});
     std::string projectDigest();
     bool confirmReplacement();
     void resetRecovery();
@@ -331,6 +371,9 @@ private:
 
     // Right dock — contextual Properties cards
     QListWidget* pagesList_ = nullptr;
+    QComboBox* pageJump_ = nullptr;
+    QToolButton* previousPage_ = nullptr;
+    QToolButton* nextPage_ = nullptr;
     QTreeWidget* layersTree_ = nullptr;
     QLineEdit* layerFilterEdit_ = nullptr;
     QLabel* selLabel_ = nullptr;

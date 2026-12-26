@@ -28,6 +28,12 @@ enum class CellLabelPlacement : int {
     RightRotatedCCW = 9   // Right edge, rotated -90 deg (bottom-to-top)
 };
 
+enum class PrintLayout { Standard, Journal, Mount, Lunar, Campus,
+                         Panorama, Triptych, Portrait, Mosaic, Seasons, Horizon, Exhibit, Filmstrip };
+constexpr bool isPhotoLayout(PrintLayout layout) {
+    return layout>=PrintLayout::Panorama && layout<=PrintLayout::Filmstrip;
+}
+
 struct CalendarTableOptions {
     int startMonthIndex = 0; // index into calendar.months
     int monthCount = 1;      // 1..12
@@ -54,6 +60,7 @@ struct CalendarTableOptions {
     bool includeIsoWeeks = false;
     bool includeAdjacentDates = false;
     bool includeLegend = false;
+    PrintLayout printLayout = PrintLayout::Standard;
 
     // Data localization
     localization::NumeralScript numeralScript = localization::NumeralScript::Latin;
@@ -65,7 +72,13 @@ struct CalendarTableOptions {
     int baseZOrder = 10;
     bool overrideTableLayout = false;
     bool overrideMonthGrid = false;
+    localization::Dictionary weekdayDict;
+    std::string holidayLocale;
+    bool retainDateFrames = false;
     bool preserveGeometry = false;
+    std::string editedEventDate; // Rebuild only this caption and the corresponding legend.
+    std::map<std::string, std::string> captions;
+    std::map<std::string, std::string> events;
 };
 
 struct BlankDocumentOptions {
@@ -80,6 +93,10 @@ struct BlankDocumentOptions {
     bool includeBackCover = false;
     bool autoInsertTables = true;
     CalendarTableOptions tableOptions;
+    PrintLayout printLayout = PrintLayout::Standard;
+    std::string subtitle, footer, contact;
+    std::string logoPath, logoData;
+    int logoWidth=0, logoHeight=0;
 };
 
 class CalendarTableGenerator {

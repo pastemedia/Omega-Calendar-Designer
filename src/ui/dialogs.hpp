@@ -41,6 +41,11 @@ public:
     bool fixedSixRows() const;
     bool compactFiveRowWrap() const;
 
+    void setRecords(const std::vector<calendar::HolidayEntry>& h,const std::vector<calendar::LunarEntry>& t) {
+        holidays_ = h;
+        lunar_ = t;
+        refreshDatasetStatus();
+    }
     bool loadHolidayCsvBytes(const std::string& csvBytes, const QString& sourceName, QString* errOut = nullptr);
     bool loadThabanCsvBytes(const std::string& csvBytes, const QString& sourceName, QString* errOut = nullptr);
     bool hasCustomHolidayCsv() const { return hasCustomHolidays_; }
@@ -62,6 +67,8 @@ private:
     void browseThabanCsv();
     void refreshDatasetStatus();
 
+    std::vector<calendar::HolidayEntry> holidays_;
+    std::vector<calendar::LunarEntry> lunar_;
     size_t activeHolCount_ = 0;
     size_t activeThabanCount_ = 0;
     bool hasCustomHolidays_ = false;
@@ -141,6 +148,8 @@ public:
         QWidget* parent = nullptr
     );
 
+    QString issueLocation, issueCode;
+    bool fixIssue = false;
 private:
     void runPreflight();
     bool productionReady();
@@ -274,6 +283,11 @@ public:
     bool compactFiveRowWrap() const;
     bool applyAllPages() const;
 
+    void setRecords(const std::vector<calendar::HolidayEntry>& h,const std::vector<calendar::LunarEntry>& t) {
+        holidays_ = h;
+        lunar_ = t;
+        refreshDatasetStatus();
+    }
     bool loadHolidayCsvBytes(const std::string& csvBytes, const QString& sourceName, QString* errOut = nullptr);
     bool loadThabanCsvBytes(const std::string& csvBytes, const QString& sourceName, QString* errOut = nullptr);
     bool hasCustomHolidayCsv() const { return hasCustomHolidays_; }
@@ -286,6 +300,8 @@ private:
     void browseThabanCsv();
     void refreshDatasetStatus();
 
+    std::vector<calendar::HolidayEntry> holidays_;
+    std::vector<calendar::LunarEntry> lunar_;
     size_t activeHolCount_ = 0;
     size_t activeThabanCount_ = 0;
     bool hasCustomHolidays_ = false;

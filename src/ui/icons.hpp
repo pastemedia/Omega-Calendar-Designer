@@ -3,6 +3,8 @@
 #include "document/document_model.hpp"
 #include "document/template_factory.hpp"
 #include "export/svg_exporter.hpp"
+#include "export/image_placement.hpp"
+#include <QCryptographicHash>
 
 #include <QColor>
 #include <QFont>
@@ -41,7 +43,19 @@ inline QIcon makeIcon(const QString& name, const QColor& stroke = QColor("#e2e8f
         p.drawLine(QPointF(x1 * u, y1 * u), QPointF(x2 * u, y2 * u));
     };
 
-    if (name == "select") {
+    if (name == "keyboard") {
+        p.drawRoundedRect(r(1,5,22,14),2*u,2*u);
+        for (int y:{9,12}) for(int x=5;x<=19;x+=3) ln(x,y,x+0.5,y);
+        ln(8,15.5,16,15.5);
+    } else if (name == "previous" || name == "next") {
+        const int x = name == "previous" ? 15 : 9;
+        ln(x, 5, 24 - x, 12);
+        ln(24 - x, 12, x, 19);
+    } else if (name == "expandPages") {
+        p.drawRoundedRect(r(3, 6, 12, 15), u, u);
+        ln(9, 3, 21, 3); ln(21, 3, 21, 16);
+        ln(6, 13.5, 12, 13.5); ln(9, 10.5, 9, 16.5);
+    } else if (name == "select") {
         QPolygonF poly;
         poly << QPointF(6 * u, 3.5 * u) << QPointF(6 * u, 19.5 * u)
              << QPointF(10.5 * u, 15.2 * u) << QPointF(14.0 * u, 21.0 * u)
@@ -56,6 +70,7 @@ inline QIcon makeIcon(const QString& name, const QColor& stroke = QColor("#e2e8f
         p.drawEllipse(r(4, 5.5, 16, 13));
     } else if (name == "text" || name == "layer_text") {
         ln(5, 6, 19, 6);
+        ln(5, 6, 5, 9); ln(19, 6, 19, 9);
         ln(12, 6, 12, 19);
         ln(9, 19, 15, 19);
     } else if (name == "image" || name == "layer_image") {
@@ -79,11 +94,14 @@ inline QIcon makeIcon(const QString& name, const QColor& stroke = QColor("#e2e8f
         ln(8, 2.5, 8, 6);
         ln(16, 2.5, 16, 6);
     } else if (name == "hand") {
-        p.drawRoundedRect(r(6.5, 10, 11, 10.5), 4 * u, 4 * u);
-        ln(9, 10, 9, 5.2);
-        ln(12, 10, 12, 4.0);
-        ln(15, 10, 15, 5.2);
-        ln(17.5, 12, 19.5, 9.5);
+        QPainterPath hand;
+        hand.moveTo(8, 12); hand.lineTo(8, 6); hand.cubicTo(8, 4, 11, 4, 11, 6);
+        hand.lineTo(11, 10); hand.lineTo(11, 4); hand.cubicTo(11, 2, 14, 2, 14, 4);
+        hand.lineTo(14, 10); hand.lineTo(14, 5); hand.cubicTo(14, 3, 17, 3, 17, 5);
+        hand.lineTo(17, 11); hand.lineTo(17, 8); hand.cubicTo(17, 6, 20, 6, 20, 8);
+        hand.lineTo(20, 14); hand.cubicTo(20, 22, 12, 24, 8, 19);
+        hand.lineTo(3.5, 12); hand.cubicTo(2, 9, 5, 9, 8, 12);
+        p.drawPath(QTransform::fromScale(u, u).map(hand));
     } else if (name == "new") {
         QPainterPath doc;
         doc.moveTo(6 * u, 3 * u); doc.lineTo(14 * u, 3 * u);
@@ -379,12 +397,14 @@ inline QPixmap renderPageThumbnail(const document::Document& doc, size_t pageInd
     p.setPen(QPen(QColor("#475569"), 0.8));
     p.drawRect(QRectF(ox, oy, drawW, drawH));
 
+    p.save();
+    p.setClipRect(QRectF(ox, oy, drawW, drawH));
     // Render sorted objects
     std::vector<const document::DocObject*> sorted;
     for (const auto& o : page.objects) {
         if (o.visible && o.kind != document::ObjectKind::DateCell) sorted.push_back(&o);
     }
-    std::sort(sorted.begin(), sorted.end(), [](const document::DocObject* a, const document::DocObject* b) {
+    std::stable_sort(sorted.begin(), sorted.end(), [](const document::DocObject* a, const document::DocObject* b) {
         return a->zOrder < b->zOrder;
     });
 
@@ -493,7 +513,8 @@ inline QPixmap renderPageThumbnail(const document::Document& doc, size_t pageInd
                 auto it = doc.assets.find(o->assetPath);
                 if (!o->assetPath.empty() && it != doc.assets.end() && !it->second.empty()) {
                     static QHash<QString, QImage> thumbCache;
-                    QString cacheKey = QString::fromStdString(o->assetPath) + "|" + QString::number(it->second.size());
+                    const auto data = QByteArrayView(reinterpret_cast<const char*>(it->second.data()), it->second.size());
+                    const auto cacheKey = QString::fromLatin1(QCryptographicHash::hash(data, QCryptographicHash::Sha256).toHex());
                     auto cit = thumbCache.find(cacheKey);
                     QImage src;
                     if (cit != thumbCache.end()) {
@@ -510,14 +531,16 @@ inline QPixmap renderPageThumbnail(const document::Document& doc, size_t pageInd
                         }
                     }
                     if (!src.isNull()) {
-                        if (hasClip) {
-                            p.save();
-                            p.setClipPath(makeClip());
-                            p.drawImage(rr, src);
-                            p.restore();
-                        } else {
-                            p.drawImage(rr, src);
-                        }
+                        const auto placement = export_engine::placeImage(*o, rr.x(), rr.y(), rr.width(),
+                                                                         rr.height(), src.width(), src.height());
+                        p.save();
+                        p.setOpacity(std::clamp(o->opacity, 0.0, 1.0));
+                        p.setRenderHint(QPainter::SmoothPixmapTransform);
+                        p.setClipRect(rr, Qt::IntersectClip);
+                        const auto clip = makeClip();
+                        if (hasClip && !clip.isEmpty()) p.setClipPath(clip, Qt::IntersectClip);
+                        p.drawImage(QRectF(placement.x, placement.y, placement.width, placement.height), src);
+                        p.restore();
                         drew = true;
                     }
                 }
@@ -526,6 +549,22 @@ inline QPixmap renderPageThumbnail(const document::Document& doc, size_t pageInd
                     p.setBrush(QColor("#cbd5e1"));
                     if (hasClip) p.drawPath(makeClip());
                     else p.drawRect(rr);
+                    if (o->metadata.count("placeholder") && !hasClip) {
+                        p.save();
+                        p.setClipRect(rr, Qt::IntersectClip);
+                        p.fillRect(rr,QColor("#cce8ee"));
+                        p.setPen(Qt::NoPen);
+                        const auto radius=std::min(rr.width(),rr.height())*0.13;
+                        p.setBrush(QColor("#eca83c"));
+                        p.drawEllipse(rr.topLeft()+QPointF(rr.width()*0.7,rr.height()*0.3),radius,radius);
+                        p.setBrush(QColor("#5599a4"));
+                        p.drawPolygon(QPolygonF{rr.bottomLeft(),rr.topLeft()+QPointF(rr.width()*0.34,rr.height()*0.29),
+                                                rr.bottomRight()});
+                        p.setBrush(QColor("#135768"));
+                        p.drawPolygon(QPolygonF{rr.bottomLeft(),rr.center(),rr.bottomRight()-QPointF(0,rr.height()*0.38),
+                                                rr.bottomRight()});
+                        p.restore();
+                    }
                 }
                 break;
             }
@@ -601,17 +640,28 @@ inline QPixmap renderPageThumbnail(const document::Document& doc, size_t pageInd
             case document::ObjectKind::Text:
             case document::ObjectKind::VariableText: {
                 if (o->text.empty()) break;
-                p.setPen(Qt::NoPen);
-                p.setBrush(fill);
-                double frac = (o->text.size() <= 3) ? 0.50 : 0.80;
-                double bw = std::clamp(rr.width() * frac, 1.3, std::min(rr.width(), drawW * 0.78));
-                double bh = std::max(1.2, rr.height() * 0.34);
-                std::string al = "left";
-                if (auto itA = o->metadata.find("textAlign"); itA != o->metadata.end()) al = itA->second;
-                double bx = rr.left();
-                if (al == "center") bx = rr.left() + (rr.width() - bw) * 0.5;
-                else if (al == "right") bx = rr.right() - bw;
-                p.drawRect(QRectF(bx, rr.top() + (rr.height() - bh) * 0.5, bw, bh));
+                const auto align = o->metadata.find("textAlign");
+                const auto horizontal = align == o->metadata.end() ? Qt::AlignLeft :
+                    align->second == "center" ? Qt::AlignHCenter : align->second == "right" ? Qt::AlignRight : Qt::AlignLeft;
+                double px = rr.height() * 0.7;
+                if (auto it = o->metadata.find("fontSizePt"); it != o->metadata.end()) {
+                    bool ok = false;
+                    const double pt = QString::fromStdString(it->second).toDouble(&ok);
+                    if (ok) px = pt * 25.4 / 72 * scale;
+                }
+                if (px < 1.8) {
+                    const double w = rr.width() * (o->text.size() <= 3 ? 0.40 : 0.72);
+                    const double x = horizontal == Qt::AlignHCenter ? rr.center().x() - w / 2 :
+                                     horizontal == Qt::AlignRight ? rr.right() - w : rr.left();
+                    p.fillRect(QRectF(x, rr.center().y() - 0.25, w, 0.5), fill);
+                } else {
+                    QFont font(QString::fromStdString(o->fontFamily));
+                    font.setPixelSize(int(std::clamp(std::round(px), 2.0, 128.0)));
+                    font.setBold(o->metadata.count("fontBold") && o->metadata.at("fontBold") == "1");
+                    p.setFont(font);
+                    p.setPen(fill);
+                    p.drawText(rr, horizontal | Qt::AlignVCenter, QString::fromStdString(o->text));
+                }
                 break;
             }
             case document::ObjectKind::FinishingMark:
@@ -625,6 +675,7 @@ inline QPixmap renderPageThumbnail(const document::Document& doc, size_t pageInd
         if (hasRot) p.restore();
     }
 
+    p.restore();
     // Role pill badge for cover/planner/back pages
     if (page.role == "cover" || page.role == "planner" || page.role == "back") {
         QString badge = (page.role == "cover") ? "COV" : (page.role == "planner" ? "PLN" : "BCK");

@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.24)
 
 project(OmegaCalendarStudio
-    VERSION 2.3.0
+    VERSION 2.4.0
     DESCRIPTION "Offline-first desktop calendar designer and print production studio"
     LANGUAGES CXX
 )
@@ -104,12 +104,16 @@ omega_enable_warnings(omega-calendar-cli)
 
 # Optional Qt 6 Widgets desktop shell
 if(OMEGA_BUILD_GUI)
-    find_package(Qt6 REQUIRED COMPONENTS Core Gui Widgets Svg SvgWidgets)
+    find_package(Qt6 REQUIRED COMPONENTS Core Gui Widgets Svg SvgWidgets Network)
     set(CMAKE_AUTOMOC ON)
     set(CMAKE_AUTORCC ON)
     set(CMAKE_AUTOUIC ON)
 
     add_library(omega_desktop OBJECT
+        src/ui/studio_info.cpp
+        src/ui/guided.cpp
+        src/ui/studio_actions.cpp
+        src/ui/typing.cpp
         src/ui/main_window.cpp
         src/ui/dialogs.cpp
         src/canvas/calendar_scene.cpp
@@ -123,6 +127,7 @@ if(OMEGA_BUILD_GUI)
         omega_core
         Qt6::Core
         Qt6::Gui
+        Qt6::Network
         Qt6::Widgets
         Qt6::Svg
         Qt6::SvgWidgets
@@ -131,6 +136,8 @@ if(OMEGA_BUILD_GUI)
     target_link_libraries(omega-calendar-studio PRIVATE omega_desktop)
     omega_enable_warnings(omega_desktop)
     if(WIN32)
+        target_sources(omega-calendar-studio PRIVATE resources/brand/windows.rc)
+        target_include_directories(omega-calendar-studio PRIVATE resources/brand)
         set_target_properties(omega-calendar-studio PROPERTIES WIN32_EXECUTABLE TRUE)
     endif()
     omega_enable_warnings(omega-calendar-studio)
@@ -164,7 +171,14 @@ if(OMEGA_BUILD_TESTS)
         add_executable(omega_workspace_tests tests/gui/workspace.cpp)
         target_link_libraries(omega_workspace_tests PRIVATE omega_desktop)
         add_test(NAME omega_workspace COMMAND omega_workspace_tests)
-        set_tests_properties(omega_project_session omega_workspace PROPERTIES
+        add_executable(omega_audit_tests tests/gui/studio_audit.cpp)
+        target_link_libraries(omega_audit_tests PRIVATE omega_desktop)
+        add_test(NAME omega_studio_audit COMMAND omega_audit_tests)
+        add_executable(omega_typing_tests tests/gui/typing_test.cpp)
+        target_link_libraries(omega_typing_tests PRIVATE omega_desktop)
+        omega_enable_warnings(omega_typing_tests)
+        add_test(NAME omega_typing COMMAND omega_typing_tests)
+        set_tests_properties(omega_project_session omega_workspace omega_studio_audit omega_typing PROPERTIES
             ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 90)
     endif()
 endif()

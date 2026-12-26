@@ -1,3 +1,5 @@
+#include "document/calendar_table_generator.hpp"
+#include <algorithm>
 #include "batch/batch_service.hpp"
 #include "core/cmyk_palettes.hpp"
 #include "calendar/civil_date.hpp"
@@ -272,4 +274,106 @@ OMEGA_TEST(BATCH_artwork_preflight_and_reruns) {
     CHECK(blocked.failed == 1 && !fs::exists(blocked.outcomes[0].outputPath));
     CHECK(blocked.outcomes.front().error.find("MISSING_THABAN") != std::string::npos);
     for (const auto* rep : {&bmp, &second, &bad, &blocked}) fs::remove_all(rep->outputDir);
+}
+
+OMEGA_TEST(PRINT_protect_generated_calendar_numbers) {
+    auto model = calendar::CalendarService::generate({2027,1,1},{});
+    document::BlankDocumentOptions opts;
+    opts.calendarPages=1;
+    opts.tableOptions.includeHolidays=false;
+    opts.tableOptions.includeThaban=false;
+    auto doc=document::CalendarTableGenerator::createBlankDocument(opts,model);
+    doc.calendarSettings["numerals"]=0;
+    auto blocked=[&] {return preflight::PreflightService::check(doc,model).hasBlockingErrors();};
+    CHECK(!blocked());
+    auto& objects=doc.pages.front().objects;
+    auto day=std::find_if(objects.begin(),objects.end(),[](const auto& o){
+        return o.metadata.at("calRole")=="dateNum" && o.text=="5";
+    });
+    CHECK(day!=objects.end());
+    day->text="8";
+    CHECK(blocked());
+    day->text="৫";
+    CHECK(blocked());
+    day->text="5";
+    day->visible=false;
+    CHECK(blocked());
+    day->visible=true;
+    auto copy=*day;
+    objects.erase(day);
+    CHECK(blocked());
+    objects.push_back(copy);
+    CHECK(!blocked());
+    objects.push_back(copy);
+    CHECK(blocked());
+}
+
+OMEGA_TEST(PRINT_cross_year_and_personal_events) {
+    auto model=calendar::CalendarService::generate({2027,7,12},{});
+    calendar::HolidayEntry h;
+    h.date={2027,1,1};
+    h.nameEn="New Year";
+    calendar::CalendarService::attachDatasets(model,{h},"","",{},"","");
+    document::BlankDocumentOptions opts;
+    opts.tableOptions.events["2028-02-29"]="Birthday";
+    auto doc=document::CalendarTableGenerator::createBlankDocument(opts,model);
+    auto report=preflight::PreflightService::check(doc,model);
+    int gaps=0,lunar=0;
+    for (const auto& f:report.findings) {
+        if (f.code=="HOLIDAY_GAP") {++gaps; CHECK(f.message.find("2028")!=std::string::npos);}
+        if (f.code=="THABAN_GAP") ++lunar;
+    }
+    CHECK(gaps==1);
+    CHECK(lunar==12);
+    opts.tableOptions.includeHolidays=false;
+    opts.tableOptions.includeThaban=false;
+    doc=document::CalendarTableGenerator::createBlankDocument(opts,model);
+    CHECK(!preflight::PreflightService::check(doc,model).hasBlockingErrors());
+    auto& feb=doc.pages.at(7).objects;
+    CHECK(std::any_of(feb.begin(),feb.end(),[](const auto& o){return o.text=="Birthday";}));
+}
+
+OMEGA_TEST(PRINT_month_titles_and_position_checks_across_years) {
+    auto model=calendar::CalendarService::generate({2027,12,2},{});
+    document::BlankDocumentOptions opts;
+    opts.calendarPages=1;
+    opts.tableOptions.includeHolidays=false;
+    opts.tableOptions.includeThaban=false;
+    opts.tableOptions.gridMode=document::TableGridMode::Borderless;
+    auto doc=document::CalendarTableGenerator::createBlankDocument(opts,model);
+    int titles=0;
+    document::DocObject* number=nullptr;
+    for(auto& o:doc.pages.front().objects) {
+        if(o.metadata.at("calRole")=="monthTitle") {
+            CHECK(o.text.find(titles==0?"2027":"2028")!=std::string::npos);
+            ++titles;
+        }
+        if(o.metadata.at("calRole")=="dateNum") number=&o;
+    }
+    CHECK(titles==2);
+    CHECK(number);
+    CHECK(!preflight::PreflightService::check(doc,model).hasBlockingErrors());
+    number->bounds.x=1000;
+    number->bounds.y=2000;
+    CHECK(preflight::PreflightService::check(doc,model).hasBlockingErrors());
+}
+OMEGA_TEST(PRINT_check_linked_headings_and_selected_pages) {
+    auto model=calendar::CalendarService::generate({2027,1,2},{});
+    document::BlankDocumentOptions opts;
+    opts.calendarPages=2;
+    opts.tableOptions.includeHolidays=false;
+    opts.tableOptions.includeThaban=false;
+    auto doc=document::CalendarTableGenerator::createBlankDocument(opts,model);
+    document::DocObject title;
+    title.kind=document::ObjectKind::Text;
+    title.id="heading";title.text="First";
+    title.bounds={10000,10000,100000,10000};
+    doc.pages[1].objects.push_back(title);
+    title.id="another";title.text="Second";
+    title.metadata["designSource"]="master";
+    doc.pages[1].objects.push_back(title);
+    CHECK(preflight::PreflightService::check(doc,model).hasBlockingErrors());
+    CHECK(!preflight::PreflightService::check(doc,model,{},0).hasBlockingErrors());
+    CHECK(preflight::PreflightService::check(doc,model,{},1).hasBlockingErrors());
+    CHECK(preflight::PreflightService::check(doc,model,{},2).hasBlockingErrors());
 }

@@ -14,6 +14,7 @@
 #include <cstdint>
 #include <fstream>
 #include <limits>
+#include <set>
 #include <string>
 
 using namespace omega;
@@ -107,6 +108,24 @@ OMEGA_TEST(REAL_2027_manipur_holiday_and_thaban_full_coverage) {
     auto pre = preflight::PreflightService::check(doc, cal, pfOpts);
     CHECK(!pre.hasBlockingErrors());
     CHECK(pre.errorCount() == 0);
+    document::BlankDocumentOptions wall;
+    wall.trimWidthMm=210;
+    wall.trimHeightMm=297;
+    auto design=document::CalendarTableGenerator::createBlankDocument(wall,cal);
+    auto checkPair=[&](int month, std::string iso, std::string first, std::string second) {
+        const document::DocObject *date=nullptr, *caption=nullptr;
+        for (const auto& o:design.pages.at(month-1).objects) {
+            if (!o.metadata.count("isoDate") || o.metadata.at("isoDate")!=iso) continue;
+            if (o.metadata.at("calRole")=="dateNum") date=&o;
+            if (o.metadata.at("calRole")=="holidayText") caption=&o;
+        }
+        CHECK(date && caption);
+        CHECK(caption->text.find(first)!=std::string::npos);
+        CHECK(caption->text.find(second)!=std::string::npos);
+        CHECK(date->bounds.y+date->bounds.h<=caption->bounds.y);
+    };
+    checkPair(4,"2027-04-07","Cheiraoba","Hun-Thadou");
+    checkPair(9,"2027-09-30","Irawat","Tarpon Loiba");
 }
 
 OMEGA_TEST(REAL_manipur_dictionaries_loaded) {
@@ -1626,5 +1645,134 @@ OMEGA_TEST(Calendar_language_uses_holiday_translations_and_never_lunar_columns) 
             }
         }
         CHECK(cells == 2 && legend == 2);
+    }
+}
+
+OMEGA_TEST(EXP_cmyk_mixed_keyboard_scripts) {
+    auto doc = document::TemplateFactory::createDocument("wall-monthly-demy-placeholder", "Keyboard", 2027, 1, 1);
+    auto cal = calendar::CalendarService::generate({2027, 1, 1}, {});
+    document::DocObject label;
+    label.kind = document::ObjectKind::Text;
+    label.id = "multilingual";
+    label.bounds = {20000,20000,160000,20000};
+    label.text = "ꯃꯤꯇꯩ বাংলা हिन्दी २०२७";
+    doc.pages.front().objects = {label};
+    export_engine::CmykPdfOptions opts;
+    const std::string fonts = std::string(OMEGA_SOURCE_DIR) + "/resources/fonts/";
+    opts.meiteiFontPath = fonts + "NotoSansMeeteiMayek-Regular.ttf";
+    opts.bengaliFontPath = fonts + "NotoSansBengali-Regular.ttf";
+    opts.devanagariFontPath = fonts + "NotoSansDevanagari-Regular.ttf";
+    export_engine::CmykPrepressReport report;
+    auto pdf = export_engine::CmykPdfWriter::exportDocumentBytes(doc, cal, opts, report);
+    CHECK(report.ok);
+    CHECK(report.embeddedUnicodeFontCount == 3);
+    CHECK(pdf.find("/F7 ") != std::string::npos);
+    CHECK(pdf.find("OmegaNotoDevanagari") != std::string::npos);
+}
+
+OMEGA_TEST(PRINT_collection_keeps_editable_dates_photos_and_directory) {
+    using namespace document;
+    auto cal=calendar::CalendarService::generate({2027,1,12},{});
+    auto hol=datasets::DatasetService::previewImport(readFixture("resources/datasets/manipur_holiday_list_2027.csv"),
+        {},datasets::DatasetKind::Holiday,2027,"holiday.csv");
+    auto lunar=datasets::DatasetService::previewImport(readFixture("resources/datasets/manipur_thaban_list_2027.csv"),
+        {},datasets::DatasetKind::Thaban,2027,"lunar.csv");
+    calendar::CalendarService::attachDatasets(cal,hol.holidays,"",hol.sha256,lunar.thaban,"",lunar.sha256);
+    struct Sample { PrintLayout layout; double w,h; int pages,photos,cols,rows; };
+    for(auto sample:{Sample{PrintLayout::Journal,492.76,736.6,1,0,3,4},
+                     Sample{PrintLayout::Mount,482.6,736.6,1,3,3,4},
+                     Sample{PrintLayout::Lunar,241.3,495.3,4,0,1,3},
+                     Sample{PrintLayout::Campus,242.57,165.1,12,12,1,1}}) {
+        BlankDocumentOptions opts;
+        opts.printLayout=sample.layout;
+        opts.calendarPages=sample.pages;
+        opts.trimWidthMm=sample.w;
+        opts.trimHeightMm=sample.h;
+        opts.title="Manipur";
+        if (sample.layout==PrintLayout::Campus) opts.safeMarginMm=6;
+        auto doc=CalendarTableGenerator::createBlankDocument(opts,cal);
+        CHECK(int(doc.pages.size())==sample.pages);
+        int photos=0,tables=0;
+        std::map<std::string,int> roles;
+        std::set<std::string> dates;
+        for (auto& page:doc.pages) {
+            std::set<std::string> ids;
+            for(auto& o:page.objects) {
+                CHECK(ids.insert(o.id).second);
+                if(o.kind==ObjectKind::Image && o.metadata.count("placeholder")) ++photos;
+                if(o.metadata.count("tableCols")) {
+                    ++tables;
+                    CHECK(std::stoi(o.metadata.at("tableCols"))==sample.cols);
+                    CHECK(std::stoi(o.metadata.at("tableRows"))==sample.rows);
+                }
+                if(o.metadata.count("calRole")) {
+                    const auto& role=o.metadata.at("calRole");
+                    ++roles[role];
+                    if(role=="dateNum") dates.insert(o.metadata.at("isoDate"));
+                    if(role=="holidayText") CHECK(std::stod(o.metadata.at("fontSizePt"))>=5);
+                }
+            }
+        }
+        CHECK(photos==sample.photos && tables==sample.pages);
+        CHECK(dates.size()==365 && roles["dateNum"]==365 && roles["thaban"]==365);
+        CHECK(roles["holidayText"]==63 && roles["monthTitle"]==12);
+        if(sample.layout!=PrintLayout::Journal) continue;
+        CHECK(roles["keyDate"]==63);
+        auto& page=doc.pages.front();
+        CalendarTableOptions edit;
+        edit.editedEventDate="2027-01-05";
+        edit.events[edit.editedEventDate]="Birthday";
+        std::string table;
+        for (auto& o:page.objects) if(o.metadata.count("tableId"))table=o.metadata.at("tableId");
+        CHECK(CalendarTableGenerator::refreshTablePreserveStyles(page,table,cal,edit)>0);
+        int keys=0,entries=0;
+        for (auto& o:page.objects) if(o.metadata.count("calRole")) {
+            const auto& role=o.metadata.at("calRole");
+            if(role=="keyDate")++keys;
+            if(role=="holidayText")++entries;
+        }
+        CHECK(keys==64 && entries==64);
+    }
+}
+
+OMEGA_TEST(PHOTO_layouts_keep_header_footer_and_frames_separate) {
+    using namespace document;
+    auto cal=calendar::CalendarService::generate({2027,1,12},{});
+    struct Spec { PrintLayout layout; double width,height; int pages,photos; };
+    for(auto s:{Spec{PrintLayout::Panorama,297,420,12,1},Spec{PrintLayout::Triptych,297,420,12,3},
+                Spec{PrintLayout::Portrait,420,297,12,1},Spec{PrintLayout::Mosaic,420,297,12,4},
+                Spec{PrintLayout::Seasons,457,584,6,1},Spec{PrintLayout::Horizon,594,420,4,1},
+                Spec{PrintLayout::Exhibit,594,841,1,5},Spec{PrintLayout::Filmstrip,420,297,12,3}}) {
+        BlankDocumentOptions bo;
+        bo.trimWidthMm=s.width; bo.trimHeightMm=s.height; bo.calendarPages=s.pages; bo.printLayout=s.layout;
+        bo.title="Mountain Studio";bo.subtitle="Field notes";bo.footer="Address";bo.contact="Email";
+        bo.logoWidth=800;bo.logoHeight=400;bo.logoData="sample";bo.logoPath="assets/logo.png";
+        auto doc=CalendarTableGenerator::createBlankDocument(bo,cal);
+        CHECK(int(doc.pages.size())==s.pages);
+        CHECK(doc.assets.size()==1);
+        std::set<std::string> dates;
+        for(const auto& page:doc.pages) {
+            std::set<std::string> ids,links;
+            int photos=0,logos=0;
+            auto safe=page.boxes.safeBox();
+            auto& objects=page.objects;
+            for(auto& o:objects) {
+                CHECK(ids.insert(o.id).second);
+                if(o.metadata.count("designSource"))links.insert(o.metadata.at("designSource"));
+                if(o.metadata.count("calRole") && o.metadata.at("calRole")=="dateNum")dates.insert(o.metadata.at("isoDate"));
+                if(o.kind!=ObjectKind::Image)continue;
+                if(o.assetPath.empty())++photos;
+                else {++logos;CHECK(std::abs(o.bounds.w-2*o.bounds.h)<=1);}
+                const auto& a=o.bounds;
+                CHECK(a.x>=safe.x && a.y>=safe.y && a.x+a.w<=safe.x+safe.w+1 && a.y+a.h<=safe.y+safe.h+1);
+                for(auto& other:objects) {
+                    if(other.id==o.id || other.kind==ObjectKind::Rect) continue;
+                    const auto& b=other.bounds;
+                    CHECK(a.x+a.w<=b.x+1 || b.x+b.w<=a.x+1 || a.y+a.h<=b.y+1 || b.y+b.h<=a.y+1);
+                }
+            }
+            CHECK(photos==s.photos && logos==1 && links.size()==4);
+        }
+        CHECK(dates.size()==365);
     }
 }
