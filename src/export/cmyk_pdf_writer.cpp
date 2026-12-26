@@ -2,7 +2,7 @@
 #include "preflight/preflight_service.hpp"
 #ifdef OMEGA_QT_JPEG
 #include <QImage>
-#else
+#elif !defined(OMEGA_NO_JPEG)
 #include <csetjmp>
 #include <cstdio>
 #include <jpeglib.h>
@@ -160,7 +160,9 @@ std::string weekdayShortEn(int wdSun0) {
     return kNames[wdSun0 % 7];
 }
 
-#ifdef OMEGA_QT_JPEG
+#ifdef OMEGA_NO_JPEG
+bool decodeJpeg(const std::string&, EmbeddedRasterImage&) { return false; }
+#elif defined(OMEGA_QT_JPEG)
 bool decodeJpeg(const std::string& bytes, EmbeddedRasterImage& image) {
     if (!bytes.starts_with("\xff\xd8")) return false;
     auto source = QImage::fromData(reinterpret_cast<const uchar*>(bytes.data()),
@@ -2048,6 +2050,11 @@ std::string CmykPdfWriter::exportDocumentBytes(
                     int xObjId = ensureImageXObject(obj->assetPath);
                     if (!xObjId && !obj->assetPath.empty()) {
                         reportOut.error = "Cannot decode artwork: " + obj->assetPath;
+#ifdef OMEGA_NO_JPEG
+                        auto asset = doc.assets.find(obj->assetPath);
+                        if (asset != doc.assets.end() && asset->second.starts_with("\xff\xd8"))
+                            reportOut.error = "JPEG support unavailable. Use PNG or rebuild with libjpeg: " + obj->assetPath;
+#endif
                         return {};
                     }
                     std::string clipShape = parseMetaStrPdf(*obj, "clipShape");

@@ -17,9 +17,6 @@ find_package(SQLite3 REQUIRED)
 find_package(ZLIB REQUIRED)
 
 find_package(JPEG QUIET)
-if(NOT JPEG_FOUND AND NOT OMEGA_BUILD_GUI)
-    message(FATAL_ERROR "Install libjpeg development files for headless JPEG support")
-endif()
 
 # Required HarfBuzz shaping for accurate GSUB/GPOS Indic & Meitei Mayek PDF export
 find_package(harfbuzz CONFIG QUIET)
@@ -78,11 +75,14 @@ target_link_libraries(omega_core PUBLIC
 
 if(JPEG_FOUND)
     target_link_libraries(omega_core PRIVATE JPEG::JPEG)
-else()
+elseif(OMEGA_BUILD_GUI)
     # Desktop installations can use Qt's bundled JPEG codec.
     find_package(Qt6 REQUIRED COMPONENTS Gui)
     target_link_libraries(omega_core PRIVATE Qt6::Gui)
     target_compile_definitions(omega_core PRIVATE OMEGA_QT_JPEG)
+else()
+    message(WARNING "JPEG unavailable. Headless exports will reject JPEG artwork. Install libjpeg-dev to enable it.")
+    target_compile_definitions(omega_core PUBLIC OMEGA_NO_JPEG)
 endif()
 
 if(DEFINED OMEGA_HARFBUZZ_TARGET)

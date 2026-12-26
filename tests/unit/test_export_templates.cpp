@@ -616,8 +616,8 @@ OMEGA_TEST(EXP_image_flip_and_preset_parity) {
     auto doc = document::TemplateFactory::createDocument("wall-monthly-a3-classic", "Photo Parity", 2027, 1, 1);
     auto cal = calendar::CalendarService::generate({2027, 1, 1}, {});
 
-    std::string assetKey = "assets/tiny.jpg";
-    doc.assets[assetKey] = readFixture("tests/fixtures/red.jpg");
+    std::string assetKey = "assets/tiny.bmp";
+    doc.assets[assetKey] = readFixture("tests/fixtures/red.bmp");
 
     bool updated = false;
     for (auto& obj : doc.pages[0].objects) {

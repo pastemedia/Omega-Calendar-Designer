@@ -245,11 +245,20 @@ OMEGA_TEST(BATCH_artwork_preflight_and_reruns) {
             doc, model, {client}, out.string(), std::string(OMEGA_SOURCE_DIR) + "/tests/fixtures");
     };
     auto bmp = run("red.bmp");
-    auto jpeg = run("red.jpg");
-    CHECK(bmp.succeeded == 1 && jpeg.succeeded == 1);
-    CHECK(bmp.outputDir != jpeg.outputDir);
-    CHECK(fs::exists(bmp.manifestPath) && fs::exists(jpeg.manifestPath));
-    for (const auto* rep : {&bmp, &jpeg}) {
+#ifdef OMEGA_NO_JPEG
+    auto unsupported = run("red.jpg");
+    CHECK(unsupported.failed == 1);
+    CHECK(unsupported.outcomes[0].error.find("JPEG support unavailable") != std::string::npos);
+    CHECK(!fs::exists(unsupported.outcomes[0].outputPath));
+    fs::remove_all(unsupported.outputDir);
+    auto second = run("red.bmp");
+#else
+    auto second = run("red.jpg");
+#endif
+    CHECK(bmp.succeeded == 1 && second.succeeded == 1);
+    CHECK(bmp.outputDir != second.outputDir);
+    CHECK(fs::exists(bmp.manifestPath) && fs::exists(second.manifestPath));
+    for (const auto* rep : {&bmp, &second}) {
         std::ifstream file(rep->outcomes[0].outputPath, std::ios::binary);
         std::string pdf((std::istreambuf_iterator<char>(file)), {});
         CHECK(pdf.find("/Subtype /Image") != std::string::npos);
@@ -262,5 +271,5 @@ OMEGA_TEST(BATCH_artwork_preflight_and_reruns) {
     auto blocked = run("red.jpg");
     CHECK(blocked.failed == 1 && !fs::exists(blocked.outcomes[0].outputPath));
     CHECK(blocked.outcomes.front().error.find("MISSING_THABAN") != std::string::npos);
-    for (const auto* rep : {&bmp, &jpeg, &bad, &blocked}) fs::remove_all(rep->outputDir);
+    for (const auto* rep : {&bmp, &second, &bad, &blocked}) fs::remove_all(rep->outputDir);
 }

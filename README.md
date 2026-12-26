@@ -7,7 +7,7 @@ This repository implements the **C++20 core engine (`omega_core`)**, **headless 
 
 ## Build & Test (Headless Core)
 
-Use CMake 3.24+, a C++20 compiler and the development packages for SQLite3, zlib, libjpeg-turbo and HarfBuzz. On Ubuntu install `cmake ninja-build libsqlite3-dev zlib1g-dev libjpeg-dev libharfbuzz-dev`. GUI builds can use Qt’s JPEG codec when libjpeg development files are absent. The GUI test runs Qt offscreen and checks project switching, recovery prompts and calendar settings.
+Use CMake 3.24+, a C++20 compiler and the development packages for SQLite3, zlib, libjpeg-turbo and HarfBuzz. On Ubuntu install `cmake ninja-build libsqlite3-dev zlib1g-dev libjpeg-dev libharfbuzz-dev`. Without libjpeg development files, GUI builds use Qt’s JPEG codec. Headless builds without a JPEG decoder reject JPEG jobs with a diagnostic and still accept BMP and supported PNG images. The GUI test runs Qt offscreen and checks project switching, recovery prompts and calendar settings.
 
 ```bash
 cmake -S . -B build -G Ninja -DOMEGA_BUILD_GUI=OFF -DOMEGA_BUILD_TESTS=ON
