@@ -700,7 +700,8 @@ struct Coord {
 
 bool emitShapePathPdf(std::ostringstream& s, const Coord& co, double x, double y, double w, double h,
                       const std::string& variant) {
-    if (auto* a = document::findAsset(variant)) {
+    document::VectorAsset custom{};
+    if (auto* a = document::resolveVector(variant,custom)) {
         document::visitAsset(*a,x,y,w,h,[&](char op, const auto& coords, int count) {
             for (int i=0; i<count; i+=2)
                 s << co.x(coords[i]) << ' ' << co.yTop(coords[i+1]) << ' ';
@@ -1664,7 +1665,7 @@ std::string CmykPdfWriter::exportDocumentBytes(
                                                    : (hasStroke ? "S\n" : nullptr));
                     if (paintOp) {
                         if (!sv.empty() && emitShapePathPdf(cs, co, x, y, w, h, sv)) {
-                            if (!noFill && document::findAsset(sv)) cs << (hasStroke ? "B*\n" : "f*\n");
+                            if (!noFill && (sv.starts_with("curve:") || document::findAsset(sv))) cs << (hasStroke ? "B*\n" : "f*\n");
                             else cs << paintOp;
                         } else {
                             cs << co.x(x) << ' ' << co.yRect(y, h) << ' ' << mmToPt(w) << ' ' << mmToPt(h)

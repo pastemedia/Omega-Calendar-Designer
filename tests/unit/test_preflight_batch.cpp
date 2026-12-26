@@ -377,3 +377,26 @@ OMEGA_TEST(PRINT_check_linked_headings_and_selected_pages) {
     CHECK(preflight::PreflightService::check(doc,model,{},1).hasBlockingErrors());
     CHECK(preflight::PreflightService::check(doc,model,{},2).hasBlockingErrors());
 }
+
+OMEGA_TEST(PRINT_effective_resolution_accounts_for_crop_and_frame_height) {
+    auto cal=calendar::CalendarService::generate({2027,1,1},{});
+    auto doc=document::TemplateFactory::createDocument("desk-8x6-tent","Photo",2027,1,1);
+    document::DocObject o;
+    o.id="photo";o.kind=document::ObjectKind::Image;o.assetPath="assets/one.jpg";
+    o.imagePixelW=1200;o.imagePixelH=800;
+    o.bounds={10000,10000,50800,50800};
+    doc.assets[o.assetPath]="encoded";
+    doc.pages.front().objects={o};
+    auto low=[&]{
+        auto report=preflight::PreflightService::check(doc,cal);
+        for (const auto& issue:report.findings) if (issue.code=="LOW_EFFECTIVE_PPI") return true;
+        return false;
+    };
+    CHECK(!low());
+    auto& image=doc.pages.front().objects.front();
+    image.metadata["cropTop"]="40";
+    CHECK(low());
+    image.metadata.clear();
+    image.bounds.h=76200;
+    CHECK(low());
+}

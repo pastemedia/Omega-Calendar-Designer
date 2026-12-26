@@ -18,6 +18,7 @@ public:
 
 signals:
     void viewportTransformed();
+    void assetDropped(const QString& id, int64_t x, int64_t y);
     void imageFileDropped(const QString& filePath, int64_t xUm, int64_t yUm);
     void imageFileDroppedOnObject(const QString& objectId, const QString& filePath);
     void nudgeRequested(double dxMm, double dyMm);

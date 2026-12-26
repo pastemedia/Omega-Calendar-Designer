@@ -1,4 +1,8 @@
+#include <QScreen>
 #include <array>
+#include "document/vector_assets.hpp"
+#include <QColorDialog>
+#include <QInputDialog>
 #include "core/sha256.hpp"
 #include <QFile>
 #include <QFileInfo>
@@ -243,6 +247,7 @@ void MainWindow::welcome() {
         return b;
     };
     add("Create a calendar",[this]{guidedNew();})->setDefault(true);
+    add("Business calendar · photo and industry icons",[this]{businessTemplate();});
     add("Open a project…",[this]{loadOcal();});
     add("Advanced setup and CSV import…",[this]{openNewProjectDialog();});
     bool first = true;
@@ -288,11 +293,14 @@ void MainWindow::guidedNew() {
     QWizard wiz(this);
     wiz.setWindowTitle("New calendar");
     wiz.setMinimumSize(760,528);
+    wiz.resize(800,std::clamp(wiz.screen()->availableGeometry().height()-110,528,700));
     wiz.setStyleSheet("QWizard QPushButton:disabled { color: #9097a3; background: #454950; }");
     wiz.setButtonText(QWizard::FinishButton,"Create calendar");
     auto* first = new QWizardPage;
     first->setTitle("Choose a layout");
-    first->setSubTitle("Choose a format, then personalise the printed text and calendar dates.");
+    first->setSubTitle(property("businessWizard").toBool()
+        ? "Exhibit is selected. Choose Next to select your industry, add your logo and set the dates."
+        : "Choose a format, then personalise the printed text and calendar dates.");
     first->setStyleSheet("QToolButton {background:#30343b;color:white;padding:6px;border:2px solid transparent;}"
                          "QToolButton:hover {border-color:#90b6ed;} QToolButton:checked {background:#213e64;border-color:#65a6ff;}");
     auto* firstLayout=new QVBoxLayout(first);
@@ -364,10 +372,22 @@ void MainWindow::guidedNew() {
         choices.button(selected[index])->setChecked(true);
     });
     choices.button(0)->setChecked(true);
+    if (property("businessWizard").toBool()) {
+        tabs->setCurrentIndex(1);
+        choices.button(14)->setChecked(true);
+    }
     wiz.addPage(first);
     auto* second = new QWizardPage;
     second->setTitle("Dates and calendar information");
-    auto* form = new QFormLayout(second);
+    auto* holder=new QVBoxLayout(second);
+    auto* scroll=new QScrollArea;
+    scroll->setObjectName("propsScroll");
+    scroll->setWidgetResizable(true);
+    scroll->setFrameShape(QFrame::NoFrame);
+    auto* fields=new QWidget;
+    auto* form = new QFormLayout(fields);
+    scroll->setWidget(fields);
+    holder->addWidget(scroll);
     auto* title = new QLineEdit("My calendar");
     enableKeyboard(title);
     auto field=[](QString id,QString hint){
@@ -412,6 +432,43 @@ void MainWindow::guidedNew() {
     auto* style=new QComboBox;
     style->addItems({"Classic grid","Open · borderless","Ledger · ruled rows","Holiday key · list below grid","Large print · four quarterly sheets","A1 year poster · 594 × 841 mm with holiday key"});
     form->addRow("Style",style);
+    auto* industry=new QComboBox;
+    industry->setObjectName("businessCategory");
+    industry->addItem("Photo collage · five pictures");
+    for (const auto& a:document::vectorAssets) {
+        if (QString(a.id).startsWith("biz-") && industry->findText(a.category)<0)
+            industry->addItem(a.category,a.colour);
+    }
+    if (property("businessWizard").toBool()) industry->setCurrentIndex(1);
+    form->addRow("Business",industry);
+    industry->setToolTip("Keep one wide photo and add four editable industry icons.");
+    auto* language=new QComboBox;
+    language->addItems({"Current language","English","Meitei Mayek","Bengali script (Manipuri)","Hindi"});
+    language->setObjectName("setupLanguage");
+    form->addRow("Language",language);
+    auto* kit=new QComboBox;
+    kit->addItem("Enter new details");
+    QSettings prefs;
+    prefs.beginGroup("brandKits3");
+    for (auto key:prefs.childGroups()) kit->addItem(prefs.value(key+"/title").toString(),key);
+    auto* remember=new QCheckBox("Save kit locally");
+    remember->setToolTip("Keep the heading, contact details and logo in this user account. The same heading replaces a saved kit.");
+    auto* kits=new QHBoxLayout;
+    kits->addWidget(kit,1);kits->addWidget(remember);
+    form->addRow("Brand kit",kits);
+    connect(kit,&QComboBox::activated,second,[&](int index) {
+        const QString prefix=kit->currentData().toString()+"/";
+        for (auto* edit:{title,subtitle,footer,contact})
+            edit->setText(index?prefs.value(prefix+edit->objectName()).toString():QString{});
+        logoData=index?prefs.value(prefix+"logo").toByteArray():QByteArray{};
+        logoExtension=prefs.value(prefix+"ext").toString();
+        const auto image=QImage::fromData(logoData);
+        logoSize=image.size();
+        logo->setIcon(image.isNull()?QIcon{}:QIcon(QPixmap::fromImage(image.scaled(48,32,Qt::KeepAspectRatio))));
+        logo->setText(image.isNull()?"Choose logo…":"Remove logo");
+    });
+    title->setObjectName("title");
+    auto* choosePhotos=new QCheckBox("Choose photos immediately after creating the calendar");
     connect(&choices,&QButtonGroup::idToggled,second,[style](int i,bool checked){
         if(!checked)return;
         if(i>=4 && style->currentIndex()>=4) style->setCurrentIndex(0);
@@ -421,7 +478,7 @@ void MainWindow::guidedNew() {
     auto* lunar = new QCheckBox("Include Thaban (lunar dates)");
     hol->setChecked(true); lunar->setChecked(true);
     auto* info = new QLabel;
-    info->setMinimumHeight(108);
+    info->setMinimumHeight(92);
     info->setAlignment(Qt::AlignTop | Qt::AlignLeft);
     info->setTextFormat(Qt::PlainText);
     info->setWordWrap(true);
@@ -431,14 +488,22 @@ void MainWindow::guidedNew() {
     form->addRow("Subtitle",subtitle);
     form->addRow("Footer left",footer);
     form->addRow("Footer right",contact);
-    form->addRow("First month",start); form->addRow("Week starts",week);
-    form->addRow(hol); form->addRow(lunar); form->addRow(info);
+    auto* dates=new QHBoxLayout;
+    dates->addWidget(start,1);dates->addWidget(new QLabel("Week starts"));dates->addWidget(week);
+    form->addRow("First month",dates);
+    form->addRow(choosePhotos);
+    auto* dataRow=new QHBoxLayout;dataRow->addWidget(hol);dataRow->addWidget(lunar);dataRow->addStretch();
+    form->addRow(dataRow); form->addRow(info);
     wiz.addPage(second);
     auto refresh = [&]{
         auto a = start->date();
         const auto& preset=presets[choices.checkedId()];
         const bool branded=preset.layout!=PrintLayout::Standard;
-        form->setRowVisible(logo,document::isPhotoLayout(preset.layout));
+        const bool pictures=document::isPhotoLayout(preset.layout);
+        form->setRowVisible(industry,preset.layout==PrintLayout::Exhibit);
+        form->setRowVisible(kits,pictures);
+        form->setRowVisible(choosePhotos,pictures);
+        form->setRowVisible(logo,pictures);
         for(auto* field:{subtitle,footer,contact})
             form->setRowVisible(field,document::isPhotoLayout(preset.layout));
         if (auto* label=qobject_cast<QLabel*>(form->labelForField(title)))
@@ -447,18 +512,33 @@ void MainWindow::guidedNew() {
         auto missing=infoData.missing;
         bool ok = missing.empty();
         info->setText(span(a,12) + QString(" · %1 page(s)\n").arg(style->currentIndex()==4?4:style->currentIndex()==5?1:options(choices.checkedId()).calendarPages)
-            + (branded?preset.hint+"\n":QString{}) + infoData.holidays+"\n"+infoData.lunar+"\n"
+            + (preset.layout==PrintLayout::Exhibit && industry->currentIndex() ? "One wide photo and four editable icons\n" : branded?preset.hint+"\n":QString{}) + infoData.holidays+"\n"+infoData.lunar+"\n"
             + (ok ? "Double-click a date to add a birthday or event." :
             "Missing records — " + missing.join(", ") + ". Uncheck missing layers or use Advanced setup to load CSV files."));
         wiz.button(QWizard::FinishButton)->setEnabled(ok);
     };
     connect(&wiz,&QWizard::currentIdChanged,&wiz,refresh);
     connect(style,&QComboBox::currentIndexChanged,&wiz,refresh);
+    connect(industry,&QComboBox::currentIndexChanged,&wiz,refresh);
     connect(start,&QDateEdit::dateChanged,&wiz,refresh);
     connect(hol,&QCheckBox::toggled,&wiz,refresh);
     connect(lunar,&QCheckBox::toggled,&wiz,refresh);
     if (!wiz.exec() || !confirmReplacement()) return;
     auto bo = options(choices.checkedId());
+    if (language->currentIndex()) {
+        int index=language->currentIndex()-1;
+        const QStringList tags{"en","mni-Mtei","mni-Beng","hi-Deva"};
+        QFile f(":/dictionaries/"+tags[index]+".json");
+        localization::Dictionary fresh;
+        std::string error;
+        if (!f.open(QIODevice::ReadOnly) || !fresh.loadFromJsonString(f.readAll().toStdString(),error)) {
+            QMessageBox::warning(this,"Language","Cannot load the selected dictionary.");return;
+        }
+        dict_=std::move(fresh);
+        bo.tableOptions.numeralScript=static_cast<localization::NumeralScript>(index);
+        if (index==1 || index==2) bo.tableOptions.thabanScript=static_cast<localization::LocaleId>(index);
+        if (index!=0) bo.tableOptions.secondaryWeekdayLocale=localization::LocaleId::En;
+    }
     bo.title = title->text().trimmed().toStdString();
     if (document::isPhotoLayout(bo.printLayout)) {
         if(!logoData.isEmpty()){
@@ -466,6 +546,16 @@ void MainWindow::guidedNew() {
             bo.logoWidth=logoSize.width();bo.logoHeight=logoSize.height();
             bo.logoPath="assets/"+core::sha256Hex(bo.logoData).substr(0,16)+"."+logoExtension.toStdString();
         }
+        if (remember->isChecked() && !title->text().trimmed().isEmpty()) {
+            auto key=QString::fromStdString(core::sha256Hex(bo.title))+"/";
+            for (auto* edit:{title,subtitle,footer,contact}) prefs.setValue(key+edit->objectName(),edit->text());
+            prefs.setValue(key+"logo",logoData);
+            prefs.setValue(key+"ext",logoExtension);
+            prefs.sync();
+            if (prefs.status()!=QSettings::NoError) QMessageBox::warning(this,"Brand kit","Could not save the kit locally.");
+        }
+        if (bo.printLayout==PrintLayout::Exhibit && industry->currentIndex() && subtitle->text().trimmed().isEmpty())
+            subtitle->setText(industry->currentText().toUpper());
         bo.subtitle=subtitle->text().trimmed().toStdString();
         bo.footer=footer->text().trimmed().toStdString();
         bo.contact=contact->text().trimmed().toStdString();
@@ -490,6 +580,41 @@ void MainWindow::guidedNew() {
     calendar::WeekRules rules;
     if (week->currentIndex()) rules.firstWeekday=calendar::WeekStart::Monday;
     createProject(bo,rules,start->date().year(),start->date().month(),choices.checkedId()==1 && style->currentIndex()<4);
+    if (bo.printLayout==PrintLayout::Exhibit && industry->currentIndex()) {
+        auto& objects=doc_.pages.front().objects;
+        std::vector<const document::VectorAsset*> icons;
+        for (const auto& a:document::vectorAssets)
+            if (industry->currentText()==a.category) icons.push_back(&a);
+        const QColor accent(industry->currentData().toString());
+        auto tint=[](DocObject& o,QColor c) {
+            o.fill={document::ColorSpace::RGB,0,0,0,0,"",uint8_t(c.red()),uint8_t(c.green()),uint8_t(c.blue()),1.0};
+        };
+        std::vector<DocObject> artwork;
+        for (auto& o:objects) {
+            if (o.name=="Header band" || o.name=="Footer band") tint(o,accent.darker(140));
+            if (o.name=="Year panel") tint(o,accent);
+            if (o.kind!=ObjectKind::Image || o.name!="Photo" || artwork.size()>=4 || artwork.size()>=icons.size()) continue;
+            o.kind=ObjectKind::Rect;
+            o.metadata.erase("placeholder");
+            o.name="Icon panel";
+            tint(o,QColor(230+accent.red()/11,230+accent.green()/11,230+accent.blue()/11));
+            auto icon=o;
+            size_t index=artwork.size();
+            if (industry->currentText()=="Jewellery") index=std::array<size_t,4>{0,4,6,8}[index];
+            if (industry->currentText()=="Fashion") index=std::array<size_t,4>{0,6,7,8}[index];
+            if (index>=icons.size()) continue;
+            const auto& a=*icons[index];
+            icon.id+="-symbol";icon.name=a.name;icon.metadata["shapeVariant"]=a.id;
+            icon.zOrder+=1;tint(icon,accent);
+            auto& r=icon.bounds;
+            int64_t h=std::min(r.h*.56,r.w*.60/a.aspect),w=h*a.aspect;
+            r={r.x+(r.w-w)/2,r.y+(r.h-h)/2,w,h};
+            artwork.push_back(icon);
+        }
+        objects.insert(objects.end(),artwork.begin(),artwork.end());
+        pageThumbCache_.clear();refreshPagesList();refreshCanvas();
+    }
+    if (document::isPhotoLayout(bo.printLayout) && choosePhotos->isChecked()) fillEmptyPhotos();
 }
 
 void MainWindow::openKeyboard() {
@@ -899,8 +1024,10 @@ void MainWindow::simpleExport() {
     add("WhatsApp / social · PNG · current page · 2048 px",3);
     add(QString("Commercial print · Print Studio · %1 × %2 mm with marks").arg(w+margin*2).arg(h+margin*2),4);
     add("Selected pages · PDF",5);
+    add("Production checks and ICC output…",6);
     int choice=dlg.exec();
     if(choice==5){pageSelectionExport();return;}
+    if(choice==6){productionCheck();return;}
     if (!choice) return;
     if (choice==4) {openPrintStudio();return;}
     bool png=choice==3;

@@ -450,7 +450,8 @@ inline QPixmap renderPageThumbnail(const document::Document& doc, size_t pageInd
                 if (!applyShapeStyle()) break;
                 std::string sv;
                 if (auto itS = o->metadata.find("shapeVariant"); itS != o->metadata.end()) sv = itS->second;
-                if (auto* a = document::findAsset(sv)) {
+                document::VectorAsset custom{};
+                if (auto* a = document::resolveVector(sv,custom)) {
                     p.drawPath(assetPath(*a,rr));
                 } else if (sv == "wave-bottom" || sv == "wave-top" || sv == "ribbon-left" ||
                     sv == "ribbon-right" || sv == "diagonal-tl" || sv == "diagonal-br") {

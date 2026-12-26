@@ -1,5 +1,6 @@
 #pragma once
 #include <array>
+#include <cmath>
 #include <locale>
 #include <sstream>
 #include <string>
@@ -60,6 +61,31 @@ inline const VectorAsset* findAsset(const std::string& id) {
     if (id.empty()) return nullptr;
     for (const auto& a : vectorAssets) if (id == a.id) return &a;
     return nullptr;
+}
+
+// Edited curves use bounded numeric paths. Never pass raw document markup to an exporter.
+// The temporary view borrows id for this render only.
+inline const VectorAsset* resolveVector(const std::string& id, VectorAsset& temporary) {
+    if (!id.starts_with("curve:")) return findAsset(id);
+    if (id.size()>8192) return nullptr;
+    std::istringstream stream(id.substr(6));
+    stream.imbue(std::locale::classic());
+    char op;
+    bool open=false;
+    int count=0;
+    while (stream >> op) {
+        if (++count>256 || (!open && op!='M')) return nullptr;
+        if (op=='Z') {open=false;continue;}
+        if (op!='C' && op!='L' && op!='M') return nullptr;
+        open=true;
+        for (int i=0;i<(op=='C'?6:2);++i) {
+            double v;
+            if (!(stream>>v) || !std::isfinite(v) || v < -100 || v > 200) return nullptr;
+        }
+    }
+    if (!count || open) return nullptr;
+    temporary={"custom","Curves","Edited curve",1,id.c_str()+6};
+    return &temporary;
 }
 
 // Shared M/L/C/Z reader keeps canvas, thumbnails and both vector exports aligned.

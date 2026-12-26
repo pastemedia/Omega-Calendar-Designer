@@ -228,6 +228,10 @@ void CanvasView::keyReleaseEvent(QKeyEvent* event) {
 }
 
 void CanvasView::dragEnterEvent(QDragEnterEvent* event) {
+    if (event->mimeData()->hasFormat("application/x-omega-vector")) {
+        event->acceptProposedAction();
+        return;
+    }
     if (event->mimeData()->hasUrls()) {
         for (const auto& url : event->mimeData()->urls()) {
             if (url.isLocalFile() && isSupportedImageFile(url.toLocalFile())) {
@@ -240,6 +244,10 @@ void CanvasView::dragEnterEvent(QDragEnterEvent* event) {
 }
 
 void CanvasView::dragMoveEvent(QDragMoveEvent* event) {
+    if (event->mimeData()->hasFormat("application/x-omega-vector")) {
+        event->acceptProposedAction();
+        return;
+    }
     if (event->mimeData()->hasUrls()) {
         bool hasImg = false;
         for (const auto& url : event->mimeData()->urls()) {
@@ -272,6 +280,13 @@ void CanvasView::dragLeaveEvent(QDragLeaveEvent* event) {
 void CanvasView::dropEvent(QDropEvent* event) {
     auto* cs = qobject_cast<CalendarScene*>(scene());
     if (cs) cs->clearDropTargetHighlight();
+    if (event->mimeData()->hasFormat("application/x-omega-vector")) {
+        const auto point=mapToScene(event->position().toPoint())/CalendarScene::kPxPerMm;
+        emit assetDropped(QString::fromUtf8(event->mimeData()->data("application/x-omega-vector").left(128)),
+                          document::mmToUm(point.x()),document::mmToUm(point.y()));
+        event->acceptProposedAction();
+        return;
+    }
     if (event->mimeData()->hasUrls()) {
         QPointF sp = mapToScene(event->position().toPoint());
         int64_t xUm = document::mmToUm(sp.x() / CalendarScene::kPxPerMm);

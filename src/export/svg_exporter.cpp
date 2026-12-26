@@ -256,7 +256,8 @@ std::vector<std::string> splitLines(const std::string& text) {
 std::string shapePathSvg(double x, double y, double w, double h, const std::string& variant) {
     std::ostringstream p;
     p << std::fixed << std::setprecision(3);
-    if (auto* a = document::findAsset(variant)) {
+    document::VectorAsset custom{};
+    if (auto* a = document::resolveVector(variant,custom)) {
         p.imbue(std::locale::classic());
         document::visitAsset(*a,x,y,w,h,[&](char op, const auto& coords, int count) {
             p << op;
@@ -812,7 +813,7 @@ std::string SvgExporter::exportPage(
                 std::string sv = parseMetaStr(*obj, "shapeVariant");
                 std::string sp = sv.empty() ? "" : shapePathSvg(x, y, w, h, sv);
                 if (!sp.empty()) {
-                    oss << (document::findAsset(sv) ? "    <path fill-rule='evenodd' " : "    <path ") << "d=\"" << sp << "\" fill=\"" << effFill
+                    oss << ((sv.starts_with("curve:") || document::findAsset(sv)) ? "    <path fill-rule='evenodd' " : "    <path ") << "d=\"" << sp << "\" fill=\"" << effFill
                         << "\" opacity=\"" << obj->opacity << "\"" << strokeAttr << "/>\n";
                 } else {
                     double rx = parseMetaDouble(*obj, "cornerRadiusMm", 0.0);

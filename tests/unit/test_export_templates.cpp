@@ -1805,3 +1805,27 @@ OMEGA_TEST(ASSET_catalog_exports_as_vector_paths) {
     auto pdf=export_engine::CmykPdfWriter::exportDocumentBytes(doc,cal,{},rep);
     CHECK(rep.ok && !pdf.empty());
 }
+
+OMEGA_TEST(VECTOR_edited_nodes_allow_only_bounded_geometry) {
+    document::VectorAsset view{};
+    const std::string path="curve:M0 0 L100 0 C100 80 50 70 0 100 Z";
+    CHECK(document::resolveVector(path,view));
+    CHECK(!document::resolveVector("curve:M0 0 L1 1",view));
+    CHECK(!document::resolveVector("curve:M0 0 L1 1 Z <bad>",view));
+    CHECK(!document::resolveVector("curve:M0 0 C1 1 2 2 1e200 0 Z",view));
+    CHECK(!document::resolveVector("curve:Z",view));
+    auto cal=calendar::CalendarService::generate({2027,1,1},{});
+    auto doc=document::TemplateFactory::createDocument("wall-monthly-a3-classic","Curve",2027,1,1);
+    document::DocObject o;
+    o.kind=document::ObjectKind::Rect;o.id="curve";
+    o.metadata["shapeVariant"]=path;o.bounds={10000,10000,100000,100000};
+    doc.pages.front().objects={o};
+    export_engine::SvgExportOptions options;
+    options.includeBleed=options.includeCropMarks=options.includeRegistrationMarks=false;
+    options.includeColorBar=options.includeBindingMarks=options.includeFoldLines=false;
+    auto svg=export_engine::SvgExporter::exportPage(doc,0,cal,options);
+    CHECK(svg.find("C 110.000 90.000 60.000 80.000 10.000 110.000")!=std::string::npos);
+    export_engine::CmykPrepressReport report;
+    auto pdf=export_engine::CmykPdfWriter::exportDocumentBytes(doc,cal,{},report);
+    CHECK(report.ok && !pdf.empty());
+}

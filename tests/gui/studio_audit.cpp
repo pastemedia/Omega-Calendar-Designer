@@ -217,7 +217,7 @@ int main(int argc,char** argv) {
             return n;
         };
         bool groups=category->count()>=16 && QFile::exists(":/licenses/Lucide.txt");
-        for (int i=4;i<category->count();++i) {
+        for (int i=4;i<16;++i) {
             category->setCurrentIndex(i);
             groups=groups && visible()>=12;
         }

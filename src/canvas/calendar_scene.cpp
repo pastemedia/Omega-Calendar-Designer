@@ -98,7 +98,8 @@ QString subPartDisplayName(const QString& key) {
 }
 
 bool buildShapePath(QPainterPath& sp, double w, double h, const std::string& variant) {
-    if (auto* a = document::findAsset(variant)) {
+    document::VectorAsset custom{};
+    if (auto* a = document::resolveVector(variant,custom)) {
         sp = ui::assetPath(*a, QRectF(0,0,w,h));
         return true;
     }
@@ -1042,6 +1043,7 @@ void CalendarScene::renderPage(
     imageHasAsset_.clear();
     objectRotations_.clear();
     objectGroups_.clear();
+    proportional_.clear();
     objectTextModes_.clear();
     objectTextPadsMm_.clear();
     objectTextVAligns_.clear();
@@ -1214,6 +1216,8 @@ void CalendarScene::renderPage(
             try { rotDeg = std::stod(itR->second); } catch (...) {}
         }
         objectRotations_.insert(idStr, rotDeg);
+        if (obj->kind==document::ObjectKind::Image ||
+            sceneMetaStr(*obj,"shapeVariant").starts_with("biz-")) proportional_.insert(idStr);
         if (auto itG = obj->metadata.find("groupId"); itG != obj->metadata.end() && !itG->second.empty()) {
             objectGroups_.insert(idStr, QString::fromStdString(itG->second));
         }
@@ -1642,23 +1646,20 @@ void CalendarScene::renderPage(
                         .arg(QString::fromStdString(metaStr("clipShape", "rect")))
                         .arg(softProofImg ? 1 : 0);
 
-                    auto cached = imageCache_.find(cacheKey);
-                    if (cached != imageCache_.end()) {
-                        auto* pix = new QGraphicsPixmapItem(cached.value(), wrap);
+                    if (const auto* cached=imageCache_.object(cacheKey)) {
+                        auto* pix = new QGraphicsPixmapItem(*cached, wrap);
                         pix->setPos(0, 0);
                         drewImg = true;
                     } else {
                         QString decKey = QString::fromStdString(obj->assetPath) + "|" + QString::number(it->second.size());
                         QImage img;
-                        auto decIt = decodedImageCache_.find(decKey);
-                        if (decIt != decodedImageCache_.end()) {
-                            img = decIt.value();
+                        if (const auto* cachedImage=decodedImageCache_.object(decKey)) {
+                            img = *cachedImage;
                         } else {
                             img.loadFromData(reinterpret_cast<const uchar*>(it->second.data()),
                                              static_cast<int>(it->second.size()));
                             if (!img.isNull()) {
-                                if (decodedImageCache_.size() >= 16) decodedImageCache_.clear();
-                                decodedImageCache_.insert(decKey, img);
+                                decodedImageCache_.insert(decKey,new QImage(img),1+int(img.sizeInBytes()/1024));
                             }
                         }
                         if (!img.isNull()) {
@@ -1827,8 +1828,7 @@ void CalendarScene::renderPage(
                             }
 
                             QPixmap pm = QPixmap::fromImage(img);
-                            if (imageCache_.size() >= 64) imageCache_.clear();
-                            imageCache_.insert(cacheKey, pm);
+                            imageCache_.insert(cacheKey,new QPixmap(pm),1+int(qint64(pm.width())*pm.height()*4/1024));
                             auto* pix = new QGraphicsPixmapItem(pm, wrap);
                             pix->setPos(0, 0);
                             drewImg = true;
@@ -2490,12 +2490,13 @@ QPointF CalendarScene::computeSmartMoveSnap(const QString& movingId, const QRect
     QVector<double> cxs = centerXTargets_;
     QVector<double> cys = centerYTargets_;
 
+    double left=-1e12,right=1e12,above=-1e12,below=1e12;
     const bool movingIsSub = objectIsSubLabel_.value(movingId, false);
     const QRectF searchZone = cand.adjusted(-180.0, -180.0, 180.0, 180.0);
     const QRectF tightSubZone = cand.adjusted(-45.0, -45.0, 45.0, 45.0);
 
     for (auto it = itemById_.cbegin(); it != itemById_.cend(); ++it) {
-        if (it.key() == movingId) continue;
+        if (it.key() == movingId || it.value()->isSelected()) continue;
         const bool targetIsSub = objectIsSubLabel_.value(it.key(), false);
         if (targetIsSub && !movingIsSub) continue;
         QRectF r = it.value()->sceneBoundingRect();
@@ -2503,6 +2504,16 @@ QPointF CalendarScene::computeSmartMoveSnap(const QString& movingId, const QRect
             if (!tightSubZone.intersects(r)) continue;
         } else if (!searchZone.intersects(r)) {
             continue;
+        }
+        if (!movingIsSub && !targetIsSub) {
+            if (r.bottom()>cand.top() && r.top()<cand.bottom()) {
+                if (r.right()<=cand.left()) left=std::max(left,r.right());
+                if (r.left()>=cand.right()) right=std::min(right,r.left());
+            }
+            if (r.right()>cand.left() && r.left()<cand.right()) {
+                if (r.bottom()<=cand.top()) above=std::max(above,r.bottom());
+                if (r.top()>=cand.bottom()) below=std::min(below,r.top());
+            }
         }
         xs.push_back(r.left()); xs.push_back(r.right());
         ys.push_back(r.top()); ys.push_back(r.bottom());
@@ -2520,6 +2531,8 @@ QPointF CalendarScene::computeSmartMoveSnap(const QString& movingId, const QRect
         }
         vec.resize(outIdx);
     };
+    if (left>-1e11 && right<1e11) cxs.push_back((left+right)/2);
+    if (above>-1e11 && below<1e11) cys.push_back((above+below)/2);
     dedup(xs);
     dedup(ys);
     dedup(cxs);
@@ -3196,6 +3209,10 @@ void CalendarScene::mouseMoveEvent(QGraphicsSceneMouseEvent* event) {
         while (angle < -180.0) angle += 360.0;
         bool snapRot = (event->modifiers() & Qt::ShiftModifier) != 0;
         if (snapRot) angle = std::round(angle / 15.0) * 15.0;
+        else if (!(event->modifiers() & Qt::AltModifier)) {
+            double rightAngle=std::round(angle/90.0)*90.0;
+            if (std::abs(angle-rightAngle)<1.5) angle=rightAngle;
+        }
         currentRotAngleDeg_ = angle;
         resizeTarget_->setRotation(angle);
         syncOverlayToItem(resizeTarget_);
@@ -3286,8 +3303,7 @@ void CalendarScene::mouseMoveEvent(QGraphicsSceneMouseEvent* event) {
 
             bool isPointText = (objectTextModes_.value(selectedObjectId_) == "point");
             bool isCorner = (activeHandle_ == NW || activeHandle_ == NE || activeHandle_ == SE || activeHandle_ == SW);
-            // Point Text corners scale proportionally by default (Shift unlocks free stretch); other objects lock aspect with Shift
-            bool lockAspect = isCorner && (isPointText ? !shiftHeld : shiftHeld);
+            bool lockAspect = isCorner && ((isPointText || proportional_.contains(selectedObjectId_)) ? !shiftHeld : shiftHeld);
 
             if (std::abs(resizeStartRotDeg_) < 0.1) {
                 QRectF cand(resizeStartCenterScene_.x() + left,
