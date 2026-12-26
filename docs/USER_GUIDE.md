@@ -14,10 +14,14 @@ Omega Calendar Studio is an offline-first desktop studio for designing, localizi
    - Use `Ctrl+0` to keep the whole page in view as the window resizes. Manual zoom keeps its scale. The arrows on the top toolbar reveal additional settings. Use `Page Up` and `Page Down` to change pages.
    - **Select / Move**: Drag any object; smart cyan/magenta alignment guides snap to trim edges, safe margins, centers, and sibling objects. Hold **`Alt`** to bypass snapping.
    - **Multi-Select**: Drag across empty canvas (marquee) or **`Ctrl+Click`**, then use **`Align L / Center H / Align R / Align T / Center V / Align B`** and **`Dist H / Dist V`**.
+   - Open **Properties** to enter the left edge (X), top edge (Y), width (W) and height (H) in millimetres. With several unlocked layers selected, X and Y move them together. W and H scale their frames and spacing along the chosen axis. Font size has a separate control.
    - **Resize**: Drag any of the 8 corner/edge handles. Hold **`Shift`** on corner handles to lock aspect ratio. A live geometry HUD shows `X · Y` or `W × H` in `mm`.
    - **Edit Text & Images**: Double-click text to edit inline. Double-click an image placeholder (or drag an image file from disk) to insert/replace artwork. Use the **Props** tab for non-destructive crop (`%`), opacity, linear/radial gradient opacity fade, brightness, contrast, grayscale, and bilingual font/style controls.
    - **Shortcuts**: Arrow nudge (`1 mm`, `Shift+Arrow` = `5 mm`), `Ctrl+D` duplicate, `Delete` remove, `Ctrl+Wheel` zoom, `Space` + drag or middle-click pan, `Ctrl+Z` / `Ctrl+Y` undo/redo.
 4. **Calendar & Bilingual Typography (`Calendar` tab)**:
+   - Choose **Layout** before making individual adjustments. Each existing table receives the selected number of months in sequence. For a single year with two months per page, start with six calendar pages.
+   - Choose **Language and numerals** to edit the month and weekday names and choose date digits independently. **Apply to all pages** changes calendar content. The application menus stay in English.
+   - The **Thaban** control changes the lunar script. **Thaban Pos** and **Holiday Pos** place labels independently, including rotated side labels. **Holiday List** controls the separate legend. Holiday names use translations supplied in `name_mni_mtei`, `name_mni_beng` or `name_hi`, with English as the first fallback. Supply datasets for the year you are designing.
    - Toggle **Compact 5-row wrap (24/31)** to fold overflow dates like Jan 31 into Row 0 / Sunday slot.
    - Toggle **Bilingual weekday headers** and switch secondary script between **Meitei Mayek**, **Bengali**, and **English**. Both month header (with lunar month subtitle) and weekday strip auto-fit optically to prevent clipping.
    - Lunar phase markers render automatically: solid dark circle (**Thashi**), outlined circle (**Purnima**), and teal crescent arc (**Ekadashi**).

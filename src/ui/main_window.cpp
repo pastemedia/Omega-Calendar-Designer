@@ -77,6 +77,20 @@
 namespace omega::ui {
 namespace {
 
+document::RectUm selectionBounds(const std::vector<document::DocObject*>& objects) {
+    auto bounds = objects.front()->bounds;
+    for (const auto* object : objects) {
+        const auto& r = object->bounds;
+        const auto right = std::max(bounds.x + bounds.w, r.x + r.w);
+        const auto bottom = std::max(bounds.y + bounds.h, r.y + r.h);
+        bounds.x = std::min(bounds.x, r.x);
+        bounds.y = std::min(bounds.y, r.y);
+        bounds.w = right - bounds.x;
+        bounds.h = bottom - bounds.y;
+    }
+    return bounds;
+}
+
 struct PresetSwatch {
     const char* name;
     uint8_t r, g, b;
@@ -1627,7 +1641,6 @@ void MainWindow::setupOptionsBar() {
         ctxCalHol_->setChecked(showHolidays_);
         connect(ctxCalHol_, &QCheckBox::toggled, this, [this](bool v) {
             if (updatingProps_) return;
-            showHolidays_ = v;
             if (calShowHol_) calShowHol_->setChecked(v);
             refreshCanvas();
         });
@@ -1635,7 +1648,6 @@ void MainWindow::setupOptionsBar() {
         ctxCalThaban_->setChecked(showThaban_);
         connect(ctxCalThaban_, &QCheckBox::toggled, this, [this](bool v) {
             if (updatingProps_) return;
-            showThaban_ = v;
             if (calShowThaban_) calShowThaban_->setChecked(v);
             refreshCanvas();
         });
@@ -1643,7 +1655,6 @@ void MainWindow::setupOptionsBar() {
         ctxCalBiling_->setChecked(bilingualWeekdays_);
         connect(ctxCalBiling_, &QCheckBox::toggled, this, [this](bool v) {
             if (updatingProps_) return;
-            bilingualWeekdays_ = v;
             if (calBilingualDow_) calBilingualDow_->setChecked(v);
             refreshCanvas();
         });
@@ -1988,35 +1999,48 @@ void MainWindow::setupDocks() {
         bool multi = (objs.size() > 1);
         QObject* snd = sender();
         auto before = DocumentLayoutSnapshot::capture(doc_);
+        const auto group = selectionBounds(objs);
+        const bool transform = snd == propX_ || snd == propY_ || snd == propW_ || snd == propH_;
         for (auto* obj : objs) {
-            if (!multi) {
-                obj->bounds.x = document::mmToUm(propX_->value());
-                obj->bounds.y = document::mmToUm(propY_->value());
-                obj->bounds.w = document::mmToUm(propW_->value());
-                obj->bounds.h = document::mmToUm(propH_->value());
-                obj->metadata["rotationDeg"] = std::to_string(propRotation_->value());
+            if (snd == propLock_) {
                 obj->locked = propLock_->isChecked();
-            } else {
-                if (snd == propW_) obj->bounds.w = document::mmToUm(propW_->value());
-                else if (snd == propH_) obj->bounds.h = document::mmToUm(propH_->value());
-                else if (snd == propRotation_) obj->metadata["rotationDeg"] = std::to_string(propRotation_->value());
-                else if (snd == propLock_) obj->locked = propLock_->isChecked();
+                continue;
+            }
+            if (obj->locked) continue;
+            if (transform) {
+                auto& r = obj->bounds;
+                if (snd == propX_) r.x += document::mmToUm(propX_->value()) - group.x;
+                if (snd == propY_) r.y += document::mmToUm(propY_->value()) - group.y;
+                if (snd == propW_ && group.w > 0) {
+                    double scale = double(document::mmToUm(propW_->value())) / group.w;
+                    r.x = group.x + std::llround((r.x - group.x) * scale);
+                    if (r.w > 0) r.w = std::max(1LL, std::llround(r.w * scale));
+                }
+                if (snd == propH_ && group.h > 0) {
+                    double scale = double(document::mmToUm(propH_->value())) / group.h;
+                    r.y = group.y + std::llround((r.y - group.y) * scale);
+                    if (r.h > 0) r.h = std::max(1LL, std::llround(r.h * scale));
+                }
+                continue;
+            }
+            if (snd == propRotation_) {
+                obj->metadata["rotationDeg"] = std::to_string(propRotation_->value());
+                continue;
             }
             if (obj->kind == document::ObjectKind::Text || obj->kind == document::ObjectKind::VariableText) {
-                if (!multi) obj->text = propText_->toPlainText().toStdString();
-                if (!multi || snd == propFont_) {
+                if (snd == propFont_) {
                     QString fam = propFont_->currentText().trimmed();
                     if (!fam.isEmpty()) obj->fontFamily = fam.toStdString();
                 }
-                if (!multi || snd == propBoldBtn_) obj->metadata["fontBold"] = propBoldBtn_->isChecked() ? "1" : "0";
-                if (!multi || snd == propItalicBtn_) obj->metadata["fontItalic"] = propItalicBtn_->isChecked() ? "1" : "0";
-                if (!multi || snd == propUnderlineBtn_) obj->metadata["fontUnderline"] = propUnderlineBtn_->isChecked() ? "1" : "0";
-                if (!multi || snd == propStrikeBtn_) obj->metadata["fontStrike"] = propStrikeBtn_->isChecked() ? "1" : "0";
-                if (!multi || snd == propUpperBtn_) obj->metadata["textUppercase"] = propUpperBtn_->isChecked() ? "1" : "0";
-                if (!multi || snd == propAlign_) obj->metadata["textAlign"] = propAlign_->currentData().toString().toStdString();
-                if (!multi || snd == propTracking_) obj->metadata["letterSpacing"] = std::to_string(propTracking_->value());
-                if (!multi || snd == propLineHeight_) obj->metadata["lineHeightPct"] = std::to_string(propLineHeight_->value());
-                if (!multi || snd == propTextOutline_ || snd == propStrokeWidth_) {
+                if (snd == propBoldBtn_) obj->metadata["fontBold"] = propBoldBtn_->isChecked() ? "1" : "0";
+                if (snd == propItalicBtn_) obj->metadata["fontItalic"] = propItalicBtn_->isChecked() ? "1" : "0";
+                if (snd == propUnderlineBtn_) obj->metadata["fontUnderline"] = propUnderlineBtn_->isChecked() ? "1" : "0";
+                if (snd == propStrikeBtn_) obj->metadata["fontStrike"] = propStrikeBtn_->isChecked() ? "1" : "0";
+                if (snd == propUpperBtn_) obj->metadata["textUppercase"] = propUpperBtn_->isChecked() ? "1" : "0";
+                if (snd == propAlign_) obj->metadata["textAlign"] = propAlign_->currentData().toString().toStdString();
+                if (snd == propTracking_) obj->metadata["letterSpacing"] = std::to_string(propTracking_->value());
+                if (snd == propLineHeight_) obj->metadata["lineHeightPct"] = std::to_string(propLineHeight_->value());
+                if (snd == propTextOutline_ || snd == propStrokeWidth_) {
                     if (propTextOutline_->isChecked()) {
                         if (obj->metadata["textStrokeColor"].empty()) obj->metadata["textStrokeColor"] = "#FFFFFF";
                         obj->metadata["textStrokeWidthMm"] = std::to_string(propStrokeWidth_->value());
@@ -2025,7 +2049,7 @@ void MainWindow::setupDocks() {
                         obj->metadata.erase("textStrokeWidthMm");
                     }
                 }
-                if (!multi || snd == propTextShadow_ || snd == propShadowOffset_) {
+                if (snd == propTextShadow_ || snd == propShadowOffset_) {
                     if (propTextShadow_->isChecked()) {
                         if (obj->metadata["textShadowColor"].empty()) obj->metadata["textShadowColor"] = "#0F172A";
                         obj->metadata["textShadowOffsetMm"] = std::to_string(propShadowOffset_->value());
@@ -2034,7 +2058,7 @@ void MainWindow::setupDocks() {
                         obj->metadata.erase("textShadowOffsetMm");
                     }
                 }
-                if (!multi || snd == propTextBg_) {
+                if (snd == propTextBg_) {
                     if (propTextBg_->isChecked()) {
                         if (obj->metadata["textBgColor"].empty()) obj->metadata["textBgColor"] = "#1E3A8A";
                     } else {
@@ -2042,9 +2066,9 @@ void MainWindow::setupDocks() {
                     }
                 }
             } else if (obj->kind == document::ObjectKind::Rect) {
-                if (!multi || snd == propShapeVariant_) obj->metadata["shapeVariant"] = propShapeVariant_->currentData().toString().toStdString();
-                if (!multi || snd == propCornerRadius_) obj->metadata["cornerRadiusMm"] = std::to_string(propCornerRadius_->value());
-            } else if (obj->kind == document::ObjectKind::Image) {
+                if (snd == propShapeVariant_) obj->metadata["shapeVariant"] = propShapeVariant_->currentData().toString().toStdString();
+                if (snd == propCornerRadius_) obj->metadata["cornerRadiusMm"] = std::to_string(propCornerRadius_->value());
+            } else if (!multi && obj->kind == document::ObjectKind::Image) {
                 obj->metadata["clipShape"] = propClipShape_->currentData().toString().toStdString();
                 obj->metadata["gradientMask"] = imgGradMode_->currentData().toString().toStdString();
                 if (imgPreset_) obj->metadata["photoPreset"] = imgPreset_->currentData().toString().toStdString();
@@ -2973,7 +2997,7 @@ void MainWindow::setupDocks() {
     auto makeMmSpin = [&](QWidget* par, double minV, double maxV) {
         auto* s = new QDoubleSpinBox(par);
         s->setRange(minV, maxV);
-        s->setDecimals(1);
+        s->setDecimals(2);
         s->setSuffix(" mm");
         s->setKeyboardTracking(false);
         return s;
@@ -2982,6 +3006,14 @@ void MainWindow::setupDocks() {
     propY_ = makeMmSpin(transformCard_, -500, 2000);
     propW_ = makeMmSpin(transformCard_, 1, 2000);
     propH_ = makeMmSpin(transformCard_, 1, 2000);
+    propX_->setObjectName("selectionX");
+    propY_->setObjectName("selectionY");
+    propW_->setObjectName("selectionWidth");
+    propH_->setObjectName("selectionHeight");
+    propX_->setToolTip("Left edge of the selection in millimetres");
+    propY_->setToolTip("Top edge of the selection in millimetres");
+    propW_->setToolTip("Resize the selection horizontally, keeping its left edge fixed");
+    propH_->setToolTip("Resize the selection vertically, keeping its top edge fixed");
     propRotation_ = new QDoubleSpinBox(transformCard_);
     propRotation_->setRange(-180.0, 180.0);
     propRotation_->setSingleStep(5.0);
@@ -3233,10 +3265,12 @@ void MainWindow::setupDocks() {
     cForm->setSpacing(4);
     calYear_ = new QSpinBox(srcBox); calYear_->setRange(1900, 2199); calYear_->setValue(2027);
     calYear_->setKeyboardTracking(false);
-    calStartMonth_ = new QSpinBox(srcBox); calStartMonth_->setRange(1, 12); calStartMonth_->setValue(1);
-    calStartMonth_->setKeyboardTracking(false);
+    calStartMonth_ = new QComboBox(srcBox);
+    for (int month = 1; month <= 12; ++month)
+        calStartMonth_->addItem(QLocale().monthName(month), month);
     calCount_ = new QSpinBox(srcBox); calCount_->setRange(1, 240); calCount_->setValue(12);
     calCount_->setKeyboardTracking(false);
+    calCount_->setToolTip("Months of date data available to tables. Existing pages are kept.");
     calWeekStart_ = new QComboBox(srcBox); calWeekStart_->addItems({"Sunday", "Monday"});
     calNumeral_ = new QComboBox(srcBox);
     calNumeral_->addItems({"Latin (0-9)", "Meitei Mayek", "Bengali", "Devanagari"});
@@ -3274,9 +3308,11 @@ void MainWindow::setupDocks() {
     calCompact5_ = new QCheckBox("Compact 5-row wrap (24/31)", srcBox);
     calBilingualDow_ = new QCheckBox("Bilingual weekday headers", srcBox); calBilingualDow_->setChecked(true);
     calIso_ = new QCheckBox("Include ISO week numbers", srcBox);
-    calShowHol_ = new QCheckBox("Include holidays", srcBox); calShowHol_->setChecked(true);
+    calShowHol_ = new QCheckBox("Holiday labels and date highlights", srcBox); calShowHol_->setChecked(true);
     calShowThaban_ = new QCheckBox("Include Thaban lunar labels", srcBox); calShowThaban_->setChecked(true);
     calShowAdjacent_ = new QCheckBox("Include adjacent month dates", srcBox);
+    calShowHol_->setObjectName("calendarHolidays");
+    calShowThaban_->setObjectName("calendarThaban");
     calShowAdjacent_->setChecked(showAdjacentDates_);
 
     auto* csvRow = new QHBoxLayout();
@@ -3299,7 +3335,7 @@ void MainWindow::setupDocks() {
         if (updatingProps_) return;
         applyCalendarDataTabToAllPages("Change Calendar Year", false);
     });
-    connect(calStartMonth_, QOverload<int>::of(&QSpinBox::valueChanged), this, [this](int) {
+    connect(calStartMonth_, &QComboBox::currentIndexChanged, this, [this](int) {
         if (updatingProps_) return;
         applyCalendarDataTabToAllPages("Change Start Month", false);
     });
@@ -3311,10 +3347,9 @@ void MainWindow::setupDocks() {
         if (updatingProps_) return;
         applyCalendarDataTabToAllPages("Change Week Start", false);
     });
-    connect(calNumeral_, QOverload<int>::of(&QComboBox::currentIndexChanged), this, [this](int idx) {
+    connect(calNumeral_, QOverload<int>::of(&QComboBox::currentIndexChanged), this, [this](int) {
         if (updatingProps_) return;
-        numeralScript_ = static_cast<localization::NumeralScript>(idx);
-        applyCalendarDataTabToAllPages("Change Numeral Script", false);
+        updateCalendar("Change Numeral Script", false, true);
     });
     connect(calThabanScript_, QOverload<int>::of(&QComboBox::currentIndexChanged), this, [this](int ti) {
         if (updatingProps_) return;
@@ -3330,29 +3365,24 @@ void MainWindow::setupDocks() {
         if (updatingProps_) return;
         applyCalendarDataTabToAllPages("Toggle Compact 5-Row Wrap", false);
     });
-    connect(calBilingualDow_, &QCheckBox::toggled, this, [this](bool v) {
+    connect(calBilingualDow_, &QCheckBox::toggled, this, [this](bool) {
         if (updatingProps_) return;
-        bilingualWeekdays_ = v;
         applyCalendarDataTabToAllPages("Toggle Bilingual Weekdays", false);
     });
-    connect(calIso_, &QCheckBox::toggled, this, [this](bool v) {
+    connect(calIso_, &QCheckBox::toggled, this, [this](bool) {
         if (updatingProps_) return;
-        showIsoWeeks_ = v;
         applyCalendarDataTabToAllPages("Toggle ISO Week Numbers", false);
     });
-    connect(calShowHol_, &QCheckBox::toggled, this, [this](bool v) {
+    connect(calShowHol_, &QCheckBox::toggled, this, [this](bool) {
         if (updatingProps_) return;
-        showHolidays_ = v;
         applyCalendarDataTabToAllPages("Toggle Holidays", false);
     });
-    connect(calShowThaban_, &QCheckBox::toggled, this, [this](bool v) {
+    connect(calShowThaban_, &QCheckBox::toggled, this, [this](bool) {
         if (updatingProps_) return;
-        showThaban_ = v;
         applyCalendarDataTabToAllPages("Toggle Thaban Labels", false);
     });
-    connect(calShowAdjacent_, &QCheckBox::toggled, this, [this](bool v) {
+    connect(calShowAdjacent_, &QCheckBox::toggled, this, [this](bool) {
         if (updatingProps_) return;
-        showAdjacentDates_ = v;
         applyCalendarDataTabToAllPages("Toggle Adjacent Month Dates", false);
     });
 
@@ -3360,6 +3390,9 @@ void MainWindow::setupDocks() {
     cForm->addRow("Start Month:", calStartMonth_);
     cForm->addRow("Months:", calCount_);
     cForm->addRow("Week Start:", calWeekStart_);
+    auto* languages = new QPushButton("Language and numerals…", srcBox);
+    connect(languages, &QPushButton::clicked, this, &MainWindow::openLanguageDialog);
+    cForm->addRow(languages);
     cForm->addRow("Numerals:", calNumeral_);
     cForm->addRow("Thaban:", calThabanScript_);
     cForm->addRow("Convert All:", thabanQuickRow);
@@ -3382,6 +3415,8 @@ void MainWindow::setupDocks() {
     auto* tbForm = new QFormLayout();
     tbForm->setSpacing(4);
     tblLayout_ = new QComboBox(tblBox);
+    tblLayout_->setObjectName("monthLayout");
+    tblLayout_->setToolTip("Months per table. Keeps existing pages and assigns months in sequence.");
     tblLayout_->addItem("1 × 1 (1 month)", "1x1");
     tblLayout_->addItem("2 × 1 (2 months)", "2x1");
     tblLayout_->addItem("3 × 1 (3 months)", "3x1");
@@ -3412,8 +3447,10 @@ void MainWindow::setupDocks() {
         if (idx >= 0) cb->setCurrentIndex(idx);
     };
     tblThabanPos_ = new QComboBox(tblBox);
+    tblThabanPos_->setObjectName("thabanPlacement");
     populateTabPlacementCombo(tblThabanPos_, document::CellLabelPlacement::TopRight);
     tblHolidayPos_ = new QComboBox(tblBox);
+    tblHolidayPos_->setObjectName("holidayPlacement");
     populateTabPlacementCombo(tblHolidayPos_, document::CellLabelPlacement::BottomCenter);
     tbForm->addRow("Layout:", tblLayout_);
     tbForm->addRow("Grid:", tblGridMode_);
@@ -4694,6 +4731,7 @@ void MainWindow::applyFillColorToSelected(const document::Color& c) {
     }
     auto before = DocumentLayoutSnapshot::capture(doc_);
     for (auto* obj : objs) {
+        if (obj->locked) continue;
         if (obj->kind == document::ObjectKind::CalendarGrid || obj->kind == document::ObjectKind::Legend) {
             QColor qc(c.r, c.g, c.b);
             obj->metadata[calPartPrefix(activeCalSubPart_) + "Color"] = qc.name().toUpper().toStdString();
@@ -5000,10 +5038,11 @@ void MainWindow::syncPropertiesPanel(const QString& /*objectId*/) {
     }
 
     // Transform
-    propX_->setValue(document::umToMm(obj->bounds.x));
-    propY_->setValue(document::umToMm(obj->bounds.y));
-    propW_->setValue(document::umToMm(obj->bounds.w));
-    propH_->setValue(document::umToMm(obj->bounds.h));
+    const auto selection = selectionBounds(selObjs);
+    propX_->setValue(document::umToMm(selection.x));
+    propY_->setValue(document::umToMm(selection.y));
+    propW_->setValue(document::umToMm(selection.w));
+    propH_->setValue(document::umToMm(selection.h));
     propRotation_->setValue(parseMetaDoubleSafe(*obj, "rotationDeg", 0.0));
     propLock_->setChecked(obj->locked);
     int opPct = std::clamp(static_cast<int>(std::round(obj->opacity * 100.0)), 5, 100);
@@ -5539,7 +5578,7 @@ void MainWindow::syncCalendarDataTabControls() {
 
     if (calYear_ && calendar_.range.startYear >= 1900) calYear_->setValue(calendar_.range.startYear);
     if (calStartMonth_ && calendar_.range.startMonth >= 1 && calendar_.range.startMonth <= 12) {
-        calStartMonth_->setValue(calendar_.range.startMonth);
+        calStartMonth_->setCurrentIndex(calendar_.range.startMonth - 1);
     }
     if (calCount_ && calendar_.range.monthCount >= 1 && calendar_.range.monthCount <= 240) {
         calCount_->setValue(calendar_.range.monthCount);
@@ -5619,8 +5658,6 @@ void MainWindow::syncCalendarDataTabControls() {
 }
 
 void MainWindow::convertAllThabanScript(localization::LocaleId targetScript) {
-    thabanScript_ = targetScript;
-    secondaryWeekdayLocale_ = targetScript;
     const int thIdx = (targetScript == localization::LocaleId::MniMtei)
                           ? 0
                           : (targetScript == localization::LocaleId::MniBeng ? 1 : 2);
@@ -5634,11 +5671,45 @@ void MainWindow::convertAllThabanScript(localization::LocaleId targetScript) {
         updatingProps_ = prev;
     }
     const QString scriptName = (thIdx == 0) ? "Meitei Mayek" : (thIdx == 1 ? "Bengali" : "English");
-    applyCalendarDataTabToAllPages("Convert All Thaban → " + scriptName, false);
+    updateCalendar("Convert All Thaban → " + scriptName, false, true);
+}
+
+DocumentLayoutSnapshot MainWindow::captureCalendarState() {
+    auto state = DocumentLayoutSnapshot::capture(doc_);
+    state.restoreCalendar = [this, model = calendar_, dict = dict_, numerals = numeralScript_,
+                             script = thabanScript_, secondary = secondaryWeekdayLocale_,
+                             bilingual = bilingualWeekdays_, holidays = showHolidays_, lunar = showThaban_,
+                             adjacent = showAdjacentDates_, holidayRows = holidays_, lunarRows = thaban_,
+                             holidayCsv = doc_.holidayCsv, lunarCsv = doc_.thabanCsv]() {
+        calendar_ = model;
+        dict_ = dict;
+        numeralScript_ = numerals;
+        thabanScript_ = script;
+        secondaryWeekdayLocale_ = secondary;
+        bilingualWeekdays_ = bilingual;
+        showHolidays_ = holidays;
+        showThaban_ = lunar;
+        showAdjacentDates_ = adjacent;
+        showIsoWeeks_ = model.rules.includeIsoWeeks;
+        compactFiveRowWrap_ = model.rules.compactFiveRowWrap;
+        holidays_ = holidayRows;
+        thaban_ = lunarRows;
+        doc_.holidayCsv = holidayCsv;
+        doc_.thabanCsv = lunarCsv;
+        captureSettings();
+    };
+    return state;
 }
 
 void MainWindow::applyCalendarDataTabToAllPages(const QString& actionLabel, bool overrideMonthGrid) {
+    updateCalendar(actionLabel, overrideMonthGrid, false);
+}
+
+void MainWindow::updateCalendar(const QString& actionLabel, bool overrideMonthGrid, bool contentOnly,
+                                std::function<void()> prepare) {
     if (scene_) scene_->commitActiveInlineTextEdit();
+    auto before = captureCalendarState();
+    if (prepare) prepare();
 
     calendar::WeekRules rules;
     rules.firstWeekday = (calWeekStart_ && calWeekStart_->currentIndex() == 1)
@@ -5670,7 +5741,8 @@ void MainWindow::applyCalendarDataTabToAllPages(const QString& actionLabel, bool
     }
 
     auto baseOpts = currentTableTabOptions();
-    baseOpts.overrideTableLayout = true;
+    baseOpts.overrideTableLayout = !contentOnly;
+    baseOpts.preserveGeometry = contentOnly;
     baseOpts.overrideMonthGrid = overrideMonthGrid;
 
     // Ensure enough months in calendar_ for all existing tables across all pages
@@ -5684,7 +5756,7 @@ void MainWindow::applyCalendarDataTabToAllPages(const QString& actionLabel, bool
         }
     }
     const int yr = calYear_ ? calYear_->value() : 2027;
-    const int sm = calStartMonth_ ? calStartMonth_->value() : 1;
+    const int sm = calStartMonth_ ? calStartMonth_->currentData().toInt() : 1;
     const int uiCount = calCount_ ? calCount_->value() : 12;
     const int monthsNeeded = std::max({12, uiCount, maxExistingMonthIdx + 1,
                                        static_cast<int>(doc_.pages.size()) * std::max(1, baseOpts.monthCount)});
@@ -5692,8 +5764,6 @@ void MainWindow::applyCalendarDataTabToAllPages(const QString& actionLabel, bool
     calendar_ = calendar::CalendarService::generate({yr, sm, monthsNeeded}, rules);
     calendar::CalendarService::attachDatasets(calendar_, holidays_, "", doc_.holidayDatasetHash,
                                               thaban_, "", doc_.thabanDatasetHash);
-
-    auto before = DocumentLayoutSnapshot::capture(doc_);
 
     const auto autoScriptFont = [](localization::LocaleId loc) -> std::string {
         if (loc == localization::LocaleId::MniMtei) return "Noto Sans Meetei Mayek";
@@ -5817,6 +5887,7 @@ void MainWindow::applyCalendarDataTabToAllPages(const QString& actionLabel, bool
     }
 
     doc_.invalidateApproval();
+    captureSettings();
     pushDocMutation(actionLabel, std::move(before));
     refreshPagesList();
     refreshCanvas();
@@ -5837,10 +5908,11 @@ void MainWindow::regenerateCalendarFromInspector() {
 }
 
 void MainWindow::pushDocMutation(const QString& label, DocumentLayoutSnapshot beforeState) {
+    auto after = beforeState.restoreCalendar ? captureCalendarState() : DocumentLayoutSnapshot::capture(doc_);
     undoStack_.push(new MutateDocumentCommand(
         label, &doc_,
         std::move(beforeState),
-        DocumentLayoutSnapshot::capture(doc_),
+        std::move(after),
         [this]() {
             syncCalendarDataTabControls();
             refreshPagesList();
@@ -6887,20 +6959,19 @@ void MainWindow::openNewProjectDialog() {
 void MainWindow::openDatasetManager(datasets::DatasetKind kind) {
     DatasetManagerDialog dlg(kind, calYear_ ? calYear_->value() : 2027, &db_, this);
     if (dlg.exec() != QDialog::Accepted || !dlg.hasApprovedData()) return;
-    if (kind == datasets::DatasetKind::Holiday) {
-        holidays_ = dlg.report().holidays;
-        doc_.holidayCsv = dlg.report().rawCsv;
-        doc_.holidayDatasetHash = dlg.report().sha256;
-        if (calHolCountLbl_) calHolCountLbl_->setText(QString("Loaded: %1 holidays").arg(holidays_.size()));
-    } else {
-        thaban_ = dlg.report().thaban;
-        doc_.thabanCsv = dlg.report().rawCsv;
-        doc_.thabanDatasetHash = dlg.report().sha256;
-        if (calThabanCountLbl_) calThabanCountLbl_->setText(QString("Loaded: %1 thaban entries").arg(thaban_.size()));
-    }
-    applyCalendarDataTabToAllPages(
-        kind == datasets::DatasetKind::Holiday ? "Import Holidays CSV" : "Import Thaban CSV",
-        false);
+    const bool holiday = kind == datasets::DatasetKind::Holiday;
+    updateCalendar(holiday ? "Import Holidays CSV" : "Import Thaban CSV", false, false, [&] {
+        if (holiday) {
+            holidays_ = dlg.report().holidays;
+            doc_.holidayCsv = dlg.report().rawCsv;
+            doc_.holidayDatasetHash = dlg.report().sha256;
+        } else {
+            thaban_ = dlg.report().thaban;
+            doc_.thabanCsv = dlg.report().rawCsv;
+            doc_.thabanDatasetHash = dlg.report().sha256;
+        }
+    });
+    syncCalendarDataTabControls();
 }
 
 void MainWindow::openPrintProofDialog() {
@@ -6948,14 +7019,14 @@ void MainWindow::openBatchDialog() {
 }
 
 void MainWindow::openLanguageDialog() {
-    LanguageDialog dlg(&dict_, numeralScript_, this);
-    if (dlg.exec() == QDialog::Accepted) {
-        if (calNumeral_) {
-            QSignalBlocker b(calNumeral_);
-            calNumeral_->setCurrentIndex(static_cast<int>(numeralScript_));
-        }
-        applyCalendarDataTabToAllPages("Update Language & Numerals", false);
-    }
+    auto next = dict_;
+    LanguageDialog dlg(&next, numeralScript_, this);
+    if (dlg.exec() != QDialog::Accepted) return;
+    updateCalendar("Update Language & Numerals", false, true, [&] {
+        dict_ = std::move(next);
+        QSignalBlocker blocker(calNumeral_);
+        calNumeral_->setCurrentIndex(static_cast<int>(dlg.numerals()));
+    });
 }
 
 void MainWindow::openShortcutsDialog() {
@@ -8190,7 +8261,7 @@ void MainWindow::generateTablesAcrossAllPages() {
     rules.compactFiveRowWrap = calCompact5_ && calCompact5_->isChecked();
     rules.includeIsoWeeks = calIso_ && calIso_->isChecked();
     int yr = calYear_ ? calYear_->value() : 2027;
-    int sm = calStartMonth_ ? calStartMonth_->value() : 1;
+    int sm = calStartMonth_ ? calStartMonth_->currentData().toInt() : 1;
     int cnt = std::max(calCount_ ? calCount_->value() : 12,
                        static_cast<int>(doc_.pages.size()) * std::max(1, opts.monthCount));
     calendar_ = calendar::CalendarService::generate({yr, sm, cnt}, rules);

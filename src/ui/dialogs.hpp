@@ -201,7 +201,10 @@ public:
         QWidget* parent = nullptr
     );
 
+    localization::NumeralScript numerals() const { return script_; }
+
 private:
+    localization::NumeralScript script_ = localization::NumeralScript::Latin;
     localization::Dictionary* dict_ = nullptr;
     QTableWidget* table_ = nullptr;
     QLabel* previewLabel_ = nullptr;

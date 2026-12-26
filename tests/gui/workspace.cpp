@@ -3,6 +3,10 @@
 #include "export/cmyk_pdf_writer.hpp"
 #include "export/svg_exporter.hpp"
 #include <QApplication>
+#include <QColorDialog>
+#include <QDoubleSpinBox>
+#include <QDialogButtonBox>
+#include <QCheckBox>
 #include "export/pdf_exporter.hpp"
 #include <QFileDialog>
 #include <QKeyEvent>
@@ -207,6 +211,124 @@ int main(int argc, char** argv) {
     }
     VERIFY(output.pixelColor(300,300).blue() > 240 && output.pixelColor(300,300).red() < 15);
     VERIFY(output.pixelColor(60,300) == QColor(Qt::white));
+    // The inspector should move/resize the selection without flattening its spacing.
+    auto* xField = window.findChild<QDoubleSpinBox*>("selectionX");
+    auto* yField = window.findChild<QDoubleSpinBox*>("selectionY");
+    auto* width = window.findChild<QDoubleSpinBox*>("selectionWidth");
+    auto* height = window.findChild<QDoubleSpinBox*>("selectionHeight");
+    VERIFY(xField && yField && width && height);
+    window.scene()->selectObjectsByIds({QString::fromStdString(objects()[original].id),
+                                       QString::fromStdString(objects()[original+1].id)});
+    settle();
+    const auto delta = objects()[original+1].bounds.x - objects()[original].bounds.x;
+    const auto oldWidth = objects()[original].bounds.w;
+    xField->setValue(12.34);
+    VERIFY(objects()[original].bounds.x == 12340 && objects()[original+1].bounds.x == 12340 + delta);
+    width->setValue(document::umToMm((oldWidth + delta) * 2));
+    VERIFY(std::abs(objects()[original].bounds.w - 2 * oldWidth) <= 5);
+    VERIFY(std::abs(objects()[original+1].bounds.x - 12340 - 2 * delta) <= 5);
+
+    auto findPart = [&](std::string role, std::string date = "") -> const document::DocObject* {
+        for (const auto& o : objects()) {
+            if (!o.metadata.count("calRole") || o.metadata.at("calRole") != role) continue;
+            if (date.empty() || (o.metadata.count("isoDate") && o.metadata.at("isoDate") == date)) return &o;
+        }
+        return nullptr;
+    };
+    auto* hol = window.findChild<QCheckBox*>("calendarHolidays");
+    auto* lunar = window.findChild<QCheckBox*>("calendarThaban");
+    VERIFY(hol && lunar && findPart("holidayText") && findPart("thaban"));
+    const auto holidayName = findPart("holidayText")->text;
+    hol->click();
+    VERIFY(!findPart("holidayText") && findPart("thaban"));
+    window.activateWindow(); view->setFocus(); settle();
+    key(view, Qt::Key_Z, Qt::ControlModifier);
+    VERIFY(hol->isChecked() && findPart("holidayText"));
+    lunar->click();
+    VERIFY(!findPart("thaban") && findPart("holidayText"));
+    lunar->click();
+    VERIFY(findPart("thaban"));
+    window.convertAllThabanScript(localization::LocaleId::MniBeng);
+    VERIFY(findPart("thaban")->fontFamily == "Noto Sans Bengali");
+    window.convertAllThabanScript(localization::LocaleId::En);
+    VERIFY(findPart("thaban")->fontFamily == "Noto Sans");
+    window.convertAllThabanScript(localization::LocaleId::MniMtei);
+    VERIFY(findPart("thaban")->fontFamily == "Noto Sans Meetei Mayek");
+    auto* thPos = window.findChild<QComboBox*>("thabanPlacement");
+    auto* holPos = window.findChild<QComboBox*>("holidayPlacement");
+    VERIFY(thPos && holPos);
+    thPos->setCurrentIndex(6);
+    holPos->setCurrentIndex(8);
+    VERIFY(std::stod(findPart("thaban")->metadata.at("rotationDeg")) == -90);
+    VERIFY(std::stod(findPart("holidayText")->metadata.at("rotationDeg")) == 90);
+    thPos->setCurrentIndex(1);
+    holPos->setCurrentIndex(5);
+    VERIFY(!findPart("thaban")->metadata.count("rotationDeg"));
+    VERIFY(!findPart("holidayText")->metadata.count("rotationDeg"));
+    auto date = [&] { return findPart("dateNum", "2027-01-05"); };
+    VERIFY(date());
+    window.selectObjectById(QString::fromStdString(date()->id));
+    yField->setValue(200.25);
+    height->setValue(14.75);
+    VERIFY(date()->bounds.y == 200250 && date()->bounds.h == 14750);
+    auto* swatch = window.findChild<QPushButton*>("swatchChip");
+    for (auto* button : window.findChildren<QPushButton*>("swatchChip"))
+        if (button->toolTip().startsWith("Selected Object Fill")) swatch = button;
+    VERIFY(swatch);
+    QTimer::singleShot(0, [] {
+        if (auto* dialog = qobject_cast<QColorDialog*>(QApplication::activeModalWidget())) {
+            dialog->setCurrentColor(QColor("#2345AB"));
+            dialog->accept();
+        }
+    });
+    swatch->click();
+    VERIFY(date()->fill.b == 171);
+    bool languageOpened = false;
+    QTimer::singleShot(0, [&] {
+        auto* dlg = qobject_cast<ui::LanguageDialog*>(QApplication::activeModalWidget());
+        if (!dlg) return;
+        auto* lang = dlg->findChild<QComboBox*>("calendarLanguage");
+        auto* digits = dlg->findChild<QComboBox*>("calendarDigits");
+        if (!lang || !digits) { dlg->reject(); return; }
+        lang->setCurrentIndex(2);
+        digits->setCurrentIndex(2);
+        languageOpened = true;
+        if (argc == 2) dlg->grab().save(QString(argv[1]) + "/language.png");
+        dlg->findChild<QDialogButtonBox*>()->button(QDialogButtonBox::Apply)->click();
+        if (dlg->isVisible()) dlg->reject();
+    });
+    window.openLanguageDialog();
+    VERIFY(languageOpened && date() && date()->text == "৫");
+    VERIFY(findPart("monthTitle")->text == "জানুয়ারী ২০২৭");
+    VERIFY(date()->bounds.y == 200250 && date()->bounds.h == 14750 && date()->fill.b == 171);
+    VERIFY(findPart("dateNum", "2027-01-06")->fill.b != 171);
+    VERIFY(findPart("holidayText")->text == holidayName);
+    window.activateWindow(); view->setFocus(); settle();
+    key(view, Qt::Key_Z, Qt::ControlModifier);
+    VERIFY(date()->text == "5" && window.document().calendarSettings.asObject().at("locale").asStringOr() != "mni-Beng");
+    key(view, Qt::Key_Z, Qt::ControlModifier | Qt::ShiftModifier);
+    VERIFY(date()->text == "৫");
+    VERIFY(window.saveOcal(dir.filePath("local.ocal")));
+    VERIFY(window.loadOcal(dir.filePath("local.ocal")));
+    VERIFY(date()->text == "৫" && date()->fill.b == 171 && date()->bounds.h == 14750);
+    const auto svgPath = dir.filePath("localized.svg");
+    window.exportCurrentSvg(svgPath);
+    QFile exported(svgPath);
+    VERIFY(exported.open(QIODevice::ReadOnly));
+    const auto page = exported.readAll();
+    VERIFY(page.contains("জানুয়ারী") && page.contains("২০২৭") && page.contains("#2345AB"));
+    if (argc == 2) {
+        window.openCalendarTab();
+        settle();
+        window.grab().save(QString(argv[1]) + "/calendar-settings.png");
+    }
+    auto* layout = window.findChild<QComboBox*>("monthLayout");
+    VERIFY(layout);
+    layout->setCurrentIndex(1);
+    VERIFY(findPart("dateNum", "2027-02-01"));
+    window.activateWindow(); view->setFocus(); settle();
+    key(view, Qt::Key_Z, Qt::ControlModifier);
+    VERIFY(layout->currentIndex() == 0 && !findPart("dateNum", "2027-02-01"));
     std::cout << "Workspace interactions passed\n";
     return 0;
 }

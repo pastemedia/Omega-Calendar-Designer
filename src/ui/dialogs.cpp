@@ -1121,43 +1121,96 @@ LanguageDialog::LanguageDialog(
     localization::NumeralScript script,
     QWidget* parent
 ) : QDialog(parent), dict_(dict) {
-    setWindowTitle("Language & Numeral Manager");
-    resize(560, 440);
+    setWindowTitle("Calendar language and numerals");
+    resize(540, 460);
     auto* lay = new QVBoxLayout(this);
-
-    previewLabel_ = new QLabel(
-        QString("Numeral Preview (0123456789): <b>%1</b>")
-            .arg(QString::fromStdString(localization::formatNumerals("0123456789", script))),
-        this);
-    lay->addWidget(previewLabel_);
-
+    auto* form = new QFormLayout();
+    auto* language = new QComboBox(this);
+    language->setObjectName("calendarLanguage");
+    language->addItem("English", "en");
+    language->addItem("Manipuri (Meitei Mayek)", "mni-Mtei");
+    language->addItem("Manipuri (Bengali script)", "mni-Beng");
+    language->addItem("Hindi", "hi-Deva");
+    if (dict_) language->setCurrentIndex(std::max(0, language->findData(QString::fromStdString(dict_->locale))));
+    auto* digits = new QComboBox(this);
+    digits->setObjectName("calendarDigits");
+    digits->addItems({"Latin", "Meitei Mayek", "Bengali", "Devanagari"});
+    digits->setCurrentIndex(static_cast<int>(script));
+    form->addRow("Month and weekday names", language);
+    form->addRow("Date numerals", digits);
+    previewLabel_ = new QLabel(this);
+    auto preview = [this](int i) {
+        script_ = static_cast<localization::NumeralScript>(i);
+        previewLabel_->setText(QString::fromStdString(localization::formatNumerals("0123456789", script_)));
+    };
+    connect(digits, &QComboBox::currentIndexChanged, this, preview);
+    preview(digits->currentIndex());
+    form->addRow("Preview", previewLabel_);
+    lay->addLayout(form);
+    lay->addWidget(new QLabel("Holiday names use available CSV translations. Set Thaban separately.", this));
     table_ = new QTableWidget(this);
     table_->setColumnCount(2);
-    table_->setHorizontalHeaderLabels({"Key", "Localized Text"});
+    table_->setHorizontalHeaderLabels({"Label", "Calendar text"});
     table_->horizontalHeader()->setStretchLastSection(true);
-    int r = 0;
-    if (dict_) {
-        table_->setRowCount(static_cast<int>(dict_->entries.size()));
-        for (const auto& [k, v] : dict_->entries) {
-            table_->setItem(r, 0, new QTableWidgetItem(QString::fromStdString(k)));
-            table_->setItem(r, 1, new QTableWidgetItem(QString::fromStdString(v)));
-            ++r;
-        }
-    }
+    table_->horizontalHeader()->setSectionResizeMode(0, QHeaderView::ResizeToContents);
     lay->addWidget(table_, 1);
-
-    auto* saveBtn = new QPushButton("Apply Changes", this);
-    connect(saveBtn, &QPushButton::clicked, this, [this]() {
-        if (dict_) {
-            for (int i = 0; i < table_->rowCount(); ++i) {
-                auto* ki = table_->item(i, 0);
-                auto* vi = table_->item(i, 1);
-                if (ki && vi) dict_->entries[ki->text().toStdString()] = vi->text().toStdString();
-            }
+    auto* buttons = new QDialogButtonBox(QDialogButtonBox::Apply | QDialogButtonBox::Cancel, this);
+    auto* apply = buttons->button(QDialogButtonBox::Apply);
+    apply->setText("Apply to all pages");
+    auto populate = [this, language, apply]() {
+        const QString code = language->currentData().toString();
+        QFile file(":/dictionaries/" + code + ".json");
+        localization::Dictionary data;
+        std::string error;
+        table_->setRowCount(0);
+        if (!file.open(QIODevice::ReadOnly) || !data.loadFromJsonString(file.readAll().toStdString(), error)) {
+            apply->setEnabled(false);
+            previewLabel_->setText("Language file unavailable");
+            return;
         }
+        apply->setEnabled(true);
+        if (dict_ && (dict_->locale == data.locale || (dict_->locale.empty() && code == "en")))
+            for (const auto& [key, value] : dict_->entries) data.entries[key] = value;
+        auto row = [this, &data](const std::string& key) {
+            int i = table_->rowCount();
+            table_->insertRow(i);
+            QString name = QString::fromStdString(key);
+            if (name.startsWith("month."))
+                name = QLocale::c().monthName(name.section('.', 1, 1).toInt());
+            else if (name.startsWith("weekday.")) {
+                int day = name.section('.', 1, 1).toInt();
+                name = QLocale::c().dayName(day == 0 ? 7 : day) +
+                       (name.endsWith(".short") ? " (header)" : " (full)");
+            }
+            auto* label = new QTableWidgetItem(name);
+            label->setData(Qt::UserRole, QString::fromStdString(key));
+            label->setFlags(label->flags() & ~Qt::ItemIsEditable);
+            table_->setItem(i, 0, label);
+            table_->setItem(i, 1, new QTableWidgetItem(QString::fromStdString(data.lookup(key))));
+        };
+        for (int m = 1; m <= 12; ++m) row("month." + std::to_string(m));
+        for (const auto& [key, value] : data.entries)
+            if (!key.starts_with("month.")) row(key);
+    };
+    connect(language, &QComboBox::currentIndexChanged, this, populate);
+    populate();
+    connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);
+    connect(apply, &QPushButton::clicked, this, [this, language]() {
+        localization::Dictionary updated;
+        updated.locale = language->currentData().toString().toStdString();
+        for (int i = 0; i < table_->rowCount(); ++i) {
+            auto text = table_->item(i, 1)->text().trimmed();
+            if (text.isEmpty()) {
+                table_->setCurrentCell(i, 1);
+                table_->editItem(table_->item(i, 1));
+                return;
+            }
+            updated.entries[table_->item(i, 0)->data(Qt::UserRole).toString().toStdString()] = text.toStdString();
+        }
+        if (dict_) *dict_ = std::move(updated);
         accept();
     });
-    lay->addWidget(saveBtn, 0, Qt::AlignRight);
+    lay->addWidget(buttons);
 }
 
 // ---------- PrintProofDialog ----------
