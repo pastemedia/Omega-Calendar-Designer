@@ -2,7 +2,9 @@
 
 Offline-first desktop calendar designer and commercial print production studio for **wall calendars**, **table/desk calendars**, annual posters, and quarterly layouts.
 
-## Studio 3.0 preview
+## Studio 3.0
+
+[Download the Windows x64 installer](https://github.com/pastemedia/Omega-Calendar-Designer/releases/download/v3.0.0/OmegaCalendarStudio-Setup-3.0.0-x64.exe) · [Portable ZIP and release notes](https://github.com/pastemedia/Omega-Calendar-Designer/releases/tag/v3.0.0) · [User guide](docs/USER_GUIDE.md)
 
 ### Make a business calendar
 

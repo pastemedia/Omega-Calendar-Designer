@@ -2,7 +2,7 @@
 
 Omega Calendar Studio is an offline-first desktop studio for designing, localizing, preflighting, imposing, and batch-branding wall and table calendars.
 
-## Studio 3.0 preview
+## Studio 3.0
 
 ### Make a business calendar
 
