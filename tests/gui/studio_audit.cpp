@@ -10,6 +10,7 @@
 #include <QDoubleSpinBox>
 #include <QFileDialog>
 #include <QLineEdit>
+#include <QGraphicsView>
 #include <QMessageBox>
 #include <QPlainTextEdit>
 #include <QPushButton>
@@ -51,6 +52,8 @@ int main(int argc,char** argv) {
     };
     auto select=[&]{w.selectObjectById(QString::fromStdString(date("2027-01-05").id));};
     select();
+    const auto fit=w.canvasView()->transform().m11();
+    VERIFY(run("Zoom to selection") && w.canvasView()->transform().m11()>fit);
     auto* x=w.findChild<QDoubleSpinBox*>("selectionX");
     VERIFY(x);
     x->setValue(document::umToMm(date("2027-01-06").bounds.x));
@@ -143,5 +146,20 @@ int main(int argc,char** argv) {
     QTimer::singleShot(0,[&]{static_cast<QDialog*>(QApplication::activeModalWidget())->done(3);choose(out);});
     VERIFY(run("Export"));
     VERIFY(QImage(out).height()==2048 && check("MISSING_ASSET"));
+    VERIFY(w.saveOcal(dir.filePath("photo.ocal")));
+    QTimer::singleShot(0,[]{
+        auto* wiz=qobject_cast<QWizard*>(QApplication::activeModalWidget());
+        wiz->next();
+        for(auto* combo:wiz->findChildren<QComboBox*>()){
+            int index=combo->findText("A1 year poster",Qt::MatchStartsWith);
+            if(index>=0)combo->setCurrentIndex(index);
+        }
+        wiz->button(QWizard::FinishButton)->click();
+    });
+    VERIFY(run("New calendar…") && w.document().pages.size()==1);
+    int keys=0;
+    for(auto& o:w.document().pages.front().objects)
+        if(o.metadata.count("calRole") && o.metadata.at("calRole")=="legendItem")++keys;
+    VERIFY(keys==65);
     std::cout<<"Studio audit scenarios passed\n";
 }

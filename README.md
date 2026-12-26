@@ -48,6 +48,7 @@ Use **Check calendar** to compare the number of visible calendar dates with the 
 - **Design → Apply design** lets you choose which month sheets to update. Select the master text option to synchronize wording on later edits. Use **Detach selected text from master** for local exceptions. Locked objects keep their existing edits.
 - **Design → Calendar events and holidays** searches by date, lunar entry, holiday or personal event. Annual repeats use the same Gregorian month and day in years where the date exists. Holiday CSV files with invalid rows must be corrected before import.
 - **Photos** lists frames, shows which are empty and lets you fill, replace or remove them. Page PNG and selected PDF exports scope artwork checks to the requested sheets. Full-document exports still require every frame to be resolved.
+- For a one-sheet annual calendar choose **Year → A1 year poster** in the Style menu. With holidays enabled, each month gets a separate holiday key. Use **Zoom to selection** on any selected day or artwork, then **Ctrl+0** to return to the whole page.
 - **F11** toggles focus mode. **Ctrl+F** locates the layer filter. Saved colours, background colour, calendar locking and component language settings are available in Design. Holiday languages require translated names in the active records.
 
 The GUI test target `omega_studio_audit` exercises the beginner audit scenarios. Run it with `ctest --test-dir build-gui -R omega_studio_audit --output-on-failure` after building the Qt tests.

@@ -12,6 +12,7 @@
 #include <QFileDialog>
 #include <QFormLayout>
 #include <QInputDialog>
+#include <QGraphicsItem>
 #include <QLabel>
 #include <QLineEdit>
 #include <QListWidget>
@@ -121,6 +122,19 @@ void MainWindow::setupStudioActions(QMenu* menu) {
     bar->addAction("Photo",this,[this]{
         if(auto* o=findSelectedObject()) replaceImageById(qs(o->id));
     });
+    auto* zoom=menu->addAction("Zoom to selection",this,[this]{
+        const auto items=scene_->selectedItems();
+        if(items.isEmpty())return;
+        QRectF area;
+        for(auto* item:items) area|=item->sceneBoundingRect();
+        if (area.isEmpty()) return;
+        const auto size=view_->viewport()->size();
+        const double scale=std::min(size.width()/area.width(),size.height()/area.height());
+        view_->zoomBy(0.55*scale/view_->transform().m11());
+        view_->centerOn(area.center());
+    });
+    zoom->setToolTip("Enlarge the selected day or artwork. Ctrl+0 fits the page.");
+    bar->addAction(zoom);
     bar->addAction("×",bar,&QWidget::hide);
     connect(scene_,&canvas::CalendarScene::objectSelected,this,[this]{
         QTimer::singleShot(0,this,&MainWindow::showSelectionTools);

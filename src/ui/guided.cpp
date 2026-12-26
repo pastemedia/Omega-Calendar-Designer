@@ -222,7 +222,7 @@ void MainWindow::guidedNew() {
     auto* week = new QComboBox;
     week->addItems({"Sunday","Monday"});
     auto* style=new QComboBox;
-    style->addItems({"Classic grid","Open · borderless","Ledger · ruled rows","Holiday key · list below grid","Large print · four quarterly sheets"});
+    style->addItems({"Classic grid","Open · borderless","Ledger · ruled rows","Holiday key · list below grid","Large print · four quarterly sheets","A1 year poster · 594 × 841 mm with holiday key"});
     form->addRow("Style",style);
     auto* hol = new QCheckBox("Include public holidays");
     auto* lunar = new QCheckBox("Include Thaban (lunar dates)");
@@ -240,7 +240,7 @@ void MainWindow::guidedNew() {
         const auto infoData=coverage(a,12,holidays_,thaban_,hol->isChecked(),lunar->isChecked());
         auto missing=infoData.missing;
         bool ok = missing.empty();
-        info->setText(span(a,12) + QString(" · %1 page(s)\n").arg(style->currentIndex()==4?4:options(choices.checkedId()).calendarPages)
+        info->setText(span(a,12) + QString(" · %1 page(s)\n").arg(style->currentIndex()==4?4:style->currentIndex()==5?1:options(choices.checkedId()).calendarPages)
             + infoData.holidays+"\n"+infoData.lunar+"\n"
             + (ok ? "Double-click a date to add a birthday or event." :
             "Missing records — " + missing.join(", ") + ". Uncheck missing layers or use Advanced setup to load CSV files."));
@@ -261,11 +261,19 @@ void MainWindow::guidedNew() {
         bo.calendarPages=4;bo.tableOptions.monthCount=3;bo.trimWidthMm=584;bo.trimHeightMm=457;
         bo.productType=document::ProductType::Quarterly;
     }
+    if (style->currentIndex()==5) {
+        bo.calendarPages=1;
+        bo.tableOptions.monthCount=12;
+        bo.trimWidthMm=594;
+        bo.trimHeightMm=841;
+        bo.productType=document::ProductType::Annual;
+        bo.tableOptions.includeLegend=hol->isChecked();
+    }
     bo.tableOptions.includeHolidays = hol->isChecked();
     bo.tableOptions.includeThaban = lunar->isChecked();
     calendar::WeekRules rules;
     if (week->currentIndex()) rules.firstWeekday=calendar::WeekStart::Monday;
-    createProject(bo,rules,start->date().year(),start->date().month(),choices.checkedId()==1 && style->currentIndex()!=4);
+    createProject(bo,rules,start->date().year(),start->date().month(),choices.checkedId()==1 && style->currentIndex()<4);
 }
 
 void MainWindow::saveCaption(DocObject& obj) {

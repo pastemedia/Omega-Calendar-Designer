@@ -1109,7 +1109,8 @@ std::vector<DocObject> CalendarTableGenerator::generate(
         // 5. Optional Holiday Legend List (native Text objects)
         if (opts.includeLegend && legendH > 3.0) {
             double ly = my + gridH + 2.5;
-            double titleH = isMini ? 3.5 : 5.5;
+            const bool compactKey = isMini && (slotW < 130.0 || legendH < 32.0);
+            double titleH = compactKey ? 3.5 : 5.5;
             DocObject lt;
             lt.id = nextId("legtitle");
             lt.kind = ObjectKind::Text;
@@ -1119,7 +1120,7 @@ std::vector<DocObject> CalendarTableGenerator::generate(
             lt.bounds = {mmToUm(mx), mmToUm(ly), mmToUm(slotW), mmToUm(titleH)};
             lt.zOrder = opts.baseZOrder + 4;
             lt.fill = textDark;
-            lt.metadata["fontSizePt"] = fmtDouble(isMini ? 5.0 : 8.5);
+            lt.metadata["fontSizePt"] = fmtDouble(compactKey ? 5.0 : 8.5);
             lt.metadata["fontBold"] = "1";
             lt.metadata["textAlign"] = "left";
             lt.metadata["textVAlign"] = "middle";
@@ -1129,9 +1130,9 @@ std::vector<DocObject> CalendarTableGenerator::generate(
 
             double listY = ly + titleH + 0.8;
             double listH = std::max(2.0, legendH - titleH - 0.8);
-            int legCols = isMini ? 1 : (monthHolidays.size() > 6 ? 2 : 1);
+            int legCols = compactKey || monthHolidays.size() * 4.0 <= listH ? 1 : 2;
             int perCol = std::max(1, static_cast<int>((monthHolidays.size() + legCols - 1) / legCols));
-            double itemH = std::min(isMini ? 3.2 : 5.2, listH / static_cast<double>(perCol));
+            double itemH = std::min(compactKey ? 3.2 : 5.2, listH / static_cast<double>(perCol));
             double colW = slotW / static_cast<double>(legCols);
 
             for (size_t hi = 0; hi < monthHolidays.size(); ++hi) {
@@ -1150,7 +1151,7 @@ std::vector<DocObject> CalendarTableGenerator::generate(
                 li.bounds = {mmToUm(ix), mmToUm(iy), mmToUm(std::max(4.0, colW - 2.0)), mmToUm(itemH)};
                 li.zOrder = opts.baseZOrder + 4;
                 li.fill = textMid;
-                li.metadata["fontSizePt"] = fmtDouble(isMini ? 4.5 : 7.5);
+                li.metadata["fontSizePt"] = fmtDouble(compactKey ? 4.5 : std::min(7.5, itemH * 1.9));
                 li.metadata["textAlign"] = "left";
                 li.metadata["textVAlign"] = "middle";
                 li.metadata["textMode"] = "paragraph";
