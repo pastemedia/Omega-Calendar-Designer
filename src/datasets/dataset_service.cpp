@@ -429,8 +429,8 @@ ImportReport DatasetService::previewImport(
             e.date = *dt;
             e.nameEn = getFieldAny(row, {"name_en", "Holiday_Name", "holiday_name", "holiday", "name",
                                          "event", "event_name", "title", "occasion", "festival", "observance"});
-            e.nameMniMtei = getFieldAny(row, {"name_mni_mtei", "holiday_meitei_mayek", "meitei_mayek", "mayek", "Thaban_Meitei_Mayek"});
-            e.nameMniBeng = getFieldAny(row, {"name_mni_beng", "holiday_bengali", "bengali", "bangla", "Thaban_Bengali"});
+            e.nameMniMtei = getFieldAny(row, {"name_mni_mtei", "holiday_meitei_mayek", "meitei_mayek", "mayek"});
+            e.nameMniBeng = getFieldAny(row, {"name_mni_beng", "holiday_bengali", "bengali", "bangla"});
             e.nameHi = getFieldAny(row, {"name_hi", "name_hindi", "hindi"});
             if (e.nameEn.empty() && e.nameMniMtei.empty() && e.nameMniBeng.empty() && e.nameHi.empty() &&
                 parsed.headers.size() == 2 && row.fields.size() >= 2 && *dateCol == 0) {

@@ -18,6 +18,8 @@ struct DocumentLayoutSnapshot {
     std::vector<document::NamedTextStyle> textStyles;
     std::map<std::string, std::map<std::string, std::string>> dateStyleOverrides;
     document::ApprovalRecord approval;
+    // Only calendar actions need to restore the editor's generation inputs.
+    std::function<void()> restoreCalendar{};
 
     static DocumentLayoutSnapshot capture(const document::Document& doc) {
         return {
@@ -43,6 +45,7 @@ struct DocumentLayoutSnapshot {
         doc.textStyles = textStyles;
         doc.dateStyleOverrides = dateStyleOverrides;
         doc.approval = approval;
+        if (restoreCalendar) restoreCalendar();
     }
 };
 

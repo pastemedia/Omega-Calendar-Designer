@@ -3,17 +3,25 @@
 Omega Calendar Studio is an offline-first desktop studio for designing, localizing, preflighting, imposing, and batch-branding wall and table calendars.
 
 ## 1. Quick Start Workflow
-1. **New Project (`Ctrl+N`)**: Pick from 16 print-ready templates matched to standard press sizes (including NPCCHH `17.5 × 24.75 in`, DMU `9.55 × 6.50 in` desk tent, Demy `17 × 22 in`, DC Single Mount, and Tall Slim multi-month layouts). Configure page count (`1/2/3/4/6/12 + optional covers` for Wall; `12 months + 12 planners + 2 covers = 26 pages` for Desk).
+1. **Create a calendar** with `Ctrl+N`. Pick a wall, desk or poster size, or set a custom size. Choose the number of pages, year and starting month. For a blank layout, clear **Auto-insert editable calendar tables**. Select **Create Document** and save with `Ctrl+S`.
 2. **Import Data**:
    - **Holidays CSV**: Multi-row holidays per date supported (`date,name_en,name_hi,name_mni_mtei,category,color`).
    - **Thaban CSV**: Authoritative Manipur lunar calendar data (`date,lunar_month_mtei,lunar_month_beng,lunar_day,phase,display_mtei,display_beng,raw_label`). Repeated and combined lunar days are preserved verbatim.
 3. **Design Directly on the Canvas**:
+   - With nothing selected, use **Add photo** and **Add text** in Properties. Type over the highlighted text. Press `Ctrl+Enter` to finish or `Esc` to discard the text edit.
+   - For precise placement, choose a tool on the left and drag a frame. Press `Esc` while drawing to cancel. After adding a shape, move it with **Select**.
+   - Use **Crop** on a selected photo and drag to adjust its framing. Return to **Select** with `V`. Check **Proof** before printing.
+   - Use `Ctrl+0` to keep the whole page in view as the window resizes. Manual zoom keeps its scale. The arrows on the top toolbar reveal additional settings. Use `Page Up` and `Page Down` to change pages.
    - **Select / Move**: Drag any object; smart cyan/magenta alignment guides snap to trim edges, safe margins, centers, and sibling objects. Hold **`Alt`** to bypass snapping.
    - **Multi-Select**: Drag across empty canvas (marquee) or **`Ctrl+Click`**, then use **`Align L / Center H / Align R / Align T / Center V / Align B`** and **`Dist H / Dist V`**.
+   - Open **Properties** to enter the left edge (X), top edge (Y), width (W) and height (H) in millimetres. With several unlocked layers selected, X and Y move them together. W and H scale their frames and spacing along the chosen axis. Font size has a separate control.
    - **Resize**: Drag any of the 8 corner/edge handles. Hold **`Shift`** on corner handles to lock aspect ratio. A live geometry HUD shows `X · Y` or `W × H` in `mm`.
    - **Edit Text & Images**: Double-click text to edit inline. Double-click an image placeholder (or drag an image file from disk) to insert/replace artwork. Use the **Props** tab for non-destructive crop (`%`), opacity, linear/radial gradient opacity fade, brightness, contrast, grayscale, and bilingual font/style controls.
    - **Shortcuts**: Arrow nudge (`1 mm`, `Shift+Arrow` = `5 mm`), `Ctrl+D` duplicate, `Delete` remove, `Ctrl+Wheel` zoom, `Space` + drag or middle-click pan, `Ctrl+Z` / `Ctrl+Y` undo/redo.
 4. **Calendar & Bilingual Typography (`Calendar` tab)**:
+   - Choose **Layout** before making individual adjustments. Each existing table receives the selected number of months in sequence. For a single year with two months per page, start with six calendar pages.
+   - Choose **Language and numerals** to edit the month and weekday names and choose date digits independently. **Apply to all pages** changes calendar content. The application menus stay in English.
+   - The **Thaban** control changes the lunar script. **Thaban Pos** and **Holiday Pos** place labels independently, including rotated side labels. **Holiday List** controls the separate legend. Holiday names use translations supplied in `name_mni_mtei`, `name_mni_beng` or `name_hi`, with English as the first fallback. Supply datasets for the year you are designing.
    - Toggle **Compact 5-row wrap (24/31)** to fold overflow dates like Jan 31 into Row 0 / Sunday slot.
    - Toggle **Bilingual weekday headers** and switch secondary script between **Meitei Mayek**, **Bengali**, and **English**. Both month header (with lunar month subtitle) and weekday strip auto-fit optically to prevent clipping.
    - Lunar phase markers render automatically: solid dark circle (**Thashi**), outlined circle (**Purnima**), and teal crescent arc (**Ekadashi**).

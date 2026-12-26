@@ -161,7 +161,10 @@ if(OMEGA_BUILD_TESTS)
         add_executable(omega_session_tests tests/gui/project_session.cpp)
         target_link_libraries(omega_session_tests PRIVATE omega_desktop)
         add_test(NAME omega_project_session COMMAND omega_session_tests)
-        set_tests_properties(omega_project_session PROPERTIES
+        add_executable(omega_workspace_tests tests/gui/workspace.cpp)
+        target_link_libraries(omega_workspace_tests PRIVATE omega_desktop)
+        add_test(NAME omega_workspace COMMAND omega_workspace_tests)
+        set_tests_properties(omega_project_session omega_workspace PROPERTIES
             ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 90)
     endif()
 endif()

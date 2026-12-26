@@ -8,6 +8,7 @@
 #include <QDir>
 #include <QFontDatabase>
 #include <QImage>
+#include <QScreen>
 #include <QPainter>
 #include <QString>
 #include <QSvgRenderer>
@@ -78,7 +79,8 @@ int main(int argc, char* argv[]) {
     }
 
     omega::ui::MainWindow win;
-    win.resize(1440, 900);
+    const auto available = win.screen()->availableGeometry().size();
+    win.resize(QSize(1440, 900).boundedTo(available - QSize(20, 50)));
     win.show();
     return app.exec();
 }

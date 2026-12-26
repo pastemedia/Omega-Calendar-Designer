@@ -2,5 +2,9 @@
     <qresource prefix="/">
         <file>datasets/manipur_holiday_list_2027.csv</file>
         <file>datasets/manipur_thaban_list_2027.csv</file>
+        <file>dictionaries/en.json</file>
+        <file>dictionaries/hi-Deva.json</file>
+        <file>dictionaries/mni-Beng.json</file>
+        <file>dictionaries/mni-Mtei.json</file>
     </qresource>
 </RCC>

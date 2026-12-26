@@ -2,6 +2,7 @@
 
 #include "calendar/civil_date.hpp"
 #include "canvas/calendar_scene.hpp"
+#include "canvas/canvas_view.hpp"
 #include "core/cmyk_palettes.hpp"
 #include "datasets/dataset_service.hpp"
 #include "document/calendar_table_generator.hpp"
@@ -214,6 +215,9 @@ private:
     QString recoveryPath_;
     std::string savedDigest_;
     void captureSettings();
+    DocumentLayoutSnapshot captureCalendarState();
+    void updateCalendar(const QString& label, bool overrideMonthGrid, bool contentOnly,
+                        std::function<void()> prepare = {});
     std::string projectDigest();
     bool confirmReplacement();
     void resetRecovery();
@@ -236,11 +240,12 @@ private:
 
     // Active sub-part when a CalendarGrid or Legend is selected
     QString activeCalSubPart_ = "monthTitle";
+    void commitPropertyText();
     QTimer* propTextTimer_ = nullptr;
 
     QUndoStack undoStack_;
     canvas::CalendarScene* scene_ = nullptr;
-    QGraphicsView* view_ = nullptr;
+    canvas::CanvasView* view_ = nullptr;
     QWidget* hRuler_ = nullptr;
     QWidget* vRuler_ = nullptr;
     QLabel* rulerCorner_ = nullptr;
@@ -465,7 +470,7 @@ private:
     // Calendar Data tab controls (live across all pages)
     void syncCalendarDataTabControls();
     QSpinBox* calYear_ = nullptr;
-    QSpinBox* calStartMonth_ = nullptr;
+    QComboBox* calStartMonth_ = nullptr;
     QSpinBox* calCount_ = nullptr;
     QComboBox* calWeekStart_ = nullptr;
     QComboBox* calNumeral_ = nullptr;

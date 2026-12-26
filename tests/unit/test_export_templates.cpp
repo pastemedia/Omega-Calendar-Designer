@@ -1592,3 +1592,39 @@ OMEGA_TEST(NEW_PROJECT_and_INSERT_TABLE_thaban_and_holiday_all_layouts_and_csv_f
 
 
 
+
+OMEGA_TEST(Calendar_language_uses_holiday_translations_and_never_lunar_columns) {
+    auto report = datasets::DatasetService::previewImport(
+        "Date,Holiday_Name,name_mni_beng,Thaban_Bengali,Thaban_Meitei_Mayek\n"
+        "2027-01-01,New Year,নববর্ষ,পোইনু ২৪,ꯄꯣꯏꯅꯨ ꯲꯴\n"
+        "2027-01-02,Other,,পোইনু ২৫,ꯄꯣꯏꯅꯨ ꯲꯵\n",
+        {}, datasets::DatasetKind::Holiday, 2027, "holidays.csv");
+    CHECK(report.holidays.size() == 2);
+    CHECK(report.holidays[1].nameMniMtei.empty());
+    CHECK(report.holidays[1].nameMniBeng.empty());
+    auto cal = calendar::CalendarService::generate({2027, 1, 1}, {});
+    calendar::CalendarService::attachDatasets(cal, report.holidays, "", report.sha256, {}, "", "");
+    document::CalendarTableOptions opts;
+    opts.includeHolidays = opts.includeLegend = true;
+    opts.bounds = {0, 0, 270000, 250000};
+    for (const auto& code : {"en", "mni-Mtei", "mni-Beng", "hi-Deva"}) {
+        std::string error;
+        CHECK(opts.primaryDict.loadFromJsonString(readFixture(std::string("resources/dictionaries/") + code + ".json"), error));
+        for (int month = 1; month <= 12; ++month)
+            CHECK(!opts.primaryDict.lookup("month." + std::to_string(month)).empty());
+        const std::string expected = opts.primaryDict.locale == "mni-Beng" ? "নববর্ষ" : "New Year";
+        int cells = 0, legend = 0;
+        for (const auto& obj : document::CalendarTableGenerator::generate(cal, opts)) {
+            const auto& role = obj.metadata.at("calRole");
+            if (role == "holidayText") {
+                CHECK(obj.text == (cells == 0 ? expected : "Other"));
+                ++cells;
+            }
+            if (role == "legendItem") {
+                CHECK(obj.text.find(legend == 0 ? expected : "Other") != std::string::npos);
+                ++legend;
+            }
+        }
+        CHECK(cells == 2 && legend == 2);
+    }
+}

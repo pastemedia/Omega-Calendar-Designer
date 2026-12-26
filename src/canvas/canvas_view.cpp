@@ -13,6 +13,9 @@
 #include <QMouseEvent>
 #include <QScrollBar>
 #include <QUrl>
+#include <QTimer>
+#include <algorithm>
+#include <cmath>
 #include <QWheelEvent>
 
 namespace omega::canvas {
@@ -33,14 +36,31 @@ CanvasView::CanvasView(QGraphicsScene* scene, QWidget* parent)
     setDragMode(QGraphicsView::NoDrag);
 }
 
+void CanvasView::fitPage() {
+    if (!scene() || scene()->sceneRect().isEmpty()) return;
+    fitMode_ = true;
+    fitInView(scene()->sceneRect(), Qt::KeepAspectRatio);
+    emit viewportTransformed();
+}
+
+void CanvasView::zoomBy(double factor) {
+    fitMode_ = false;
+    const double current = transform().m11();
+    const double target = std::clamp(current * factor, 0.025, 12.0);
+    scale(target / current, target / current);
+    emit viewportTransformed();
+}
+
+void CanvasView::actualSize() {
+    fitMode_ = false;
+    resetTransform();
+    emit viewportTransformed();
+}
+
 void CanvasView::wheelEvent(QWheelEvent* event) {
     if (event->modifiers() & (Qt::ControlModifier | Qt::AltModifier)) {
-        double factor = event->angleDelta().y() > 0 ? 1.15 : (1.0 / 1.15);
-        double curScale = transform().m11();
-        if ((factor > 1.0 && curScale < 12.0) || (factor < 1.0 && curScale > 0.12)) {
-            scale(factor, factor);
-            emit viewportTransformed();
-        }
+        const int delta = event->angleDelta().y();
+        if (delta) zoomBy(std::pow(1.15, delta / 120.0));
         event->accept();
         return;
     }
@@ -49,7 +69,8 @@ void CanvasView::wheelEvent(QWheelEvent* event) {
 }
 
 void CanvasView::mousePressEvent(QMouseEvent* event) {
-    if (event->button() == Qt::MiddleButton || (spacePanning_ && event->button() == Qt::LeftButton)) {
+    const bool hand = dragMode() == QGraphicsView::ScrollHandDrag;
+    if (event->button() == Qt::MiddleButton || ((hand || spacePanning_) && event->button() == Qt::LeftButton)) {
         midPanning_ = true;
         lastPanPos_ = event->pos();
         setCursor(Qt::ClosedHandCursor);
@@ -61,12 +82,7 @@ void CanvasView::mousePressEvent(QMouseEvent* event) {
             (event->button() == Qt::LeftButton || event->button() == Qt::RightButton)) {
             bool zoomOut = (event->button() == Qt::RightButton) ||
                            ((event->modifiers() & Qt::AltModifier) != 0);
-            double factor = zoomOut ? (1.0 / 1.25) : 1.25;
-            double curScale = transform().m11();
-            if ((factor > 1.0 && curScale < 12.0) || (factor < 1.0 && curScale > 0.12)) {
-                scale(factor, factor);
-                emit viewportTransformed();
-            }
+            zoomBy(zoomOut ? 1.0 / 1.25 : 1.25);
             event->accept();
             return;
         }
@@ -90,7 +106,8 @@ void CanvasView::mouseMoveEvent(QMouseEvent* event) {
 void CanvasView::mouseReleaseEvent(QMouseEvent* event) {
     if (midPanning_) {
         midPanning_ = false;
-        setCursor(spacePanning_ ? Qt::OpenHandCursor : Qt::ArrowCursor);
+        setCursor((spacePanning_ || dragMode() == QGraphicsView::ScrollHandDrag)
+                      ? Qt::OpenHandCursor : Qt::ArrowCursor);
         event->accept();
         return;
     }
@@ -244,8 +261,24 @@ void CanvasView::scrollContentsBy(int dx, int dy) {
     emit viewportTransformed();
 }
 
+void CanvasView::focusOutEvent(QFocusEvent* event) {
+    if (spacePanning_ || midPanning_) {
+        spacePanning_ = midPanning_ = false;
+        unsetCursor();
+    }
+    QGraphicsView::focusOutEvent(event);
+}
+
 void CanvasView::resizeEvent(QResizeEvent* event) {
     QGraphicsView::resizeEvent(event);
+    // A fit can change scrollbar visibility. Let the layout settle before refitting.
+    if (fitMode_ && !refitQueued_) {
+        refitQueued_ = true;
+        QTimer::singleShot(0, this, [this] {
+            refitQueued_ = false;
+            if (fitMode_) fitPage();
+        });
+    }
     emit viewportTransformed();
 }
 

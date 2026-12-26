@@ -1,6 +1,9 @@
 #include "export/pdf_exporter.hpp"
 
 #include "preflight/preflight_service.hpp"
+#include "export/image_placement.hpp"
+#include <QBuffer>
+#include <QImage>
 #include <QByteArray>
 #include <QPageLayout>
 #include <QPageSize>
@@ -10,6 +13,46 @@
 #include <QSvgRenderer>
 
 namespace omega::export_engine {
+
+std::string PdfExporter::pageForQt(const document::Document& doc, size_t pageIndex,
+                                   const calendar::CalendarModel& calendar, const SvgExportOptions& opts) {
+    if (pageIndex >= doc.pages.size()) return {};
+    if (doc.assets.empty()) return SvgExporter::exportPage(doc, pageIndex, calendar, opts);
+
+    document::Document proof;
+    proof.title = doc.title;
+    proof.productType = doc.productType;
+    proof.pages.resize(pageIndex + 1);
+    auto& page = proof.pages.back();
+    page = doc.pages[pageIndex];
+    for (auto& obj : page.objects) {
+        if (obj.kind != document::ObjectKind::Image || !obj.visible || !obj.bounds.isValid()) continue;
+        auto asset = doc.assets.find(obj.assetPath);
+        if (asset == doc.assets.end()) continue;
+        const auto& bytes = asset->second;
+        QImage source = QImage::fromData(reinterpret_cast<const uchar*>(bytes.data()), int(bytes.size()));
+        if (source.isNull()) return {};
+        const double w = document::umToMm(obj.bounds.w), h = document::umToMm(obj.bounds.h);
+        const auto box = placeImage(obj, 0, 0, w, h, source.width(), source.height());
+        const double scale = source.width() / box.width;
+        QRect pixels(qRound(-box.x * scale), qRound(-box.y * scale),
+                     std::max(1, qRound(w * scale)), std::max(1, qRound(h * scale)));
+        pixels = pixels.intersected(source.rect());
+        if (pixels.isEmpty()) return {};
+        if (pixels == source.rect()) {
+            proof.assets.try_emplace(obj.assetPath, bytes);
+        } else {
+            QByteArray data;
+            QBuffer buffer(&data);
+            if (!buffer.open(QIODevice::WriteOnly) || !source.copy(pixels).save(&buffer, "PNG")) return {};
+            obj.assetPath = "qt-proof/" + std::to_string(proof.assets.size()) + ".png";
+            proof.assets[obj.assetPath] = data.toStdString();
+        }
+        // Pixels have already been cropped to the frame, including cover scaling.
+        obj.imagePixelW = obj.imagePixelH = 0;
+    }
+    return SvgExporter::exportPage(proof, pageIndex, calendar, opts);
+}
 
 bool PdfExporter::exportDocumentPdf(
     const QString& outputPath,
@@ -58,8 +101,12 @@ bool PdfExporter::exportDocumentPdf(
             configurePage(i);
             writer.newPage();
         }
-        std::string svg = SvgExporter::exportPage(doc, i, calendar, opts);
+        std::string svg = pageForQt(doc, i, calendar, opts);
         QSvgRenderer renderer(QByteArray(svg.data(), static_cast<int>(svg.size())));
+        if (!renderer.isValid()) {
+            errorOut = "Cannot render all artwork on this page.";
+            return false;
+        }
         QRectF target(0, 0, writer.width(), writer.height());
         renderer.render(&painter, target);
     }
@@ -148,8 +195,12 @@ bool PdfExporter::exportImposedPdf(
                 double px = document::umToMm(pl.xUm);
                 double py = document::umToMm(pl.yUm);
 
-                std::string svg = SvgExporter::exportPage(doc, static_cast<size_t>(pl.pageIndex), calendar, cellOpts);
+                std::string svg = pageForQt(doc, static_cast<size_t>(pl.pageIndex), calendar, cellOpts);
                 QSvgRenderer renderer(QByteArray(svg.data(), static_cast<int>(svg.size())));
+                if (!renderer.isValid()) {
+                    errorOut = "Cannot render all artwork on this page.";
+                    return false;
+                }
 
                 painter.save();
                 const double pad = document::umToMm(margin);

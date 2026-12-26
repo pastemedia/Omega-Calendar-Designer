@@ -65,6 +65,7 @@ struct CalendarTableOptions {
     int baseZOrder = 10;
     bool overrideTableLayout = false;
     bool overrideMonthGrid = false;
+    bool preserveGeometry = false;
 };
 
 struct BlankDocumentOptions {
