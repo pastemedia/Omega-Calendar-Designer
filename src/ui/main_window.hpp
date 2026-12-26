@@ -331,6 +331,9 @@ private:
 
     // Right dock — contextual Properties cards
     QListWidget* pagesList_ = nullptr;
+    QComboBox* pageJump_ = nullptr;
+    QToolButton* previousPage_ = nullptr;
+    QToolButton* nextPage_ = nullptr;
     QTreeWidget* layersTree_ = nullptr;
     QLineEdit* layerFilterEdit_ = nullptr;
     QLabel* selLabel_ = nullptr;

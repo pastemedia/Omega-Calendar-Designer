@@ -16,7 +16,7 @@ ctest --test-dir build --output-on-failure
 ```
 
 ## Build Qt 6 Desktop App
-Requires Qt 6 (`Core`, `Gui`, `Widgets`, `Svg`):
+Requires Qt 6 (`Core`, `Gui`, `Widgets`, `Svg`, `SvgWidgets`, `Network`):
 ```bash
 cmake -S . -B build-gui -G Ninja -DOMEGA_BUILD_GUI=ON -DOMEGA_BUILD_TESTS=ON
 cmake --build build-gui --parallel

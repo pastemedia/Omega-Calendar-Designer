@@ -50,3 +50,15 @@ Projects save as atomic `.ocal` ZIP archives containing `document.json`, embedde
 omega-calendar-cli --help
 ```
 Build with CMake (`-DOMEGA_BUILD_GUI=ON -DOMEGA_BUILD_TESTS=ON`) and verify via `ctest --output-on-failure`.
+
+## Workspace and updates
+
+With nothing selected, use **Properties → Quick actions** to add text or photos. Choose **Dates**, **Weekdays**, **Thaban** or **Holidays** to style matching unlocked layers in the first table on the page. For other tables, select a layer in that table and use the selection menu.
+
+The Pages panel lets you jump to a month, move one page at a time or switch to large previews. **Duplicate** opens the copy for editing. Use **Proof** to inspect final artwork at print size.
+
+The Windows wizard offers a destination folder, Start menu folder and optional desktop shortcut. **Help → About Omega Calendar Studio** identifies the installed version, author SB Luwang and publisher Omega Offset Printers.
+
+On startup, Studio checks GitHub Releases at most once per day. The request identifies the app and version. No artwork or calendar data is sent. Clear **Help → Check GitHub daily for updates** to work without automatic checks. **Check for updates** starts a manual check. The app works offline.
+
+On Windows, approve the download of a newer stable installer. Studio checks its size and SHA-256 against GitHub release metadata before asking to start setup. Save your project when prompted. Cancel to keep working. If a verified installer is unavailable, Studio offers the release page. Earlier versions without the updater need a manual installation first.

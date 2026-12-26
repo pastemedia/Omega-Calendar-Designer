@@ -1,4 +1,11 @@
+#include "app/version.hpp"
 #include "ui/main_window.hpp"
+#include "ui/studio_info.hpp"
+#include "ui/icons.hpp"
+#include <QAction>
+#include <QLabel>
+#include <QListWidget>
+#include <QCryptographicHash>
 #include "ui/dialogs.hpp"
 #include "export/cmyk_pdf_writer.hpp"
 #include "export/svg_exporter.hpp"
@@ -55,6 +62,22 @@ void drag(QGraphicsView* view, QPointF from, QPointF to) {
 int main(int argc, char** argv) {
     QApplication::setAttribute(Qt::AA_DontUseNativeDialogs);
     QApplication app(argc, argv);
+    app.setApplicationVersion(omega::studioVersion);
+    const QByteArray package = "synthetic installer for integrity check";
+    const QByteArray digest = QCryptographicHash::hash(package, QCryptographicHash::Sha256).toHex();
+    const auto json = QByteArray(R"({"tag_name":"v2.10.0","draft":false,"prerelease":false,"assets":[{
+        "browser_download_url":"https://github.com/pastemedia/Omega-Calendar-Designer/releases/download/v2.10.0/OmegaCalendarStudio-Setup-2.10.0-x64.exe",
+        "size":)") + QByteArray::number(package.size()) + R"(,"digest":"sha256:)" + digest + R"("}]})";
+    auto release = ui::parseStudioRelease(json);
+    VERIFY(release && release->version > QVersionNumber(2, 9, 0));
+    VERIFY(release->verifies(package) && !release->verifies(package + "x"));
+    VERIFY(!release->verifies(QByteArray(package.size(), 'x')));
+    VERIFY(!ui::parseStudioRelease(QByteArray(json).replace("false", "true")));
+    VERIFY(!ui::parseStudioRelease(QByteArray(json).replace("v2.10.0", "v2.10.0-beta")));
+    auto other = ui::parseStudioRelease(QByteArray(json).replace("github.com", "example.org"));
+    VERIFY(other && other->installer.isEmpty());
+    auto incomplete = ui::parseStudioRelease(QByteArray(json).replace("sha256:", "none:"));
+    VERIFY(incomplete && incomplete->installer.isEmpty());
     ui::NewProjectDialog setup(nullptr, 0, 0);
     for (auto* spin : setup.findChildren<QSpinBox*>())
         if (spin->minimum() == 1900) spin->setValue(2028);
@@ -72,6 +95,47 @@ int main(int argc, char** argv) {
     settle();
     auto objects = [&]() -> const auto& { return window.document().pages.front().objects; };
     const auto original = objects().size();
+    auto* about = window.findChild<QAction*>("aboutStudio");
+    VERIFY(about && !about->icon().isNull());
+    bool credited = false, versionVisible = false;
+    QTimer::singleShot(0, [&] {
+        if (auto* dlg = qobject_cast<QDialog*>(QApplication::activeModalWidget())) {
+            for (auto* label : dlg->findChildren<QLabel*>()) {
+                if (label->text().contains(omega::studioVersion)) versionVisible = true;
+                if (label->text().contains("SB Luwang") && label->text().contains("Omega Offset Printers")) credited = true;
+            }
+            if (argc == 2) dlg->grab().save(QString(argv[1]) + "/about.png");
+            dlg->reject();
+        }
+    });
+    about->trigger();
+    VERIFY(credited && versionVisible);
+    window.activateWindow();
+    view->setFocus();
+    settle();
+    auto* pages = window.findChild<QListWidget*>("studioPages");
+    auto* bigger = window.findChild<QToolButton*>("expandPages");
+    auto* next = window.findChild<QToolButton*>("next");
+    auto* prev = window.findChild<QToolButton*>("previous");
+    auto* jump = window.findChild<QComboBox*>("jumpToPage");
+    VERIFY(pages && bigger && next && prev && jump && jump->count() == 12);
+    next->click();
+    VERIFY(window.currentPageIndex() == 1 && jump->currentIndex() == 1);
+    bigger->click();
+    settle();
+    VERIFY(pages->iconSize().height() > 90 && pages->currentRow() == 1);
+    if (argc == 2) window.grab().save(QString(argv[1]) + "/expanded.png");
+    bigger->click();
+    prev->click();
+    settle();
+    VERIFY(window.currentPageIndex() == 0 && !prev->isEnabled());
+    for (auto* button : window.findChildren<QPushButton*>()) {
+        if (button->property("quickSelect").toString() == "dateNum") button->click();
+    }
+    VERIFY(window.scene()->selectedObjectIds().size() == 31);
+    window.scene()->clearSelectionAndModes();
+    view->setFocus();
+    settle();
     const auto initialScale = view->transform().m11();
     window.resize(1180, 720);
     settle();
@@ -189,6 +253,8 @@ int main(int argc, char** argv) {
     image.metadata["cropRight"] = "0";
     proof.pages[0].objects = {image};
     proof.pages[0].boxes.trimBox = {0, 0, 120000, 120000};
+    const auto miniature = ui::renderPageThumbnail(proof, 0, 128, 128).toImage();
+    VERIFY(miniature.pixelColor(128,128).blue() > 240 && miniature.pixelColor(128,128).red() < 15);
     export_engine::SvgExportOptions options;
     options.includeBleed = options.includeCropMarks = options.includeRegistrationMarks = false;
     options.includeColorBar = options.includeBindingMarks = options.includeFoldLines = false;

@@ -1,3 +1,4 @@
+#include "app/version.hpp"
 #include "export/pdf_exporter.hpp"
 #include "export/svg_exporter.hpp"
 #include "document/template_factory.hpp"
@@ -18,7 +19,8 @@ int main(int argc, char* argv[]) {
     QApplication app(argc, argv);
     app.setApplicationName("Omega Calendar Studio");
     app.setOrganizationName("Omega Offset Printers");
-    app.setApplicationVersion("2.3.0");
+    app.setApplicationVersion(omega::studioVersion);
+    app.setWindowIcon(QIcon(":/brand/calendar.png"));
 
     // Load bundled SIL OFL Noto Meitei Mayek & Bengali fonts so Windows/Linux render identically
     const QStringList fontDirs = {
@@ -78,6 +80,7 @@ int main(int argc, char* argv[]) {
         return 0;
     }
 
+    app.setProperty("studioUpdates", true);
     omega::ui::MainWindow win;
     const auto available = win.screen()->availableGeometry().size();
     win.resize(QSize(1440, 900).boundedTo(available - QSize(20, 50)));

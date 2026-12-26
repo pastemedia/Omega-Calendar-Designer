@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.24)
 
 project(OmegaCalendarStudio
-    VERSION 2.3.0
+    VERSION 2.4.0
     DESCRIPTION "Offline-first desktop calendar designer and print production studio"
     LANGUAGES CXX
 )
@@ -104,12 +104,13 @@ omega_enable_warnings(omega-calendar-cli)
 
 # Optional Qt 6 Widgets desktop shell
 if(OMEGA_BUILD_GUI)
-    find_package(Qt6 REQUIRED COMPONENTS Core Gui Widgets Svg SvgWidgets)
+    find_package(Qt6 REQUIRED COMPONENTS Core Gui Widgets Svg SvgWidgets Network)
     set(CMAKE_AUTOMOC ON)
     set(CMAKE_AUTORCC ON)
     set(CMAKE_AUTOUIC ON)
 
     add_library(omega_desktop OBJECT
+        src/ui/studio_info.cpp
         src/ui/main_window.cpp
         src/ui/dialogs.cpp
         src/canvas/calendar_scene.cpp
@@ -123,6 +124,7 @@ if(OMEGA_BUILD_GUI)
         omega_core
         Qt6::Core
         Qt6::Gui
+        Qt6::Network
         Qt6::Widgets
         Qt6::Svg
         Qt6::SvgWidgets
@@ -131,6 +133,8 @@ if(OMEGA_BUILD_GUI)
     target_link_libraries(omega-calendar-studio PRIVATE omega_desktop)
     omega_enable_warnings(omega_desktop)
     if(WIN32)
+        target_sources(omega-calendar-studio PRIVATE resources/brand/windows.rc)
+        target_include_directories(omega-calendar-studio PRIVATE resources/brand)
         set_target_properties(omega-calendar-studio PROPERTIES WIN32_EXECUTABLE TRUE)
     endif()
     omega_enable_warnings(omega-calendar-studio)
