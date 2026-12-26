@@ -86,6 +86,8 @@ public:
     void clearSelectionAndModes();
     void exitCropMode();
     bool enterCropModeForSelected();
+    int typingMode() const { return typingMode_; }
+    void setTypingMode(int mode);
     bool beginInlineTextEdit(const QString& objectId, int selStart = -1, int selLen = -1);
     bool activeInlineSelection(QString& objectIdOut, int& selStartOut, int& selLenOut, QString& liveTextOut) const;
     QString commitActiveInlineTextEdit();
@@ -101,6 +103,7 @@ public:
     void clearDropTargetHighlight();
 
 signals:
+    void typingModeChanged(int mode);
     void eventRequested(const QString& date);
     void objectSelected(const QString& objectId);
     void calendarSubPartSelected(const QString& objectId, const QString& subPartKey);
@@ -123,6 +126,7 @@ protected:
     void contextMenuEvent(QGraphicsSceneContextMenuEvent* event) override;
 
 private:
+    int typingMode_ = 0; // 0 uses the system input method, 1–3 are phonetic scripts.
     enum HandleId { None = -1, NW = 0, N, NE, E, SE, S, SW, W, Rotate = 8 };
 
     double currentViewScale() const;

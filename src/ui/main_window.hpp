@@ -120,6 +120,7 @@ protected:
 private:
     void setupMenus();
     void setupGuidedTools();
+    void setupCanvasTyping();
     void welcome();
     void guidedNew();
     void createProject(document::BlankDocumentOptions bo, calendar::WeekRules rules, int year, int month, bool photo);
@@ -129,6 +130,7 @@ private:
     void applyDesign();
     void movePage(int delta);
     void adjustLayout(int requestedMonths=0);
+    void openKeyboard();
     void setupStudioActions(QMenu* menu);
     void photoManager();
     void eventList();
@@ -199,7 +201,7 @@ private:
     void regenerateCalendarFromInspector();
     void loadBundledManipur2027Datasets();
     void pushDocMutation(const QString& label, DocumentLayoutSnapshot beforeState);
-    void insertObject(document::ObjectKind kind, int64_t xUm, int64_t yUm, int64_t wUm, int64_t hUm);
+    void insertObject(document::ObjectKind kind, int64_t xUm, int64_t yUm, int64_t wUm, int64_t hUm, const QString& initial = {});
     void insertImageFromDisk(int64_t xUm, int64_t yUm, int64_t wUm, int64_t hUm);
     void insertImagePath(const QString& path, int64_t xUm, int64_t yUm, int64_t wUm, int64_t hUm);
     void replaceImageById(const QString& id);

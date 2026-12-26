@@ -113,6 +113,7 @@ if(OMEGA_BUILD_GUI)
         src/ui/studio_info.cpp
         src/ui/guided.cpp
         src/ui/studio_actions.cpp
+        src/ui/typing.cpp
         src/ui/main_window.cpp
         src/ui/dialogs.cpp
         src/canvas/calendar_scene.cpp
@@ -173,7 +174,11 @@ if(OMEGA_BUILD_TESTS)
         add_executable(omega_audit_tests tests/gui/studio_audit.cpp)
         target_link_libraries(omega_audit_tests PRIVATE omega_desktop)
         add_test(NAME omega_studio_audit COMMAND omega_audit_tests)
-        set_tests_properties(omega_project_session omega_workspace omega_studio_audit PROPERTIES
+        add_executable(omega_typing_tests tests/gui/typing_test.cpp)
+        target_link_libraries(omega_typing_tests PRIVATE omega_desktop)
+        omega_enable_warnings(omega_typing_tests)
+        add_test(NAME omega_typing COMMAND omega_typing_tests)
+        set_tests_properties(omega_project_session omega_workspace omega_studio_audit omega_typing PROPERTIES
             ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 90)
     endif()
 endif()

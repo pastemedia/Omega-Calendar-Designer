@@ -8,6 +8,10 @@
 #include <QDragMoveEvent>
 #include <QDropEvent>
 #include <QFileInfo>
+#include <QGraphicsTextItem>
+#include <QTextBlock>
+#include <QTextLayout>
+#include <QTextCursor>
 #include <QKeyEvent>
 #include <QMimeData>
 #include <QMouseEvent>
@@ -34,16 +38,48 @@ CanvasView::CanvasView(QGraphicsScene* scene, QWidget* parent)
     setAcceptDrops(true);
     setFocusPolicy(Qt::StrongFocus);
     setDragMode(QGraphicsView::NoDrag);
+    // Defer until the click and selection have finished. Never shift the page
+    // under the mouse while Qt is still dispatching that click.
+    connect(scene,&QGraphicsScene::focusItemChanged,this,[this]{
+        QTimer::singleShot(0,this,&CanvasView::updateTypingZoom);
+    });
+}
+
+void CanvasView::updateTypingZoom() {
+    if (!scene()) return;
+    auto* item=dynamic_cast<QGraphicsTextItem*>(scene()->focusItem());
+    if (!item || !(item->textInteractionFlags() & Qt::TextEditable)) {
+        if (typingZoom_) fitPage();
+        return;
+    }
+    if (!fitMode_ && !typingZoom_) return;
+    const auto cursor=item->textCursor();
+    const auto block=cursor.block();
+    auto* layout=block.layout();
+    if (!layout || !layout->lineCount()) return;
+    const int pos=cursor.hasSelection()?0:cursor.positionInBlock();
+    const auto line=layout->lineForTextPosition(pos);
+    if (!line.isValid()) return;
+    const double size=std::max(1,item->font().pixelSize());
+    if (fitMode_ && size*transform().m11()>=15.0) return;
+    zoomBy(23.0/(size*transform().m11()));
+    typingZoom_=true;
+    auto point=item->mapToScene(layout->position()+QPointF(line.cursorToX(pos),line.y()+line.height()/2));
+    // Leave space to type toward the right of the caret.
+    point.rx()+=viewport()->width()*0.28/transform().m11();
+    centerOn(point);
 }
 
 void CanvasView::fitPage() {
     if (!scene() || scene()->sceneRect().isEmpty()) return;
+    typingZoom_ = false;
     fitMode_ = true;
     fitInView(scene()->sceneRect(), Qt::KeepAspectRatio);
     emit viewportTransformed();
 }
 
 void CanvasView::zoomBy(double factor) {
+    typingZoom_ = false;
     fitMode_ = false;
     const double current = transform().m11();
     const double target = std::clamp(current * factor, 0.025, 12.0);
@@ -52,6 +88,7 @@ void CanvasView::zoomBy(double factor) {
 }
 
 void CanvasView::actualSize() {
+    typingZoom_ = false;
     fitMode_ = false;
     resetTransform();
     emit viewportTransformed();

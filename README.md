@@ -41,6 +41,23 @@ See [docs/architecture/README.md](docs/architecture/README.md) and [docs/license
 
 The print check compares generated day labels against their assigned dates. It checks Thaban day by day. Holiday files are sparse, so a year with at least one holiday is treated as represented. Review the official list for completeness before publishing.
 
+## Type directly on the canvas
+
+Choose **Type** on the Design toolbar or double-click an unlocked text frame. If the whole line is selected, typing replaces it. Click inside it to place the caret. While editing, use the language buttons on the canvas or press **Ctrl+Space** to cycle through them. A small text frame automatically zooms in from Fit Page.
+
+| Mode | Type on a physical keyboard | Canvas result |
+| --- | --- | --- |
+| ABC | English or your operating system input method | Original text |
+| Meitei Mayek | `meitei mayek` | ꯃꯩꯇꯩ ꯃꯌꯦꯛ |
+| Bengali | `baanglaa 2027` | বাংলা ২০২৭ |
+| Hindi | `namaste hindii 2027` | नमस्ते हिन्दी २०२७ |
+
+The three phonetic modes work offline. Each word changes as you type it. Backspace corrects the last Roman keystroke in the active word. Use **ABC** for native keyboards, English names and text that should stay literal. You can mix scripts on one line. Switching preserves the existing text and the last mode is remembered.
+
+For Bengali and Hindi, use **aa**, **ii**, **uu** for long vowels, **kh** and **sh** for letter combinations, and **a** between consonants to keep the inherent vowel. **T**, **D** and **N** are retroflex sounds. Use **M** for the nasal dot. The input follows spelling rules and does not translate or predict words. Check the spelling of names before printing.
+
+Press **Ctrl+Enter** or **Done** to finish. **Esc** cancels the edit. For individual characters, the optional **Design → Keyboard** command opens a key palette. The keyboard icon in title, holiday and event fields opens the same palette. Date numbers stay protected. Double-click a date to edit its event.
+
 ## Reviewing a calendar before printing
 
 Use **Check calendar** to compare the number of visible calendar dates with the expected range, review page thumbnails and jump to a finding. **Design → Fit misplaced dates into cells** repairs misplaced date frames. Review the result before printing. The check uses frame geometry and cannot guarantee that every font, shape and photograph prints legibly. Print size uses the screen’s reported DPI. Verify a physical proof with a ruler.

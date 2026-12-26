@@ -1,3 +1,4 @@
+#include "ui/typing.hpp"
 #include "ui/main_window.hpp"
 #include "ui/icons.hpp"
 #include "ui/project_files.hpp"
@@ -143,6 +144,7 @@ void MainWindow::setupStudioActions(QMenu* menu) {
 
 void MainWindow::showSelectionTools() {
     if(!floatingTools_)return;
+    if (scene_->focusItem()) {floatingTools_->hide();return;}
     auto* o=findSelectedObject();
     auto* bar=floatingTools_;
     if (!o || o->locked || scene_->selectedObjectIds().size()!=1 || !beginner_ || panelsHidden_) {bar->hide();return;}
@@ -221,6 +223,7 @@ void MainWindow::eventList() {
     QDialog d(this);d.setWindowTitle("Events, holidays and Thaban");d.resize(680,460);
     auto* layout=new QVBoxLayout(&d);
     auto* search=new QLineEdit;search->setPlaceholderText("Search date, name or lunar date");
+    enableKeyboard(search);
     layout->addWidget(search);
     auto* table=new QTreeWidget;layout->addWidget(table);
     table->setRootIsDecorated(false);

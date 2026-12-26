@@ -2135,7 +2135,7 @@ void MainWindow::setupDocks() {
     tForm->setSpacing(5);
 
     propText_ = new QPlainTextEdit(textPropsCard_);
-    propText_->setPlaceholderText("Enter text… (supports English, Meitei Mayek, Bengali)");
+    propText_->setPlaceholderText("Type or paste text · Ctrl+Alt+K for keyboard");
     propText_->setFixedHeight(44);
     propText_->setTabChangesFocus(true);
 
@@ -6044,7 +6044,7 @@ void MainWindow::pushDocMutation(const QString& label, DocumentLayoutSnapshot be
     ));
 }
 
-void MainWindow::insertObject(document::ObjectKind kind, int64_t xUm, int64_t yUm, int64_t wUm, int64_t hUm) {
+void MainWindow::insertObject(document::ObjectKind kind, int64_t xUm, int64_t yUm, int64_t wUm, int64_t hUm, const QString& initial) {
     if (currentPageIndex_ >= doc_.pages.size()) return;
     auto before = DocumentLayoutSnapshot::capture(doc_);
     document::DocObject o;
@@ -6055,7 +6055,7 @@ void MainWindow::insertObject(document::ObjectKind kind, int64_t xUm, int64_t yU
     o.zOrder = 20;
     o.fill = {document::ColorSpace::RGB, 0, 0, 0, 0, "", 37, 99, 235, 1.0};
     if (kind == document::ObjectKind::Text) {
-        o.text = "Type here";
+        o.text = initial.isNull() ? "Type here" : initial.toStdString();
         o.fontFamily = defaultTextFont_.toStdString();
         o.metadata["fontSizePt"] = std::to_string(defaultTextSizePt_);
         o.metadata["fontBold"] = defaultTextBold_ ? "1" : "0";
@@ -6072,9 +6072,10 @@ void MainWindow::insertObject(document::ObjectKind kind, int64_t xUm, int64_t yU
     refreshCanvas();
     selectObjectById(QString::fromStdString(newId));
     selectTool(canvas::CanvasTool::Select);
-    if (kind == document::ObjectKind::Text && scene_) {
+    if (kind == document::ObjectKind::Text && scene_ && initial.isNull()) {
+        view_->setFocus();
         scene_->beginInlineTextEdit(QString::fromStdString(newId));
-        statusBar()->showMessage("Type to replace the selection   ·   Ctrl+Enter to finish   ·   Esc to cancel");
+        statusBar()->showMessage("Choose a language on the canvas   ·   Ctrl+Space to switch   ·   Ctrl+Enter to finish");
     }
 }
 

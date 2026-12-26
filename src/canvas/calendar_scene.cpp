@@ -1,6 +1,8 @@
 #include "canvas/calendar_scene.hpp"
 
 #include "core/rich_text.hpp"
+#include "ui/typing.hpp"
+#include <QInputMethodEvent>
 #include "export/svg_exporter.hpp"
 #include "typography/text_shaper.hpp"
 
@@ -252,6 +254,7 @@ public:
             }
             return;
         }
+        finishWord();
         editing_ = true;
         setOpacity(1.0);
         originalText_ = rawText_;
@@ -279,6 +282,8 @@ public:
         }
         setTextCursor(cur);
     }
+
+    void finishWord() { roman_.clear(); }
 
     QString commitEditing() {
         if (!editing_) return QString();
@@ -308,7 +313,28 @@ protected:
         }
     }
 
+    void mousePressEvent(QGraphicsSceneMouseEvent* event) override {
+        finishWord();
+        QGraphicsTextItem::mousePressEvent(event);
+    }
+
+    void inputMethodEvent(QInputMethodEvent* event) override {
+        finishWord();
+        QGraphicsTextItem::inputMethodEvent(event);
+    }
+
     void keyPressEvent(QKeyEvent* event) override {
+        auto* canvas=qobject_cast<CalendarScene*>(scene());
+        if (editing_ && canvas && event->key()==Qt::Key_Space && event->modifiers()==Qt::ControlModifier) {
+            canvas->setTypingMode((canvas->typingMode()+1)%4);
+            event->accept();
+            return;
+        }
+        if (editing_ && canvas && canvas->typingMode() && typePhonetic(event,canvas->typingMode())) {
+            event->accept();
+            return;
+        }
+        if (event->key()!=Qt::Key_Shift) finishWord();
         if (editing_ && (event->key() == Qt::Key_Return || event->key() == Qt::Key_Enter) &&
             event->modifiers().testFlag(Qt::ControlModifier)) {
             event->accept();
@@ -330,6 +356,34 @@ protected:
     }
 
 private:
+    // Recompose only the active Roman word so kh, vowel signs and final
+    // consonants can change as the user types. Never reprocess pasted text.
+    QString roman_;
+    int wordStart_=0;
+    int wordEnd_=0;
+    bool typePhonetic(QKeyEvent* event,int mode) {
+        if (event->modifiers() & (Qt::ControlModifier|Qt::AltModifier|Qt::MetaModifier)) return false;
+        auto cur=textCursor();
+        if (cur.hasSelection() || cur.position()!=wordEnd_ || roman_.size()>=128) finishWord();
+        const auto input=event->text();
+        const bool erase=event->key()==Qt::Key_Backspace && !roman_.isEmpty();
+        if (!erase && (input.size()!=1 || input.front().unicode()>127 || !input.front().isLetterOrNumber()))
+            return false;
+        const bool continuing=!roman_.isEmpty();
+        if (continuing) cur.setPosition(wordStart_,QTextCursor::KeepAnchor);
+        else wordStart_=cur.selectionStart();
+        if (erase) roman_.chop(1);
+        else roman_+=input;
+        if (continuing) cur.joinPreviousEditBlock();
+        else cur.beginEditBlock();
+        if (roman_.isEmpty()) cur.removeSelectedText();
+        else cur.insertText(ui::phoneticInput(roman_,static_cast<ui::KeyboardScript>(mode-1)));
+        cur.endEditBlock();
+        wordEnd_=cur.position();
+        setTextCursor(cur);
+        return true;
+    }
+
     QString objId_;
     QString rawText_;
     QString originalText_;
@@ -1326,7 +1380,7 @@ void CalendarScene::renderPage(
                     [this](const QString& oid, const QString& updated) {
                         emit objectTextEdited(oid, updated);
                     });
-                t->setProperty("dateProtected", metaGet("calRole", "") == "dateNum");
+                t->setProperty("dateProtected", obj->locked || metaGet("calRole", "") == "dateNum");
                 t->setDefaultTextColor(toQColor(obj->fill));
                 t->setFont(f);
                 applyBlockFormat(t->document(), isPointText ? -1.0 : innerW);
@@ -3680,6 +3734,13 @@ bool CalendarScene::enterCropModeForSelected() {
     if (!imageHasAsset_.value(selectedObjectId_, false)) return false;
     enterCropMode(selectedObjectId_);
     return true;
+}
+
+void CalendarScene::setTypingMode(int mode) {
+    if (mode<0 || mode>3 || mode==typingMode_) return;
+    if (auto* text=dynamic_cast<InlineEditableTextItem*>(focusItem())) text->finishWord();
+    typingMode_=mode;
+    emit typingModeChanged(mode);
 }
 
 bool CalendarScene::beginInlineTextEdit(const QString& objectId, int selStart, int selLen) {

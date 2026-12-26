@@ -44,6 +44,8 @@ protected:
     void resizeEvent(QResizeEvent* event) override;
 
 private:
+    void updateTypingZoom();
+    bool typingZoom_ = false;
     bool fitMode_ = true;
     bool refitQueued_ = false;
     bool spacePanning_ = false;

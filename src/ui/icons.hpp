@@ -43,7 +43,11 @@ inline QIcon makeIcon(const QString& name, const QColor& stroke = QColor("#e2e8f
         p.drawLine(QPointF(x1 * u, y1 * u), QPointF(x2 * u, y2 * u));
     };
 
-    if (name == "previous" || name == "next") {
+    if (name == "keyboard") {
+        p.drawRoundedRect(r(1,5,22,14),2*u,2*u);
+        for (int y:{9,12}) for(int x=5;x<=19;x+=3) ln(x,y,x+0.5,y);
+        ln(8,15.5,16,15.5);
+    } else if (name == "previous" || name == "next") {
         const int x = name == "previous" ? 15 : 9;
         ln(x, 5, 24 - x, 12);
         ln(24 - x, 12, x, 19);

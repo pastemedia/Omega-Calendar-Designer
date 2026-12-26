@@ -409,6 +409,7 @@ void setStrokeCmyk(std::ostringstream& s, double c, double m, double y, double k
 struct PdfFontPack {
     TtfFont* meitei = nullptr;  // /F5
     TtfFont* bengali = nullptr; // /F6
+    TtfFont* devanagari = nullptr; // /F7
 };
 
 uint32_t peekUtf8Cp(std::string_view s, size_t i, size_t& nextOut) {
@@ -440,17 +441,19 @@ uint32_t peekUtf8Cp(std::string_view s, size_t i, size_t& nextOut) {
     return '?';
 }
 
-enum class ScriptRunKind { Latin, Meitei, Bengali };
+enum class ScriptRunKind { Latin, Meitei, Bengali, Devanagari };
 
 ScriptRunKind classifyCpForPdf(uint32_t cp, const PdfFontPack* fonts) {
     if (fonts && fonts->meitei && fonts->meitei->isLoaded() &&
-        ((cp >= 0xAAE0u && cp <= 0xABFFu) || (cp >= 0xABC0u && cp <= 0xABFFu))) {
+        ((cp >= 0xAAE0u && cp <= 0xAAFFu) || (cp >= 0xABC0u && cp <= 0xABFFu))) {
         return ScriptRunKind::Meitei;
     }
     if (fonts && fonts->bengali && fonts->bengali->isLoaded() &&
         (cp >= 0x0980u && cp <= 0x09FFu)) {
         return ScriptRunKind::Bengali;
     }
+    if (fonts && fonts->devanagari && cp >= 0x0900u && cp <= 0x097Fu)
+        return ScriptRunKind::Devanagari;
     return ScriptRunKind::Latin;
 }
 
@@ -468,7 +471,8 @@ double measurePdfRunWidthPt(const char* baseFontName, double sizePt, std::string
         while (runEnd < text.size()) {
             size_t lookNext = runEnd;
             uint32_t nextCp = peekUtf8Cp(text, runEnd, lookNext);
-            if (classifyCpForPdf(nextCp, fonts) != kind) break;
+            if (classifyCpForPdf(nextCp, fonts) != kind &&
+                !(kind != ScriptRunKind::Latin && (nextCp == 0x200C || nextCp == 0x200D))) break;
             runEnd = lookNext;
         }
         std::string_view run = text.substr(runStart, runEnd - runStart);
@@ -476,6 +480,8 @@ double measurePdfRunWidthPt(const char* baseFontName, double sizePt, std::string
 
         if (kind == ScriptRunKind::Meitei && fonts && fonts->meitei) {
             totalPt += (fonts->meitei->measureUtf8RunUnits(run) * sizePt) / 1000.0;
+        } else if (kind == ScriptRunKind::Devanagari) {
+            totalPt += (fonts->devanagari->measureUtf8RunUnits(run) * sizePt) / 1000.0;
         } else if (kind == ScriptRunKind::Bengali && fonts && fonts->bengali) {
             totalPt += (fonts->bengali->measureUtf8RunUnits(run) * sizePt) / 1000.0;
         } else {
@@ -515,17 +521,19 @@ double drawTextRunsAt(std::ostringstream& s, const char* baseFontName, double si
         while (runEnd < text.size()) {
             size_t lookNext = runEnd;
             uint32_t nextCp = peekUtf8Cp(text, runEnd, lookNext);
-            if (classifyCpForPdf(nextCp, fonts) != kind) break;
+            if (classifyCpForPdf(nextCp, fonts) != kind &&
+                !(kind != ScriptRunKind::Latin && (nextCp == 0x200C || nextCp == 0x200D))) break;
             runEnd = lookNext;
         }
         std::string_view run = text.substr(runStart, runEnd - runStart);
         i = runEnd;
 
-        if ((kind == ScriptRunKind::Meitei && fonts && fonts->meitei) ||
-            (kind == ScriptRunKind::Bengali && fonts && fonts->bengali)) {
-            TtfFont* tf = (kind == ScriptRunKind::Meitei) ? fonts->meitei : fonts->bengali;
-            const char* fKey = (kind == ScriptRunKind::Meitei) ? "/F5" : "/F6";
-            const char* sTag = (kind == ScriptRunKind::Meitei) ? "mtei" : "beng";
+        if (kind != ScriptRunKind::Latin) {
+            const bool mayek = kind == ScriptRunKind::Meitei;
+            const bool hindi = kind == ScriptRunKind::Devanagari;
+            TtfFont* tf = mayek ? fonts->meitei : hindi ? fonts->devanagari : fonts->bengali;
+            const char* fKey = mayek ? "/F5" : hindi ? "/F7" : "/F6";
+            const char* sTag = mayek ? "mtei" : hindi ? "deva" : "beng";
             double widthUnits = 0.0;
             auto glyphs = tf->shapeUtf8Run(run, sTag, widthUnits, true);
             if (!glyphs.empty()) {
@@ -1504,12 +1512,16 @@ std::string CmykPdfWriter::exportDocumentBytes(
 
     TtfFont meiteiFont;
     TtfFont bengaliFont;
+    TtfFont devanagariFont;
+    auto dPath = resolveBundledFontPath("NotoSansDevanagari-Regular.ttf", opts.devanagariFontPath);
+    if (!dPath.empty()) devanagariFont.loadFromFile(dPath, "OmegaNotoDevanagari");
     std::string mPath = resolveBundledFontPath("NotoSansMeeteiMayek-Regular.ttf", opts.meiteiFontPath);
     std::string bPath = resolveBundledFontPath("NotoSansBengali-Regular.ttf", opts.bengaliFontPath);
     if (!mPath.empty()) meiteiFont.loadFromFile(mPath, "OmegaNotoMeeteiMayek");
     if (!bPath.empty()) bengaliFont.loadFromFile(bPath, "OmegaNotoBengali");
     PdfFontPack fontPack{meiteiFont.isLoaded() ? &meiteiFont : nullptr,
-                         bengaliFont.isLoaded() ? &bengaliFont : nullptr};
+                         bengaliFont.isLoaded() ? &bengaliFont : nullptr,
+                         devanagariFont.isLoaded() ? &devanagariFont : nullptr};
 
     // Cache embedded image XObject IDs by assetPath so repeated logos are stored only once.
     std::map<std::string, int> embeddedXObjIds;
@@ -2240,7 +2252,7 @@ std::string CmykPdfWriter::exportDocumentBytes(
         objects.push_back(pageObj.str());
     }
 
-    // Emit used Unicode TrueType /Type0 fonts (/F5 Meitei Mayek, /F6 Bengali) and patch page resources
+    // Emit used Unicode TrueType /Type0 fonts (/F5 Meitei Mayek, /F6 Bengali, /F7 Devanagari) and patch page resources
     std::string extraFontRefs;
     if (meiteiFont.isLoaded() && meiteiFont.hasUsedGlyphs()) {
         int f5Id = meiteiFont.emitPdfObjects(objects);
@@ -2250,6 +2262,11 @@ std::string CmykPdfWriter::exportDocumentBytes(
     if (bengaliFont.isLoaded() && bengaliFont.hasUsedGlyphs()) {
         int f6Id = bengaliFont.emitPdfObjects(objects);
         extraFontRefs += " /F6 " + std::to_string(f6Id) + " 0 R";
+        ++reportOut.embeddedUnicodeFontCount;
+    }
+    if (devanagariFont.isLoaded() && devanagariFont.hasUsedGlyphs()) {
+        int f7Id = devanagariFont.emitPdfObjects(objects);
+        extraFontRefs += " /F7 " + std::to_string(f7Id) + " 0 R";
         ++reportOut.embeddedUnicodeFontCount;
     }
     const std::string token = "{{EXTRA_FONTS}}";

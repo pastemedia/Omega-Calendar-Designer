@@ -1,3 +1,4 @@
+#include "ui/typing.hpp"
 #include "ui/data_coverage.hpp"
 #include <QLabel>
 #include "document/ocal_archive.hpp"
@@ -7,6 +8,10 @@
 #include "preflight/preflight_service.hpp"
 #include "export/pdf_exporter.hpp"
 #include <QApplication>
+#include <QGraphicsTextItem>
+#include <QTextDocument>
+#include <QSignalBlocker>
+#include <QHBoxLayout>
 #include <QButtonGroup>
 #include <QCheckBox>
 #include <QComboBox>
@@ -93,6 +98,18 @@ void MainWindow::setupGuidedTools() {
     };
     tool("Start",&MainWindow::welcome);
     tool("Add event",[this] { editEvent(); });
+    auto* keyboard=menu->addAction("Keyboard",QKeySequence("Ctrl+Alt+K"),this,&MainWindow::openKeyboard);
+    keyboard->setIcon(makeIcon("keyboard"));
+    keyboard->setToolTip("Type in Meitei Mayek, Bengali or Hindi (Ctrl+Alt+K)");
+    tool("Type",[this]{
+        if(currentPageIndex_>=doc_.pages.size())return;
+        view_->setFocus();
+        if (auto* obj=findSelectedObject(); obj && !obj->locked &&
+            scene_->beginInlineTextEdit(str(obj->id))) return;
+        const auto trim=doc_.pages[currentPageIndex_].boxes.trimBox;
+        insertObject(document::ObjectKind::Text,trim.w/12,trim.h/12,trim.w*5/6,16000);
+    });
+    addAction(keyboard);
     tool("Apply design",&MainWindow::applyDesign);
     tool("Arrange",&MainWindow::proposeSpacing);
     tool("Fit text",[this]{ fitPageLabels(false); });
@@ -123,10 +140,79 @@ void MainWindow::setupGuidedTools() {
         updateCaption();
     },false);
     setupStudioActions(menu);
+    setupCanvasTyping();
     mode->setCurrentIndex(QSettings().value("workspace/pro",false).toBool()?1:0);
     setBeginner(mode->currentIndex()==0);
     if (qApp->property("studioUpdates").toBool())
         QTimer::singleShot(0,this,&MainWindow::welcome);
+}
+
+void MainWindow::setupCanvasTyping() {
+    auto* strip=new QFrame(view_->viewport());
+    strip->setObjectName("canvasTyping");
+    strip->setStyleSheet(R"(
+        QFrame#canvasTyping { background: #202532; border: 1px solid #495567; border-radius: 8px; }
+        QToolButton { padding: 5px 7px; color: #ecf1fa; font-size: 12px; border-radius: 5px; }
+        QToolButton:checked { background: #245ed4; color: white; }
+        QToolButton:hover { border: 1px solid #92bcff; }
+        QToolButton#finishTyping { color: #90ebcc; }
+    )");
+    strip->hide();
+    auto* layout=new QHBoxLayout(strip);
+    layout->setContentsMargins(4,4,4,4);
+    layout->setSpacing(2);
+    auto* modes=new QButtonGroup(strip);
+    const QStringList names={"ABC","Meitei Mayek","Bengali","Hindi"};
+    const QStringList hints={"English or your system keyboard","meitei → ꯃꯩꯇꯩ","baanglaa → বাংলা","namaste → नमस्ते"};
+    for (int i=0;i<4;++i) {
+        auto* b=new QToolButton;
+        b->setText(names[i]);
+        b->setCheckable(true);
+        b->setFocusPolicy(Qt::NoFocus);
+        b->setToolTip(hints[i]+"   ·   Ctrl+Space to switch");
+        modes->addButton(b,i);
+        layout->addWidget(b);
+    }
+    auto* done=new QToolButton;
+    done->setObjectName("finishTyping");
+    done->setText("Done");
+    done->setFocusPolicy(Qt::NoFocus);
+    done->setToolTip("Ctrl+Enter to finish · Esc to cancel");
+    layout->addWidget(done);
+    connect(done,&QToolButton::clicked,scene_,&canvas::CalendarScene::commitActiveInlineTextEdit);
+    connect(modes,&QButtonGroup::idClicked,scene_,&canvas::CalendarScene::setTypingMode);
+    connect(scene_,&canvas::CalendarScene::typingModeChanged,strip,[this,modes,hints](int mode) {
+        modes->button(mode)->setChecked(true);
+        QSettings().setValue("typing/canvas",mode);
+        statusBar()->showMessage(hints[mode]+"   ·   Ctrl+Space to switch   ·   Ctrl+Enter to finish",6000);
+    });
+    modes->button(0)->setChecked(true);
+    scene_->setTypingMode(QSettings().value("typing/canvas",0).toInt());
+    auto position=[this,strip] {
+        auto* item=dynamic_cast<QGraphicsTextItem*>(scene_->focusItem());
+        if (!item || !(item->textInteractionFlags() & Qt::TextEditable)) {strip->hide();return;}
+        if (floatingTools_)floatingTools_->hide();
+        strip->adjustSize();
+        const auto area=view_->viewport()->rect();
+        const auto box=view_->mapFromScene(item->sceneBoundingRect()).boundingRect();
+        const int y=box.center().y()<area.center().y()?area.height()-strip->height()-8:8;
+        strip->move(std::max(0,(area.width()-strip->width())/2),std::max(0,y));
+        strip->show();strip->raise();
+    };
+    // Mirror the live text without triggering a second property edit or
+    // rebuilding the scene while the user is composing a word.
+    connect(scene_,&QGraphicsScene::focusItemChanged,strip,
+            [this,strip,mirror=QMetaObject::Connection{}](QGraphicsItem* item) mutable {
+        QObject::disconnect(mirror);
+        auto* text=dynamic_cast<QGraphicsTextItem*>(item);
+        if (!text || !(text->textInteractionFlags() & Qt::TextEditable)) return;
+        mirror=connect(text->document(),&QTextDocument::contentsChanged,strip,[this,text]{
+            const QSignalBlocker block(propText_);
+            propText_->setPlainText(text->toPlainText());
+        });
+    });
+    connect(scene_,&QGraphicsScene::focusItemChanged,strip,position);
+    connect(view_,&canvas::CanvasView::viewportTransformed,strip,position);
 }
 
 void MainWindow::setBeginner(bool beginner) {
@@ -216,6 +302,7 @@ void MainWindow::guidedNew() {
     second->setTitle("Dates and calendar information");
     auto* form = new QFormLayout(second);
     auto* title = new QLineEdit("My calendar");
+    enableKeyboard(title);
     auto* start = new QDateEdit(QDate(2027,1,1));
     start->setDateRange({1900,1,1},{2099,12,1});
     start->setDisplayFormat("MMMM yyyy");
@@ -276,6 +363,36 @@ void MainWindow::guidedNew() {
     createProject(bo,rules,start->date().year(),start->date().month(),choices.checkedId()==1 && style->currentIndex()<4);
 }
 
+void MainWindow::openKeyboard() {
+    if (currentPageIndex_>=doc_.pages.size()) return;
+    scene_->commitActiveInlineTextEdit();
+    if (propTextTimer_->isActive()) commitPropertyText();
+    auto* obj=findSelectedObject();
+    if (obj && meta(*obj,"calRole")=="dateNum") {
+        editEvent(str(meta(*obj,"isoDate")));
+        return;
+    }
+    if (obj && (obj->kind==document::ObjectKind::Text || obj->kind==document::ObjectKind::VariableText)) {
+        if (obj->locked || scene_->selectedObjectIds().size()!=1) {
+            statusBar()->showMessage("Select one unlocked text layer to type.",4500);
+            return;
+        }
+        const auto id=str(obj->id);
+        const auto old=str(obj->text);
+        auto value=composeText(this,old=="Type here"?QString{}:old);
+        if (!value || *value==old) return;
+        selectObjectById(id);
+        propText_->setPlainText(*value);
+        commitPropertyText();
+        selectObjectById(id);
+        return;
+    }
+    auto value=composeText(this,{});
+    if (!value || value->trimmed().isEmpty()) return;
+    const auto trim=doc_.pages[currentPageIndex_].boxes.trimBox;
+    insertObject(document::ObjectKind::Text,trim.w/12,trim.h/12,trim.w*5/6,16000,*value);
+}
+
 void MainWindow::saveCaption(DocObject& obj) {
     if (meta(obj,"calRole")!="holidayText" || meta(obj,"isoDate").empty()) return;
     auto& fields = doc_.dateStyleOverrides[meta(obj,"isoDate")];
@@ -307,6 +424,8 @@ void MainWindow::editEvent(QString iso) {
     date->setDisplayFormat("dddd, d MMMM yyyy");
     auto* holiday=new QLineEdit;
     auto* personal=new QLineEdit;
+    enableKeyboard(personal);
+    enableKeyboard(holiday);
     personal->setObjectName("eventName");
     personal->setPlaceholderText("Birthday, anniversary or other event");
     f->addRow("Date",date);

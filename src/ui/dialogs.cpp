@@ -1,3 +1,4 @@
+#include "ui/typing.hpp"
 #include "ui/data_coverage.hpp"
 #include "ui/project_files.hpp"
 #include "ui/dialogs.hpp"
@@ -82,6 +83,7 @@ export_engine::CmykPdfOptions buildCmykExportOptions(
     cmykOpts.thabanScript = baseOpts.thabanScript;
     cmykOpts.meiteiFontPath = resolveDialogFontPath("NotoSansMeeteiMayek-Regular.ttf");
     cmykOpts.bengaliFontPath = resolveDialogFontPath("NotoSansBengali-Regular.ttf");
+    cmykOpts.devanagariFontPath = resolveDialogFontPath("NotoSansDevanagari-Regular.ttf");
 
     // Decode non-JPEG artwork with Qt and composite transparent pixels on paper white.
     for (const auto& [assetKey, bytes] : doc.assets) {
@@ -233,6 +235,7 @@ NewProjectDialog::NewProjectDialog(
     auto* dForm = new QFormLayout(docBox);
     dForm->setSpacing(6);
     titleEdit_ = new QLineEdit("2027 Calendar Design", docBox);
+    enableKeyboard(titleEdit_);
     calPagesCombo_ = new QComboBox(docBox);
     calPagesCombo_->addItem("1 page (Annual / Single Sheet)", 1);
     calPagesCombo_->addItem("2 pages (6 months / page)", 2);
@@ -1644,6 +1647,8 @@ ShortcutsDialog::ShortcutsDialog(QWidget* parent) : QDialog(parent) {
         {"File", "Live Print Proof & 2-Up Spread", "Ctrl + Shift + P"},
         {"File", "Print Studio / CMYK PDF Export", "Ctrl + P"},
         {"File", "Previous / Next Page", "Page Up / Page Down"},
+        {"Text", "Cycle on-canvas typing language", "Ctrl + Space"},
+        {"Text", "Meitei Mayek, Bengali and Hindi keyboard", "Ctrl + Alt + K"},
         {"Help", "Open Keyboard Shortcuts", "F1  /  Ctrl + /  /  ?"},
     };
 

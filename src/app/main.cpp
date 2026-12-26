@@ -22,7 +22,7 @@ int main(int argc, char* argv[]) {
     app.setApplicationVersion(omega::studioVersion);
     app.setWindowIcon(QIcon(":/brand/calendar.png"));
 
-    // Load bundled SIL OFL Noto Meitei Mayek & Bengali fonts so Windows/Linux render identically
+    // Load bundled SIL OFL Noto Meitei Mayek, Devanagari and Bengali fonts so Windows/Linux render identically
     const QStringList fontDirs = {
         QCoreApplication::applicationDirPath() + "/resources/fonts",
         QStringLiteral("resources/fonts")
@@ -34,6 +34,12 @@ int main(int argc, char* argv[]) {
             QFontDatabase::addApplicationFont(dir.absoluteFilePath(fileName));
         }
     }
+
+#if QT_VERSION >= QT_VERSION_CHECK(6, 8, 0)
+    QFontDatabase::addApplicationFallbackFontFamily(QChar::Script_MeeteiMayek, "Noto Sans Meetei Mayek");
+    QFontDatabase::addApplicationFallbackFontFamily(QChar::Script_Bengali, "Noto Sans Bengali");
+    QFontDatabase::addApplicationFallbackFontFamily(QChar::Script_Devanagari, "Noto Sans Devanagari");
+#endif
 
     // Optional headless verification mode: --snapshot <out_ui.png> <out_wall.pdf> <out_desk.png>
     if (argc >= 5 && QString(argv[1]) == "--snapshot") {

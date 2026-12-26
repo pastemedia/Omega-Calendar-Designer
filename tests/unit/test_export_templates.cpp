@@ -1646,3 +1646,25 @@ OMEGA_TEST(Calendar_language_uses_holiday_translations_and_never_lunar_columns) 
         CHECK(cells == 2 && legend == 2);
     }
 }
+
+OMEGA_TEST(EXP_cmyk_mixed_keyboard_scripts) {
+    auto doc = document::TemplateFactory::createDocument("wall-monthly-demy-placeholder", "Keyboard", 2027, 1, 1);
+    auto cal = calendar::CalendarService::generate({2027, 1, 1}, {});
+    document::DocObject label;
+    label.kind = document::ObjectKind::Text;
+    label.id = "multilingual";
+    label.bounds = {20000,20000,160000,20000};
+    label.text = "ꯃꯤꯇꯩ বাংলা हिन्दी २०२७";
+    doc.pages.front().objects = {label};
+    export_engine::CmykPdfOptions opts;
+    const std::string fonts = std::string(OMEGA_SOURCE_DIR) + "/resources/fonts/";
+    opts.meiteiFontPath = fonts + "NotoSansMeeteiMayek-Regular.ttf";
+    opts.bengaliFontPath = fonts + "NotoSansBengali-Regular.ttf";
+    opts.devanagariFontPath = fonts + "NotoSansDevanagari-Regular.ttf";
+    export_engine::CmykPrepressReport report;
+    auto pdf = export_engine::CmykPdfWriter::exportDocumentBytes(doc, cal, opts, report);
+    CHECK(report.ok);
+    CHECK(report.embeddedUnicodeFontCount == 3);
+    CHECK(pdf.find("/F7 ") != std::string::npos);
+    CHECK(pdf.find("OmegaNotoDevanagari") != std::string::npos);
+}

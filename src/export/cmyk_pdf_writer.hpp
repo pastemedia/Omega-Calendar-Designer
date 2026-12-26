@@ -36,6 +36,7 @@ struct CmykPdfOptions {
     localization::LocaleId thabanScript = localization::LocaleId::MniMtei;
     std::string meiteiFontPath;
     std::string bengaliFontPath;
+    std::string devanagariFontPath;
     localization::Dictionary primaryDict;
     std::map<std::string, EmbeddedRasterImage> rasterImages;
 };
