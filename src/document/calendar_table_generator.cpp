@@ -488,7 +488,15 @@ std::vector<DocObject> CalendarTableGenerator::generate(
                        : opts.primaryDict.locale == "mni-Beng" ? localization::LocaleId::MniBeng
                        : opts.primaryDict.locale == "hi-Deva" ? localization::LocaleId::HiDeva
                        : localization::LocaleId::En;
-    auto holidayName = [primary](const calendar::HolidayEntry& h) -> const std::string& {
+    const auto holidayLanguage=opts.holidayLocale.empty()?primary:
+        opts.holidayLocale=="mni-Mtei"?localization::LocaleId::MniMtei:
+        opts.holidayLocale=="mni-Beng"?localization::LocaleId::MniBeng:
+        opts.holidayLocale=="hi-Deva"?localization::LocaleId::HiDeva:localization::LocaleId::En;
+    const auto& weekdayDict=opts.weekdayDict.locale.empty()?opts.primaryDict:opts.weekdayDict;
+    const auto weekdayLanguage=weekdayDict.locale=="mni-Mtei"?localization::LocaleId::MniMtei:
+        weekdayDict.locale=="mni-Beng"?localization::LocaleId::MniBeng:
+        weekdayDict.locale=="hi-Deva"?localization::LocaleId::HiDeva:localization::LocaleId::En;
+    auto holidayName = [primary=holidayLanguage](const calendar::HolidayEntry& h) -> const std::string& {
         if (primary == localization::LocaleId::MniMtei && !h.nameMniMtei.empty()) return h.nameMniMtei;
         if (primary == localization::LocaleId::MniBeng && !h.nameMniBeng.empty()) return h.nameMniBeng;
         if (primary == localization::LocaleId::HiDeva && !h.nameHi.empty()) return h.nameHi;
@@ -580,7 +588,7 @@ std::vector<DocObject> CalendarTableGenerator::generate(
 
             std::string mKey = "month." + std::to_string(month.month);
             std::string mLabel = toUpperAscii(opts.primaryDict.lookup(mKey, monthNameEn(month.month)));
-            std::string fullTitle = isMini ? mLabel : (mLabel + " " + localization::formatInt(month.year, opts.numeralScript));
+            std::string fullTitle = mLabel + " " + localization::formatInt(month.year, opts.numeralScript);
 
             double titleFontPt = std::clamp((headerH * (isMini ? 0.56 : 0.52)) / kMmPerPt, 5.5, 42.0);
             double padX = isMini ? 1.5 : 3.5;
@@ -592,6 +600,7 @@ std::vector<DocObject> CalendarTableGenerator::generate(
             mt.text = fullTitle;
             mt.fontFamily = fontForLocale(primary);
             double titleW = opts.includeBilingualMonth ? (slotW * 0.56) : (slotW - padX * 2.0);
+            if (isMini) titleFontPt = std::min(titleFontPt, (titleW-padX)/(kMmPerPt*10.4));
             mt.bounds = {mmToUm(mx + padX), mmToUm(my), mmToUm(std::max(4.0, titleW)), mmToUm(headerH)};
             mt.zOrder = opts.baseZOrder + 2;
             mt.fill = textDark;
@@ -682,7 +691,7 @@ std::vector<DocObject> CalendarTableGenerator::generate(
                 bool isSun = (wd == 0);
                 double cx = mx + weekColW + c * cellW;
                 double cy = my + headerH;
-                std::string enLabel = opts.primaryDict.lookup("weekday." + std::to_string(wd) + ".short",
+                std::string enLabel = weekdayDict.lookup("weekday." + std::to_string(wd) + ".short",
                                                               weekdayShortEn(wd));
                 if (opts.gridMode == TableGridMode::GridBoxes) {
                     DocObject dbg;
@@ -711,11 +720,11 @@ std::vector<DocObject> CalendarTableGenerator::generate(
                 }
 
                 std::string label = enLabel;
-                std::string dowFont = fontForLocale(primary);
+                std::string dowFont = fontForLocale(weekdayLanguage);
                 const bool showSecDow = opts.includeBilingualWeekdays && (!isMini || (dowH >= 5.5 && cellW >= 11.0));
                 if (showSecDow) {
                     label += "\n";
-                    label += primary == opts.secondaryWeekdayLocale && primary != localization::LocaleId::En
+                    label += weekdayLanguage == opts.secondaryWeekdayLocale && weekdayLanguage != localization::LocaleId::En
                                  ? weekdayShortEn(wd) : weekdaySecLabel(wd, opts.secondaryWeekdayLocale);
                 }
                 double dowPt = showSecDow
@@ -977,6 +986,8 @@ std::vector<DocObject> CalendarTableGenerator::generate(
 
                 DocObject dt;
                 dt.id = nextId("date");
+                dt.metadata["dayCell"] = std::to_string(mmToUm(cx))+" "+std::to_string(mmToUm(cy))+
+                    " "+std::to_string(mmToUm(cellW))+" "+std::to_string(mmToUm(cellH));
                 dt.kind = ObjectKind::Text;
                 dt.name = mPrefix + "Date " + std::to_string(cell.date.day);
                 dt.text = localization::formatInt(cell.date.day, opts.numeralScript);
@@ -1006,7 +1017,7 @@ std::vector<DocObject> CalendarTableGenerator::generate(
                 std::string thText = resolveThabanText(cell.thaban[0], opts.thabanScript);
                 if (!thText.empty()) {
                     double thPt = std::clamp((std::min(cellH, cellW) * 0.115) / kMmPerPt,
-                                             isMini ? 2.6 : 4.2, 8.2);
+                                             isMini ? (cellW>=14.0 ? 5.5 : 2.6) : 4.2, 8.2);
                     DocObject th;
                     th.id = nextId("thaban");
                     th.kind = ObjectKind::Text;
@@ -1046,7 +1057,7 @@ std::vector<DocObject> CalendarTableGenerator::generate(
                 }
                 if (!hText.empty()) {
                     double hPt = std::clamp((std::min(cellH, cellW) * 0.105) / kMmPerPt,
-                                            isMini ? 2.5 : 4.5, 7.2);
+                                            isMini ? (cellW>=14.0 ? 5.5 : 2.5) : 5.0, 7.2);
                     DocObject ht;
                     ht.id = nextId("hol");
                     ht.kind = ObjectKind::Text;
@@ -1064,10 +1075,21 @@ std::vector<DocObject> CalendarTableGenerator::generate(
                     ht.metadata["isHoliday"] = "1";
                     if (opts.events.count(iso)) ht.metadata["personalEvent"] = "1";
                     assignSubLabelPlacement(ht, holPos, 1, true);
-                    const auto pt = fitCaption(ht,hPt,isMini ? 2.5 : 4.5);
+                    auto pt = fitCaption(ht,hPt,isMini ? 2.5 : 4.5);
+                    bool grew=false;
+                    if(pt<5.0 && hPt>=5.0 && isBottomPos(holPos) && !stackBot && !splitBotLR) {
+                        // Trade a little of the number area for another line before using tiny text.
+                        auto bottom=ht.bounds.y+ht.bounds.h;
+                        while(pt<5.0 && ht.bounds.h+500<=mmToUm(cellH*0.48)) {
+                            ht.bounds.h+=500;
+                            ht.bounds.y=bottom-ht.bounds.h;
+                            grew=true;
+                            pt=fitCaption(ht,hPt,isMini ? 2.5 : 4.5);
+                        }
+                    }
                     ht.metadata["fontSizePt"] = fmtDouble(pt);
                     // Reserve the full caption frame when a long label needs several lines.
-                    if (opts.includeDateNumbers && pt < hPt && !ht.metadata.count("rotationDeg")) {
+                    if (opts.includeDateNumbers && (grew || pt < hPt) && !ht.metadata.count("rotationDeg")) {
                         auto& number = out[dayIndex];
                         auto& b = number.bounds;
                         auto end = b.y+b.h;
@@ -1343,6 +1365,7 @@ int CalendarTableGenerator::refreshTablePreserveStyles(
     double savedDateScale = -1.0;
     std::set<int> monthIndices;
     std::map<std::string, StyleSnapshot> roleStyles;
+    std::map<std::string, RectUm> savedDateFrames;
     // Remember individual dates separately so one hand-coloured day cannot restyle its peers.
     auto dateKey = [](const DocObject& obj, const std::string& role) {
         auto date = obj.metadata.find("isoDate");
@@ -1393,6 +1416,9 @@ int CalendarTableGenerator::refreshTablePreserveStyles(
         int mi = parseMetaIntLocal(o, "calMonthIndex", -1);
         if (mi >= 0) monthIndices.insert(mi);
 
+        if (opts.retainDateFrames && o.metadata.count("isoDate") && o.metadata.count("calRole") &&
+            o.metadata.at("calRole")=="dateNum" && !o.metadata.count("isContext"))
+            savedDateFrames[o.metadata.at("isoDate")]=o.bounds;
         std::string rk = roleStyleKey(o);
         if (auto key = dateKey(o, rk); !key.empty()) roleStyles.emplace(key, captureStyle(o));
         if (!rk.empty() && roleStyles.find(rk) == roleStyles.end()) {
@@ -1443,6 +1469,11 @@ int CalendarTableGenerator::refreshTablePreserveStyles(
                                     static_cast<int>(monthIndices.size()) != regenOpts.monthCount);
 
     auto fresh = generate(calendar, regenOpts);
+    for (auto& o : fresh) if (o.metadata.count("isoDate") && o.metadata.at("calRole")=="dateNum" &&
+                             !o.metadata.count("isContext")) {
+        auto found=savedDateFrames.find(o.metadata.at("isoDate"));
+        if (found!=savedDateFrames.end()) o.bounds=found->second;
+    }
     if (!opts.editedEventDate.empty()) {
         // Updating a birthday must not move dates or disturb unrelated artwork.
         auto matches = [&](const DocObject& o, const char* key, const std::string& value) {

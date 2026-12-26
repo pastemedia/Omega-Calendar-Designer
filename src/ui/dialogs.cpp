@@ -437,8 +437,9 @@ void NewProjectDialog::refreshDatasetStatus() {
         hasCustomThaban_ ? customThabanRep_.thaban : lunar_,
         chkHolidays_->isChecked() || (chkLegend_ && chkLegend_->isChecked()),chkThaban_->isChecked());
     datasetStatusLbl_->setWordWrap(true);
-    datasetStatusLbl_->setText(info.holidays+"\n"+info.lunar+"\n"+info.missing.join(" · "));
-    datasetStatusLbl_->setStyleSheet(info.missing.empty() ? "color:#34d399;" : "color:#fbbf24;");
+    datasetStatusLbl_->setText(info.holidays+"\n"+info.lunar+"\n"+
+        (info.missing.empty() ? "Check the holiday list against your source." : info.missing.join(" · ")));
+    datasetStatusLbl_->setStyleSheet(info.missing.empty() ? "color:#b9d5ff;" : "color:#fbbf24;");
     datasetStatusLbl_->setProperty("missing",!info.missing.empty());
 }
 
@@ -446,10 +447,15 @@ bool NewProjectDialog::loadHolidayCsvBytes(const std::string& csvBytes, const QS
     int yr = yearSpin_ ? yearSpin_->value() : 2027;
     auto rep = datasets::DatasetService::previewImport(
         csvBytes, {}, datasets::DatasetKind::Holiday, yr, sourceName.toStdString());
-    if (rep.holidays.empty()) {
+    if (rep.hasErrors() || rep.holidays.empty()) {
         QString msg = rep.findings.empty()
                           ? QStringLiteral("No valid holiday rows found in CSV.")
                           : QString::fromStdString(rep.findings.front().message);
+        if (rep.hasErrors()) {
+            msg="Import stopped. Correct the following rows and try again.";
+            for (auto& issue:rep.findings) if (issue.severity==datasets::Severity::Error)
+                msg+=QString("\nRow %1 · %2").arg(issue.rowNumber).arg(QString::fromStdString(issue.message));
+        }
         if (errOut) *errOut = msg;
         return false;
     }
@@ -464,10 +470,15 @@ bool NewProjectDialog::loadThabanCsvBytes(const std::string& csvBytes, const QSt
     int yr = yearSpin_ ? yearSpin_->value() : 2027;
     auto rep = datasets::DatasetService::previewImport(
         csvBytes, {}, datasets::DatasetKind::Thaban, yr, sourceName.toStdString());
-    if (rep.thaban.empty()) {
+    if (rep.hasErrors() || rep.thaban.empty()) {
         QString msg = rep.findings.empty()
                           ? QStringLiteral("No valid Thaban lunar rows found in CSV.")
                           : QString::fromStdString(rep.findings.front().message);
+        if (rep.hasErrors()) {
+            msg="Import stopped. Correct the following rows and try again.";
+            for (auto& issue:rep.findings) if (issue.severity==datasets::Severity::Error)
+                msg+=QString("\nRow %1 · %2").arg(issue.rowNumber).arg(QString::fromStdString(issue.message));
+        }
         if (errOut) *errOut = msg;
         return false;
     }
@@ -706,6 +717,10 @@ void DatasetManagerDialog::approveAndApply() {
     const size_t validCount = (kind_ == datasets::DatasetKind::Holiday)
                                   ? report_.holidays.size()
                                   : report_.thaban.size();
+    if (report_.hasErrors()) {
+        QMessageBox::warning(this,"Import stopped","Correct the rejected rows in the preview before applying this file.");
+        return;
+    }
     if (validCount == 0) {
         QMessageBox::warning(this, "Validation Errors", "No valid rows could be parsed from this CSV file.");
         return;
@@ -714,14 +729,14 @@ void DatasetManagerDialog::approveAndApply() {
     if (reviewer_.isEmpty()) reviewer_ = QStringLiteral("Operator");
     if (db_) {
         std::string err;
-        const auto policy = report_.hasErrors()
-                                ? datasets::CommitPolicy::AllowPartialWithApproval
-                                : datasets::CommitPolicy::AllOrNothing;
+        const auto policy = datasets::CommitPolicy::AllOrNothing;
         auto rev = db_->commitImport(report_, policy, err);
         if (rev) {
             auto ts = QDateTime::currentDateTimeUtc().toString(Qt::ISODate).toStdString();
-            db_->approve(rev->id, reviewer_.toStdString(), ts, err);
-        }
+            if (!db_->approve(rev->id, reviewer_.toStdString(), ts, err)) {
+                QMessageBox::warning(this,"Approval failed",QString::fromStdString(err)); return;
+            }
+        } else { QMessageBox::warning(this,"Import failed",QString::fromStdString(err)); return; }
     }
     approved_ = true;
     accept();
@@ -772,7 +787,14 @@ PrintStudioDialog::PrintStudioDialog(
     };
     auto* actions = new QHBoxLayout;
     auto* show = new QPushButton("Show on page");
-    auto* repair = new QPushButton("Fit text / Restore dates");
+    auto* repair = new QPushButton("Review selected");
+    connect(preflightTable_,&QTableWidget::currentCellChanged,this,[this,repair](int row,int,int,int){
+        auto* cell=row>=0 ? preflightTable_->item(row,1) : nullptr;
+        const auto code=cell ? cell->text() : QString{};
+        repair->setText(code=="MISSING_ASSET" ? "Choose photo" :
+            code=="TEXT_OVERFLOW" ? "Fit text" : code=="DATE_POSITION" ? "Fix date placement" :
+            code=="PRINTED_DATE" ? "Restore dates" : code.endsWith("_GAP") ? "Calendar data" : "Review selected");
+    });
     actions->addWidget(show);
     actions->addWidget(repair);
     preLay->addLayout(actions);
@@ -985,6 +1007,12 @@ void PrintStudioDialog::exportImposedPdf() {
 }
 
 void PrintStudioDialog::exportSvg() {
+    auto page=preflight::PreflightService::check(*doc_,*calendar_,{},int(currentPageIndex_));
+    if(page.hasBlockingErrors()){
+        runPreflight();
+        QMessageBox::warning(this,"Page needs attention","Resolve the errors for this sheet before exporting.");
+        return;
+    }
     QString path = QFileDialog::getSaveFileName(this, "Export Page SVG", projectName(*doc_) + ".svg", "SVG Files (*.svg)");
     if (path.isEmpty()) return;
     std::string err;
@@ -996,6 +1024,12 @@ void PrintStudioDialog::exportSvg() {
 }
 
 void PrintStudioDialog::exportPngProof() {
+    auto page=preflight::PreflightService::check(*doc_,*calendar_,{},int(currentPageIndex_));
+    if(page.hasBlockingErrors()){
+        runPreflight();
+        QMessageBox::warning(this,"Page needs attention","Resolve the errors for this sheet before exporting.");
+        return;
+    }
     QString path = QFileDialog::getSaveFileName(this, "Export PNG Proof", projectName(*doc_) + "-proof.png", "PNG Images (*.png)");
     if (path.isEmpty()) return;
     std::string svg = export_engine::PdfExporter::pageForQt(*doc_, currentPageIndex_, *calendar_, currentOptions());
@@ -1282,14 +1316,15 @@ PrintProofDialog::PrintProofDialog(
     nextBtn->setObjectName("secondaryBtn");
 
     zoomCombo_ = new QComboBox(this);
-    zoomCombo_->addItems({"Fit", "50%", "100%", "150%"});
+    zoomCombo_->addItems({"Fit", "50%", "Print size", "150%"});
+    zoomCombo_->setToolTip("Print size uses the screen’s reported physical DPI. Check a ruler before signing off.");
 
     bleedCropChk_ = new QCheckBox("Bleed && Crop", this);
-    bleedCropChk_->setChecked(true);
+    bleedCropChk_->setChecked(false);
     regColorChk_ = new QCheckBox("Registration && Color Bar", this);
-    regColorChk_->setChecked(true);
+    regColorChk_->setChecked(false);
     bindingFoldChk_ = new QCheckBox("Binding Marks", this);
-    bindingFoldChk_->setChecked(true);
+    bindingFoldChk_->setChecked(false);
     spreadChk_ = new QCheckBox("2-Up Spread", this);
     spreadChk_->setChecked(false);
     spreadChk_->setEnabled(doc_ && doc_->pages.size() >= 2);
@@ -1385,7 +1420,7 @@ export_engine::SvgExportOptions PrintProofDialog::currentOptions() const {
     opts.includeCropMarks = bleedCropChk_->isChecked();
     opts.includeRegistrationMarks = regColorChk_->isChecked();
     opts.includeColorBar = regColorChk_->isChecked();
-    opts.includeBindingMarks = bindingFoldChk_->isChecked();
+    opts.includeBindingMarks = opts.includeFoldLines = bindingFoldChk_->isChecked();
     return opts;
 }
 
@@ -1410,15 +1445,16 @@ void PrintProofDialog::renderProof() {
             double maxW = showSpread ? (viewport->width() - 24) / 2.0 : viewport->width() - 8;
             double maxH = viewport->height() - 8;
             scale = std::min(maxW / sz.width(), maxH / sz.height());
-        } else if (zIdx == 1) {
-            scale = 0.5;
-        } else if (zIdx == 2) {
-            scale = 1.0;
         } else {
-            scale = 1.5;
+            const auto& boxes=doc_->pages[idx].boxes;
+            const double bleed=opts.includeBleed ? document::umToMm(boxes.bleedUm) : 0;
+            const double marks=opts.includeCropMarks || opts.includeRegistrationMarks || opts.includeColorBar ? 12 : 0;
+            const double width=document::umToMm(boxes.trimBox.w)+2*(bleed+marks);
+            scale=width*screen()->physicalDotsPerInchX()/25.4/sz.width()*(zIdx==1 ? 0.5 : zIdx==3 ? 1.5 : 1.0);
         }
-        int outW = std::clamp(static_cast<int>(std::lround(sz.width() * scale)), 120, 2200);
-        int outH = std::clamp(static_cast<int>(std::lround(sz.height() * scale)), 120, 2200);
+        scale=std::clamp(scale,0.001,6000.0/std::max(sz.width(),sz.height()));
+        int outW = std::max(1,int(std::lround(sz.width()*scale)));
+        int outH = std::max(1,int(std::lround(sz.height()*scale)));
         QImage img(outW, outH, QImage::Format_ARGB32_Premultiplied);
         img.fill(Qt::white);
         QPainter p(&img);
@@ -1457,7 +1493,7 @@ void PrintProofDialog::renderProof() {
     const auto& pg = doc_->pages[pageIndex_];
     double trimW = document::umToMm(pg.boxes.trimBox.w);
     double trimH = document::umToMm(pg.boxes.trimBox.h);
-    double bleedMm = document::umToMm(pg.boxes.bleedUm);
+    double bleedMm = opts.includeBleed ? document::umToMm(pg.boxes.bleedUm) : 0.0;
     auto rep = preflight::PreflightService::check(*doc_, *calendar_);
     summaryLabel_->setText(
         QString("Trim: %1×%2 mm | Bleed: %3 mm | Pages: %4 | Preflight: %5 error(s), %6 warning(s)")
@@ -1860,8 +1896,9 @@ void InsertCalendarTableDialog::refreshDatasetStatus() {
         hasCustomThaban_ ? customThabanRep_.thaban : lunar_,
         chkHolidays_->isChecked() || (chkLegend_ && chkLegend_->isChecked()),chkThaban_->isChecked());
     datasetStatusLbl_->setWordWrap(true);
-    datasetStatusLbl_->setText(info.holidays+"\n"+info.lunar+"\n"+info.missing.join(" · "));
-    datasetStatusLbl_->setStyleSheet(info.missing.empty() ? "color:#34d399;" : "color:#fbbf24;");
+    datasetStatusLbl_->setText(info.holidays+"\n"+info.lunar+"\n"+
+        (info.missing.empty() ? "Check the holiday list against your source." : info.missing.join(" · ")));
+    datasetStatusLbl_->setStyleSheet(info.missing.empty() ? "color:#b9d5ff;" : "color:#fbbf24;");
     datasetStatusLbl_->setProperty("missing",!info.missing.empty());
 }
 
@@ -1869,10 +1906,15 @@ bool InsertCalendarTableDialog::loadHolidayCsvBytes(const std::string& csvBytes,
     int yr = yearSpin_ ? yearSpin_->value() : 2027;
     auto rep = datasets::DatasetService::previewImport(
         csvBytes, {}, datasets::DatasetKind::Holiday, yr, sourceName.toStdString());
-    if (rep.holidays.empty()) {
+    if (rep.hasErrors() || rep.holidays.empty()) {
         QString msg = rep.findings.empty()
                           ? QStringLiteral("No valid holiday rows found in CSV.")
                           : QString::fromStdString(rep.findings.front().message);
+        if (rep.hasErrors()) {
+            msg="Import stopped. Correct the following rows and try again.";
+            for (auto& issue:rep.findings) if (issue.severity==datasets::Severity::Error)
+                msg+=QString("\nRow %1 · %2").arg(issue.rowNumber).arg(QString::fromStdString(issue.message));
+        }
         if (errOut) *errOut = msg;
         return false;
     }
@@ -1887,10 +1929,15 @@ bool InsertCalendarTableDialog::loadThabanCsvBytes(const std::string& csvBytes, 
     int yr = yearSpin_ ? yearSpin_->value() : 2027;
     auto rep = datasets::DatasetService::previewImport(
         csvBytes, {}, datasets::DatasetKind::Thaban, yr, sourceName.toStdString());
-    if (rep.thaban.empty()) {
+    if (rep.hasErrors() || rep.thaban.empty()) {
         QString msg = rep.findings.empty()
                           ? QStringLiteral("No valid Thaban lunar rows found in CSV.")
                           : QString::fromStdString(rep.findings.front().message);
+        if (rep.hasErrors()) {
+            msg="Import stopped. Correct the following rows and try again.";
+            for (auto& issue:rep.findings) if (issue.severity==datasets::Severity::Error)
+                msg+=QString("\nRow %1 · %2").arg(issue.rowNumber).arg(QString::fromStdString(issue.message));
+        }
         if (errOut) *errOut = msg;
         return false;
     }

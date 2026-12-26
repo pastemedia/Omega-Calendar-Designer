@@ -40,3 +40,14 @@ See [docs/architecture/README.md](docs/architecture/README.md) and [docs/license
 5. Save the editable project as an .ocal file. An asterisk indicates changes. **Export** offers full-size PDFs without marks for home or sharing, a 2048-pixel PNG of the current page, and commercial output through Print Studio. Use **Show on page** to inspect a warning. Review small text after fitting.
 
 The print check compares generated day labels against their assigned dates. It checks Thaban day by day. Holiday files are sparse, so a year with at least one holiday is treated as represented. Review the official list for completeness before publishing.
+
+## Reviewing a calendar before printing
+
+Use **Check calendar** to compare the number of visible calendar dates with the expected range, review page thumbnails and jump to a finding. **Design → Fit misplaced dates into cells** repairs misplaced date frames. Review the result before printing. The check uses frame geometry and cannot guarantee that every font, shape and photograph prints legibly. Print size uses the screen’s reported DPI. Verify a physical proof with a ruler.
+
+- **Design → Apply design** lets you choose which month sheets to update. Select the master text option to synchronize wording on later edits. Use **Detach selected text from master** for local exceptions. Locked objects keep their existing edits.
+- **Design → Calendar events and holidays** searches by date, lunar entry, holiday or personal event. Annual repeats use the same Gregorian month and day in years where the date exists. Holiday CSV files with invalid rows must be corrected before import.
+- **Photos** lists frames, shows which are empty and lets you fill, replace or remove them. Page PNG and selected PDF exports scope artwork checks to the requested sheets. Full-document exports still require every frame to be resolved.
+- **F11** toggles focus mode. **Ctrl+F** locates the layer filter. Saved colours, background colour, calendar locking and component language settings are available in Design. Holiday languages require translated names in the active records.
+
+The GUI test target `omega_studio_audit` exercises the beginner audit scenarios. Run it with `ctest --test-dir build-gui -R omega_studio_audit --output-on-failure` after building the Qt tests.

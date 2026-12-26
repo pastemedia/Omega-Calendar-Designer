@@ -28,6 +28,16 @@
 #include <QToolButton>
 #include <QUuid>
 #include <QWizard>
+#include <QListWidget>
+#include <QColorDialog>
+#include <QDialogButtonBox>
+#include <QDockWidget>
+#include <QMenu>
+#include <QScreen>
+#include <QTreeWidget>
+#include <QScrollArea>
+#include <sstream>
+#include <QSpinBox>
 #include <QGroupBox>
 #include <QSaveFile>
 #include <QSvgRenderer>
@@ -46,7 +56,7 @@ QString span(QDate start, int count) {
     return start.toString("MMM yyyy") + " – " + start.addMonths(count-1).toString("MMM yyyy");
 }
 bool artwork(const DocObject& o) {
-    return meta(o,"tableId").empty() && meta(o,"calRole").empty();
+    return !o.metadata.count("studioBackground") && o.kind!=ObjectKind::DateCell && o.kind!=ObjectKind::CalendarGrid && o.kind!=ObjectKind::Legend && o.kind!=ObjectKind::Guide && o.kind!=ObjectKind::FinishingMark && meta(o,"tableId").empty() && meta(o,"calRole").empty();
 }
 }
 void MainWindow::updateCaption() {
@@ -112,6 +122,7 @@ void MainWindow::setupGuidedTools() {
         doc_.invalidateApproval();
         updateCaption();
     },false);
+    setupStudioActions(menu);
     mode->setCurrentIndex(QSettings().value("workspace/pro",false).toBool()?1:0);
     setBeginner(mode->currentIndex()==0);
     if (qApp->property("studioUpdates").toBool())
@@ -210,6 +221,9 @@ void MainWindow::guidedNew() {
     start->setDisplayFormat("MMMM yyyy");
     auto* week = new QComboBox;
     week->addItems({"Sunday","Monday"});
+    auto* style=new QComboBox;
+    style->addItems({"Classic grid","Open · borderless","Ledger · ruled rows","Holiday key · list below grid","Large print · four quarterly sheets"});
+    form->addRow("Style",style);
     auto* hol = new QCheckBox("Include public holidays");
     auto* lunar = new QCheckBox("Include Thaban (lunar dates)");
     hol->setChecked(true); lunar->setChecked(true);
@@ -226,24 +240,32 @@ void MainWindow::guidedNew() {
         const auto infoData=coverage(a,12,holidays_,thaban_,hol->isChecked(),lunar->isChecked());
         auto missing=infoData.missing;
         bool ok = missing.empty();
-        info->setText(span(a,12) + QString(" · %1 page(s)\n").arg(options(choices.checkedId()).calendarPages)
+        info->setText(span(a,12) + QString(" · %1 page(s)\n").arg(style->currentIndex()==4?4:options(choices.checkedId()).calendarPages)
             + infoData.holidays+"\n"+infoData.lunar+"\n"
             + (ok ? "Double-click a date to add a birthday or event." :
             "Missing records — " + missing.join(", ") + ". Uncheck missing layers or use Advanced setup to load CSV files."));
         wiz.button(QWizard::FinishButton)->setEnabled(ok);
     };
     connect(&wiz,&QWizard::currentIdChanged,&wiz,refresh);
+    connect(style,&QComboBox::currentIndexChanged,&wiz,refresh);
     connect(start,&QDateEdit::dateChanged,&wiz,refresh);
     connect(hol,&QCheckBox::toggled,&wiz,refresh);
     connect(lunar,&QCheckBox::toggled,&wiz,refresh);
     if (!wiz.exec() || !confirmReplacement()) return;
     auto bo = options(choices.checkedId());
     bo.title = title->text().trimmed().toStdString();
+    if (style->currentIndex()==1) bo.tableOptions.gridMode=document::TableGridMode::Borderless;
+    if (style->currentIndex()==2) bo.tableOptions.gridMode=document::TableGridMode::HorizontalLines;
+    if (style->currentIndex()==3 && hol->isChecked()) bo.tableOptions.includeLegend=true;
+    if (style->currentIndex()==4) {
+        bo.calendarPages=4;bo.tableOptions.monthCount=3;bo.trimWidthMm=584;bo.trimHeightMm=457;
+        bo.productType=document::ProductType::Quarterly;
+    }
     bo.tableOptions.includeHolidays = hol->isChecked();
     bo.tableOptions.includeThaban = lunar->isChecked();
     calendar::WeekRules rules;
     if (week->currentIndex()) rules.firstWeekday=calendar::WeekStart::Monday;
-    createProject(bo,rules,start->date().year(),start->date().month(),choices.checkedId()==1);
+    createProject(bo,rules,start->date().year(),start->date().month(),choices.checkedId()==1 && style->currentIndex()!=4);
 }
 
 void MainWindow::saveCaption(DocObject& obj) {
@@ -282,10 +304,13 @@ void MainWindow::editEvent(QString iso) {
     f->addRow("Date",date);
     f->addRow("Holiday name",holiday);
     f->addRow("Personal event",personal);
+    auto* repeat=new QCheckBox("Repeat every year on this day");
+    repeat->setObjectName("annualEvent");
+    f->addRow(repeat);
     f->addRow(new QLabel("Clear a field to restore its default. Imported records stay unchanged."));
     auto load=[&]{
         auto key=date->date().toString(Qt::ISODate).toStdString();
-        holiday->clear(); personal->clear();
+        holiday->clear(); personal->clear();repeat->setChecked(false);
         QStringList names;
         for (auto& h:holidays_) if (h.date.toIsoString()==key) names<<str(h.nameEn);
         holiday->setPlaceholderText(names.empty() ? "No public holiday" : names.join(" / "));
@@ -296,16 +321,28 @@ void MainWindow::editEvent(QString iso) {
             auto& values=it->second;
             if (values.count("caption")) holiday->setText(str(values.at("caption")));
             if (values.count("personal")) personal->setText(str(values.at("personal")));
+            repeat->setChecked(values.count("annual")!=0);
         }
     };
     load();
-    connect(date,&QDateEdit::dateChanged,&dlg,load);
+    QString draftName=personal->text(),draftCaption=holiday->text();
+    bool draftRepeat=repeat->isChecked();
+    auto dirty=[&]{return personal->text()!=draftName || holiday->text()!=draftCaption || repeat->isChecked()!=draftRepeat;};
+    connect(date,&QDateEdit::dateChanged,&dlg,[&]{
+        if (dirty()) return;
+        load();
+        draftName=personal->text();draftCaption=holiday->text();draftRepeat=repeat->isChecked();
+    });
     auto* buttons=new QDialogButtonBox(QDialogButtonBox::Save|QDialogButtonBox::Cancel);
     f->addRow(buttons);
     connect(buttons,&QDialogButtonBox::accepted,&dlg,&QDialog::accept);
     connect(buttons,&QDialogButtonBox::rejected,&dlg,&QDialog::reject);
     if (!dlg.exec()) return;
     auto key=date->date().toString(Qt::ISODate).toStdString();
+    if (key!=iso.toStdString() && doc_.dateStyleOverrides.count(key) && dirty() &&
+        QMessageBox::question(this,"Existing event","Replace the event on "+str(key)+"?",
+            QMessageBox::Yes|QMessageBox::No,QMessageBox::No)!=QMessageBox::Yes) return;
+    bool full=repeat->isChecked() || (doc_.dateStyleOverrides.count(key) && doc_.dateStyleOverrides.at(key).count("annual"));
     updateCalendar("Edit event",false,false,[&]{
         auto& attrs=doc_.dateStyleOverrides[key];
         auto set=[&](std::string field,QString value) {
@@ -314,8 +351,10 @@ void MainWindow::editEvent(QString iso) {
         };
         set("caption",holiday->text());
         set("personal",personal->text());
+        if (attrs.count("personal") && repeat->isChecked()) attrs["annual"]="1";
+        else attrs.erase("annual");
         if (attrs.empty()) doc_.dateStyleOverrides.erase(key);
-    },key);
+    },full ? std::string{} : key);
     for (size_t i=0;i<doc_.pages.size();++i)
         for (auto& o:doc_.pages[i].objects) if (meta(o,"isoDate")==key && meta(o,"calRole")=="holidayText") {
             navigatePage(int(i)-int(currentPageIndex_));
@@ -331,10 +370,12 @@ void MainWindow::restoreDates() {
     });
 }
 
-void MainWindow::adjustLayout() {
+void MainWindow::adjustLayout(int requestedMonths) {
     const int per=currentTableTabOptions().monthCount;
     auto r=calendar_.range;
     QDate start(r.startYear,r.startMonth,1);
+    const int oldMonths=r.monthCount;
+    if (requestedMonths) r.monthCount=requestedMonths;
     int needed=(r.monthCount+per-1)/per;
     int count=0;
     bool simple=true, displaced=false;
@@ -351,7 +392,12 @@ void MainWindow::adjustLayout() {
             return artwork(o) && !(meta(o,"placeholder")=="1" && o.assetPath.empty());
         })) displaced=true;
     }
-    if (!count) return;
+    if (!count) {
+        if (requestedMonths) applyCalendarDataTabToAllPages("Change data range",false);
+        return;
+    }
+    if (propTextTimer_->isActive()) commitPropertyText();
+    scene_->commitActiveInlineTextEdit();
     QMessageBox msg(this);
     msg.setWindowTitle("Change month layout");
     msg.setText(QString("Place %1 month(s) on each sheet in calendar order?").arg(per));
@@ -364,6 +410,13 @@ void MainWindow::adjustLayout() {
     dates->setEnabled(simple);
     sheets->setEnabled(count*per<=240);
     msg.addButton(QMessageBox::Cancel);
+    if (requestedMonths) {
+        msg.setText("Change printed range from "+span(start,oldMonths)+" to "+span(start,r.monthCount)+"?");
+        dates->setText(QString("Resize to %1 sheets").arg(needed));
+        sheets->hide();
+        msg.setInformativeText(!simple ? "Custom tables must be resized individually." :
+            displaced ? "Save an original copy to protect artwork on removed sheets." : "Artwork on retained sheets will stay in place.");
+    }
     msg.setDefaultButton(simple?dates:sheets);
     msg.exec();
     bool keep=msg.clickedButton()==dates;
@@ -381,7 +434,8 @@ void MainWindow::adjustLayout() {
     }
     reflow_=true;
     updateCalendar("Change month layout",true,false,[&]{
-        if (!keep) {calendar_.range.monthCount=count*per;return;}
+        calendar_.range.monthCount=keep ? r.monthCount : count*per;
+        if (!keep) return;
         int n=0;
         std::erase_if(doc_.pages,[&](const document::Page& p){
             return std::any_of(p.objects.begin(),p.objects.end(),[](auto& o){return !meta(o,"tableId").empty();}) && ++n>needed;
@@ -389,7 +443,7 @@ void MainWindow::adjustLayout() {
         while (count++<needed) {
             auto p=doc_.pages[last];
             p.id=QUuid::createUuid().toString(QUuid::WithoutBraces).toStdString();
-            std::erase_if(p.objects,artwork);
+            std::erase_if(p.objects,[](const auto& o){return meta(o,"tableId").empty();});
             for (auto& o:p.objects) o.metadata["tableId"]="table-"+p.id;
             doc_.pages.insert(doc_.pages.begin()+ ++last,std::move(p));
         }
@@ -413,7 +467,9 @@ void MainWindow::movePage(int delta) {
 void MainWindow::applyDesign() {
     if (currentPageIndex_>=doc_.pages.size()) return;
     QDialog dlg(this);
-    dlg.setWindowTitle("Apply design to all months");
+    if (propTextTimer_->isActive()) commitPropertyText();
+    scene_->commitActiveInlineTextEdit();
+    dlg.setWindowTitle("Apply shared design");
     auto* box=new QVBoxLayout(&dlg);
     box->addWidget(new QLabel("Copy artwork from this page. Calendar dates and other artwork stay in place."));
     auto add=[&](QString label,bool checked){
@@ -425,29 +481,53 @@ void MainWindow::applyDesign() {
     auto* frames=add("Photo frame size and position",true);
     auto* photos=add("Replace corresponding photos with this page’s photos",false);
     auto* shapes=add("Shapes and decorations",true);
+    auto* master=add("Link shared text as a master • update all linked copies when edited",false);
+    auto* targets=new QListWidget;
+    targets->setObjectName("designPages");
+    targets->setMaximumHeight(154);
+    for (size_t i=0;i<doc_.pages.size();++i) {
+        if (i==currentPageIndex_ || doc_.pages[i].role!="month") continue;
+        auto* item=new QListWidgetItem(str(doc_.pages[i].name),targets);
+        item->setData(Qt::UserRole,int(i));
+        item->setCheckState(Qt::Checked);
+    }
+    box->addWidget(new QLabel("Update these months. Uncheck a month to keep local edits."));
+    box->addWidget(targets);
+    auto* clear=new QPushButton("Select none / all");
+    box->addWidget(clear);
+    connect(clear,&QPushButton::clicked,&dlg,[targets]{
+        bool any=false;
+        for(int i=0;i<targets->count();++i) any|=targets->item(i)->checkState()==Qt::Checked;
+        for(int i=0;i<targets->count();++i) targets->item(i)->setCheckState(any?Qt::Unchecked:Qt::Checked);
+    });
     auto* buttons=new QDialogButtonBox(QDialogButtonBox::Apply|QDialogButtonBox::Cancel);
     box->addWidget(buttons);
     connect(buttons->button(QDialogButtonBox::Apply),&QPushButton::clicked,&dlg,&QDialog::accept);
     connect(buttons,&QDialogButtonBox::rejected,&dlg,&QDialog::reject);
     if (!dlg.exec()) return;
     auto before=DocumentLayoutSnapshot::capture(doc_);
-    const auto& source=doc_.pages[currentPageIndex_];
-    for (auto& page:doc_.pages) {
+    auto& source=doc_.pages[currentPageIndex_];
+    for (int t=0;t<targets->count();++t) {
+        if(targets->item(t)->checkState()!=Qt::Checked) continue;
+        auto& page=doc_.pages[targets->item(t)->data(Qt::UserRole).toInt()];
         if (&page==&source || page.role!="month") continue;
         int imageIndex=0;
-        for (const auto& o:source.objects) {
+        for (auto& o:source.objects) {
             if (!artwork(o)) continue;
             bool image=o.kind==ObjectKind::Image;
             bool text=o.kind==ObjectKind::Text || o.kind==ObjectKind::VariableText;
             if (image ? !frames->isChecked() && !photos->isChecked() : !(text?headings:shapes)->isChecked()) continue;
-            std::string key=source.id+"/"+o.id;
+            auto key=meta(o,"designSource");
+            if (key.empty()) key=source.id+"/"+o.id;
+            o.metadata["designSource"]=key;
+            if(text && master->isChecked())o.metadata["masterText"]="1";
             int index=0;
             auto it=std::find_if(page.objects.begin(),page.objects.end(),[&](const auto& other){
                 return image ? artwork(other) && other.kind==ObjectKind::Image && index++==imageIndex :
-                    meta(other,"designSource")==key;
+                    meta(other,"designSource")==key || page.id+"/"+other.id==key;
             });
             if (image) ++imageIndex;
-            if (it!=page.objects.end() && it->locked) continue;
+            if (it!=page.objects.end() && (it->locked || it->metadata.count("localText"))) continue;
             auto copy=o;
             copy.parentId.clear();
             copy.metadata["designSource"]=key;
@@ -526,6 +606,8 @@ void MainWindow::jumpToIssue(QString location,QString code,bool fix) {
         if (fix && code=="PRINTED_DATE") {restoreDates();return;}
         for (auto& obj:page.objects) if (location==str(page.id+"/"+obj.id)) {
             selectObjectById(str(obj.id));
+            if (fix && code=="MISSING_ASSET") {replaceImageById(str(obj.id));return;}
+            if (fix && code=="DATE_POSITION") {fixDatePositions();return;}
             if (fix && code=="TEXT_OVERFLOW" && !obj.locked) fitSelectedTextToFrame();
             view_->actualSize();
             view_->zoomBy(2.5);
@@ -560,12 +642,22 @@ void MainWindow::simpleExport() {
     add("Share · PDF · all pages",2);
     add("WhatsApp / social · PNG · current page · 2048 px",3);
     add(QString("Commercial print · Print Studio · %1 × %2 mm with marks").arg(w+margin*2).arg(h+margin*2),4);
+    add("Selected pages · PDF",5);
     int choice=dlg.exec();
+    if(choice==5){pageSelectionExport();return;}
     if (!choice) return;
     if (choice==4) {openPrintStudio();return;}
-    auto report=preflight::PreflightService::check(doc_,calendar_);
-    if (report.hasBlockingErrors()) {openPrintStudio();return;}
     bool png=choice==3;
+    auto report=preflight::PreflightService::check(doc_,calendar_,{},png ? int(currentPageIndex_) : -1);
+    if (report.hasBlockingErrors()) {
+        if(png) {
+            for (const auto& issue:report.findings) if(issue.severity==preflight::FindingSeverity::Error) {
+                QMessageBox::warning(this,"Page needs attention",str(issue.message));
+                jumpToIssue(str(issue.location),str(issue.code),false);return;
+            }
+        }
+        openPrintStudio();return;
+    }
     auto path=QFileDialog::getSaveFileName(this,"Export calendar",projectName(doc_)+
         (png?QString(" page %1.png").arg(currentPageIndex_+1):choice==1?" print.pdf":" share.pdf"),png?"PNG (*.png)":"PDF (*.pdf)");
     if (path.isEmpty()) return;

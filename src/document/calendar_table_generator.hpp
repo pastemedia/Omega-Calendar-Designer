@@ -65,6 +65,9 @@ struct CalendarTableOptions {
     int baseZOrder = 10;
     bool overrideTableLayout = false;
     bool overrideMonthGrid = false;
+    localization::Dictionary weekdayDict;
+    std::string holidayLocale;
+    bool retainDateFrames = false;
     bool preserveGeometry = false;
     std::string editedEventDate; // Rebuild only this caption and the corresponding legend.
     std::map<std::string, std::string> captions;

@@ -23,7 +23,7 @@ inline Coverage coverage(QDate start, int count,
     auto range=[](const auto& dates) {
         return dates.empty() ? QString("none") : QString::fromStdString(*dates.begin()+" – "+*dates.rbegin());
     };
-    Coverage c{"Holiday records · "+range(records),"Thaban · "+range(days),{}};
+    Coverage c{QString("%1 holidays · ").arg(holidays.size())+range(records),"Thaban · "+range(days),{}};
     QStringList missingYears;
     int gaps=0;
     QString first;

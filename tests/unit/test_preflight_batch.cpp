@@ -332,3 +332,48 @@ OMEGA_TEST(PRINT_cross_year_and_personal_events) {
     auto& feb=doc.pages.at(7).objects;
     CHECK(std::any_of(feb.begin(),feb.end(),[](const auto& o){return o.text=="Birthday";}));
 }
+
+OMEGA_TEST(PRINT_month_titles_and_position_checks_across_years) {
+    auto model=calendar::CalendarService::generate({2027,12,2},{});
+    document::BlankDocumentOptions opts;
+    opts.calendarPages=1;
+    opts.tableOptions.includeHolidays=false;
+    opts.tableOptions.includeThaban=false;
+    opts.tableOptions.gridMode=document::TableGridMode::Borderless;
+    auto doc=document::CalendarTableGenerator::createBlankDocument(opts,model);
+    int titles=0;
+    document::DocObject* number=nullptr;
+    for(auto& o:doc.pages.front().objects) {
+        if(o.metadata.at("calRole")=="monthTitle") {
+            CHECK(o.text.find(titles==0?"2027":"2028")!=std::string::npos);
+            ++titles;
+        }
+        if(o.metadata.at("calRole")=="dateNum") number=&o;
+    }
+    CHECK(titles==2);
+    CHECK(number);
+    CHECK(!preflight::PreflightService::check(doc,model).hasBlockingErrors());
+    number->bounds.x=1000;
+    number->bounds.y=2000;
+    CHECK(preflight::PreflightService::check(doc,model).hasBlockingErrors());
+}
+OMEGA_TEST(PRINT_check_linked_headings_and_selected_pages) {
+    auto model=calendar::CalendarService::generate({2027,1,2},{});
+    document::BlankDocumentOptions opts;
+    opts.calendarPages=2;
+    opts.tableOptions.includeHolidays=false;
+    opts.tableOptions.includeThaban=false;
+    auto doc=document::CalendarTableGenerator::createBlankDocument(opts,model);
+    document::DocObject title;
+    title.kind=document::ObjectKind::Text;
+    title.id="heading";title.text="First";
+    title.bounds={10000,10000,100000,10000};
+    doc.pages[1].objects.push_back(title);
+    title.id="another";title.text="Second";
+    title.metadata["designSource"]="master";
+    doc.pages[1].objects.push_back(title);
+    CHECK(preflight::PreflightService::check(doc,model).hasBlockingErrors());
+    CHECK(!preflight::PreflightService::check(doc,model,{},0).hasBlockingErrors());
+    CHECK(preflight::PreflightService::check(doc,model,{},1).hasBlockingErrors());
+    CHECK(preflight::PreflightService::check(doc,model,{},2).hasBlockingErrors());
+}

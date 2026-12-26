@@ -698,6 +698,7 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
                         if (parseMetaStrSafe(o, "calRole") == "dateNum") return;
                         o.text = newText.toStdString();
                         saveCaption(o);
+                        syncMasterText(o);
                         if (parseMetaStrSafe(o, "textMode", "paragraph") == "point") {
                             expandPointTextBounds(o);
                         }
@@ -3303,7 +3304,7 @@ void MainWindow::setupDocks() {
         calStartMonth_->addItem(QLocale().monthName(month), month);
     calCount_ = new QSpinBox(srcBox); calCount_->setRange(1, 240); calCount_->setValue(12);
     calCount_->setKeyboardTracking(false);
-    calCount_->setToolTip("Months of date data available to tables. Existing pages are kept.");
+    calCount_->setToolTip("Printed months. Preview the new dates and number of sheets before applying.");
     calWeekStart_ = new QComboBox(srcBox); calWeekStart_->addItems({"Sunday", "Monday"});
     calNumeral_ = new QComboBox(srcBox);
     calNumeral_->setObjectName("calendarDigits");
@@ -3375,7 +3376,7 @@ void MainWindow::setupDocks() {
     });
     connect(calCount_, QOverload<int>::of(&QSpinBox::valueChanged), this, [this](int) {
         if (updatingProps_) return;
-        applyCalendarDataTabToAllPages("Change Month Count", false);
+        adjustLayout(calCount_->value());
     });
     connect(calWeekStart_, QOverload<int>::of(&QComboBox::currentIndexChanged), this, [this](int) {
         if (updatingProps_) return;
@@ -3887,7 +3888,7 @@ void MainWindow::setupDocks() {
     pagesLay->addLayout(controls);
     pagesLay->addWidget(pagesList_, 1);
 
-    auto* dupBtn = new QPushButton("Duplicate", pContainer);
+    auto* dupBtn = new QPushButton("Copy month", pContainer);
     dupBtn->setIcon(makeIcon("duplicate", ic, 14));
     dupBtn->setObjectName("secondaryBtn");
     dupBtn->setToolTip("Duplicate current page");
@@ -3898,7 +3899,9 @@ void MainWindow::setupDocks() {
         copy.id += "-copy-" + std::to_string(doc_.pages.size() + 1);
         copy.name += " Copy";
         doc_.pages.insert(doc_.pages.begin() + static_cast<ptrdiff_t>(currentPageIndex_ + 1), copy);
+        doc_.invalidateApproval();
         pushDocMutation("Duplicate Page", before);
+        statusBar()->showMessage("Copied the dates too. Use Apply design to reuse only artwork.",8000);
         refreshPagesList();
         navigatePage(1);
     });
@@ -5317,6 +5320,7 @@ void MainWindow::commitPropertyText() {
     if (parseMetaStrSafe(*obj, "calRole") == "dateNum") return;
     obj->text = next;
     saveCaption(*obj);
+    syncMasterText(*obj);
     doc_.invalidateApproval();
     pushDocMutation("Edit Text", before);
     refreshCanvas();
@@ -5385,6 +5389,7 @@ void MainWindow::refreshCanvas() {
 
 void MainWindow::refreshPagesList() {
     if (!pagesList_) return;
+    updatePhotos();
     if (currentPageIndex_ >= doc_.pages.size()) currentPageIndex_ = doc_.pages.empty() ? 0 : doc_.pages.size() - 1;
     pageJump_->clear();
     for (size_t i = 0; i < doc_.pages.size(); ++i)
@@ -5585,6 +5590,7 @@ void MainWindow::setPanelsHidden(bool hidden) {
     if (toolsBar_) toolsBar_->setVisible(!hidden);
     if (optionsBar_) optionsBar_->setVisible(!hidden);
     if (guideBar_) guideBar_->setVisible(!hidden);
+    if(floatingTools_ && hidden) floatingTools_->hide();
     if (rightDock_) rightDock_->setVisible(!hidden);
     if (pagesDock_) pagesDock_->setVisible(!hidden);
     fitPage();
@@ -5836,6 +5842,8 @@ void MainWindow::updateCalendar(const QString& actionLabel, bool overrideMonthGr
 
     auto baseOpts = currentTableTabOptions();
     baseOpts.editedEventDate = eventDate;
+    baseOpts.retainDateFrames = actionLabel.startsWith("Import ") || actionLabel=="Toggle Holidays" || actionLabel=="Toggle Thaban Labels" ||
+        actionLabel=="Toggle Holiday List" || actionLabel=="Edit event";
     baseOpts.overrideTableLayout = !contentOnly;
     baseOpts.preserveGeometry = contentOnly;
     baseOpts.overrideMonthGrid = overrideMonthGrid;
@@ -5907,8 +5915,14 @@ void MainWindow::updateCalendar(const QString& actionLabel, bool overrideMonthGr
         }
     }
 
-    // Update any legacy v1 CalendarGrid objects if present
-    document::LayoutService::regenerate(doc_, calendar_);
+    baseOpts.events=recurringEvents();
+    bool legacy=false;
+    for (auto& page:doc_.pages) {
+        for (const auto& o:page.objects) if (o.kind==document::ObjectKind::CalendarGrid) legacy=true;
+        if (std::any_of(page.objects.begin(),page.objects.end(),[](const auto& o){return o.metadata.count("tableId");}))
+            std::erase_if(page.objects,[](const auto& o){return o.kind==document::ObjectKind::DateCell;});
+    }
+    if (legacy) document::LayoutService::regenerate(doc_, calendar_);
 
     static constexpr const char* kFullMonths[12] = {
         "January", "February", "March", "April", "May", "June",
@@ -5988,6 +6002,8 @@ void MainWindow::updateCalendar(const QString& actionLabel, bool overrideMonthGr
         convertStandaloneThabanOnPage(mp);
     }
 
+    if(protectDates_) for(auto& page:doc_.pages) for(auto& o:page.objects)
+        if(o.metadata.count("tableId") && !o.locked){o.locked=true;o.metadata["studioLock"]="1";}
     doc_.invalidateApproval();
     captureSettings();
     pushDocMutation(actionLabel, std::move(before));
@@ -6849,10 +6865,12 @@ void MainWindow::replaceImageSlotFromPath(const QString& objectId, const QString
     doc_.assets[assetKey] = std::move(bytes);
     target->assetPath = assetKey;
     target->name = QFileInfo(path).fileName().toStdString();
+    for (const char* field:{"cropLeft","cropTop","cropRight","cropBottom"}) target->metadata.erase(field);
     target->imagePixelW = img.width();
     target->imagePixelH = img.height();
     doc_.invalidateApproval();
     pushDocMutation("Replace Slot Image", before);
+    refreshPagesList();
     refreshCanvas();
     syncPropertiesPanel(objectId);
     if (statusBar()) {
@@ -7031,6 +7049,7 @@ void MainWindow::openNewProjectDialog() {
 }
 
 void MainWindow::createProject(document::BlankDocumentOptions bo, calendar::WeekRules rules, int year, int month, bool photo) {
+    protectDates_=false;
     currentFilePath_.clear();
     savedDigest_.clear();
     resetRecovery();
@@ -8188,10 +8207,20 @@ document::CalendarTableOptions MainWindow::currentTableTabOptions() const {
     o.thabanScript = thabanScript_;
     o.secondaryWeekdayLocale = secondaryWeekdayLocale_;
     o.primaryDict = dict_;
+    const auto& settings=doc_.calendarSettings;
+    if (settings.contains("holidayLocale")) o.holidayLocale=settings.at("holidayLocale").asStringOr();
+    if (settings.contains("weekdayLocale")) {
+        auto locale=settings.at("weekdayLocale").asStringOr();
+        if (!locale.empty()) {
+            QFile file(":/dictionaries/"+QString::fromStdString(locale)+".json");
+            std::string error;
+            if (file.open(QIODevice::ReadOnly)) o.weekdayDict.loadFromJsonString(file.readAll().toStdString(),error);
+        }
+    }
     for (const auto& [date, metadata] : doc_.dateStyleOverrides) {
         if (metadata.count("caption")) o.captions[date] = metadata.at("caption");
-        if (metadata.count("personal")) o.events[date] = metadata.at("personal");
     }
+    o.events=recurringEvents();
     o.startMonthIndex = std::clamp(static_cast<int>(currentPageIndex_), 0,
                                    std::max(0, static_cast<int>(calendar_.months.size()) - 1));
     return o;
