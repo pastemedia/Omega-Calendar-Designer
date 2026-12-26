@@ -286,8 +286,11 @@ void MainWindow::editEvent(QString iso) {
     auto load=[&]{
         auto key=date->date().toString(Qt::ISODate).toStdString();
         holiday->clear(); personal->clear();
-        holiday->setPlaceholderText("No public holiday");
-        for (auto& h:holidays_) if (h.date.toIsoString()==key) holiday->setPlaceholderText(str(h.nameEn));
+        QStringList names;
+        for (auto& h:holidays_) if (h.date.toIsoString()==key) names<<str(h.nameEn);
+        holiday->setPlaceholderText(names.empty() ? "No public holiday" : names.join(" / "));
+        holiday->setToolTip(names.join("\n"));
+        holiday->setEnabled(showHolidays_);
         auto it=doc_.dateStyleOverrides.find(key);
         if (it!=doc_.dateStyleOverrides.end()) {
             auto& values=it->second;
@@ -312,7 +315,7 @@ void MainWindow::editEvent(QString iso) {
         set("caption",holiday->text());
         set("personal",personal->text());
         if (attrs.empty()) doc_.dateStyleOverrides.erase(key);
-    });
+    },key);
     for (size_t i=0;i<doc_.pages.size();++i)
         for (auto& o:doc_.pages[i].objects) if (meta(o,"isoDate")==key && meta(o,"calRole")=="holidayText") {
             navigatePage(int(i)-int(currentPageIndex_));
@@ -344,7 +347,9 @@ void MainWindow::adjustLayout() {
         if (tables.size()!=1 || page.role!="month") simple=false;
         count+=int(tables.size());
         last=i;
-        if (count>needed && std::any_of(page.objects.begin(),page.objects.end(),artwork)) displaced=true;
+        if (count>needed && std::any_of(page.objects.begin(),page.objects.end(),[](const DocObject& o){
+            return artwork(o) && !(meta(o,"placeholder")=="1" && o.assetPath.empty());
+        })) displaced=true;
     }
     if (!count) return;
     QMessageBox msg(this);
@@ -446,7 +451,8 @@ void MainWindow::applyDesign() {
             auto copy=o;
             copy.parentId.clear();
             copy.metadata["designSource"]=key;
-            if (image && !photos->isChecked()) {
+            if (image && (!photos->isChecked() || o.assetPath.empty())) {
+                if (!frames->isChecked()) continue;
                 if (it!=page.objects.end()) {it->bounds=o.bounds; it->transform=o.transform;continue;}
                 copy.assetPath.clear(); copy.imagePixelW=copy.imagePixelH=0;
                 copy.metadata["placeholder"]="1";

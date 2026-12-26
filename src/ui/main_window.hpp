@@ -237,7 +237,7 @@ private:
     void captureSettings();
     DocumentLayoutSnapshot captureCalendarState();
     void updateCalendar(const QString& label, bool overrideMonthGrid, bool contentOnly,
-                        std::function<void()> prepare = {});
+                        std::function<void()> prepare = {}, const std::string& eventDate = {});
     std::string projectDigest();
     bool confirmReplacement();
     void resetRecovery();

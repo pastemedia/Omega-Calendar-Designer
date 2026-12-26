@@ -14,6 +14,31 @@ namespace {
 
 constexpr double kMmPerPt = 25.4 / 72.0;
 
+// Fit wrapped festival names without changing the spelling or splitting UTF-8.
+double fitCaption(const DocObject& box, double initialPt, double minimumPt) {
+    std::istringstream input(box.text);
+    std::vector<int> words;
+    for (std::string word; input >> word;) {
+        words.push_back(static_cast<int>(std::count_if(word.begin(),word.end(),
+            [](unsigned char c) {return (c & 0xc0) != 0x80;})));
+    }
+    double pt = initialPt;
+    while (pt > minimumPt) {
+        int columns = std::max(1, int(umToMm(box.bounds.w)/(pt*kMmPerPt*0.58)));
+        int lines = 1, used = 0;
+        bool fits = true;
+        for (auto word : words) {
+            if (word > columns) {fits=false; break;}
+            if (used && used+1+word > columns) {++lines; used=0;}
+            used += (used ? 1 : 0) + word;
+        }
+        if (fits && lines * pt*kMmPerPt*1.1 <= umToMm(box.bounds.h)) break;
+        pt = std::max(minimumPt,pt-0.2);
+    }
+    return pt;
+}
+
+
 Color makeRgb(uint8_t r, uint8_t g, uint8_t b) {
     return Color{ColorSpace::RGB, 0.0, 0.0, 0.0, 0.0, "", r, g, b, 1.0};
 }
@@ -354,6 +379,8 @@ StyleSnapshot captureStyle(const DocObject& o) {
             s.meta[k] = it->second;
         }
     }
+    if (o.metadata.count("generatedPt") && o.metadata.count("fontSizePt") &&
+        o.metadata.at("fontSizePt")==o.metadata.at("generatedPt")) s.meta.erase("fontSizePt");
     if (auto it = o.metadata.find("textBgColor"); it != o.metadata.end()) {
         s.meta["textBgColor"] = it->second;
     }
@@ -695,6 +722,8 @@ std::vector<DocObject> CalendarTableGenerator::generate(
                                    ? std::clamp((dowH * 0.28) / kMmPerPt, 3.6, 16.0)
                                    : std::clamp((dowH * (isMini ? 0.44 : 0.40)) / kMmPerPt, 4.0, 18.0);
                 DocObject dt;
+                // Leave room for the longest localized weekday in each column.
+                dowPt = std::min(dowPt,std::max(3.6,(cellW-1.0)/(kMmPerPt*7.2)));
                 dt.id = nextId("dow");
                 dt.kind = ObjectKind::Text;
                 dt.name = mPrefix + enLabel;
@@ -934,6 +963,7 @@ std::vector<DocObject> CalendarTableGenerator::generate(
                 out.push_back(std::move(box));
             }
 
+            const auto dayIndex = out.size();
             // 4b. Large Cell-Filling Date Number
             if (opts.includeDateNumbers) {
                 double dateX = cx + leftStripW;
@@ -1034,6 +1064,20 @@ std::vector<DocObject> CalendarTableGenerator::generate(
                     ht.metadata["isHoliday"] = "1";
                     if (opts.events.count(iso)) ht.metadata["personalEvent"] = "1";
                     assignSubLabelPlacement(ht, holPos, 1, true);
+                    const auto pt = fitCaption(ht,hPt,isMini ? 2.5 : 4.5);
+                    ht.metadata["fontSizePt"] = fmtDouble(pt);
+                    // Reserve the full caption frame when a long label needs several lines.
+                    if (opts.includeDateNumbers && pt < hPt && !ht.metadata.count("rotationDeg")) {
+                        auto& number = out[dayIndex];
+                        auto& b = number.bounds;
+                        auto end = b.y+b.h;
+                        if (isBottomPos(holPos)) end = std::min(end,ht.bounds.y);
+                        else b.y = std::max(b.y,ht.bounds.y+ht.bounds.h);
+                        b.h = std::max(mmToUm(1.5),end-b.y);
+                        const double smaller = umToMm(b.h)*0.8*dateScale/kMmPerPt;
+                        number.metadata["fontSizePt"] = fmtDouble(std::min(smaller,
+                            parseMetaDoubleLocal(number,"fontSizePt",smaller)));
+                    }
                     tagCommon(ht, tableId, tableLabel, "holidayText", mIdx);
                     out.push_back(std::move(ht));
                 }
@@ -1095,6 +1139,7 @@ std::vector<DocObject> CalendarTableGenerator::generate(
     }
 
     for (auto& o : out) {
+        if (o.metadata.count("fontSizePt")) o.metadata["generatedPt"] = o.metadata.at("fontSizePt");
         o.metadata["expectsDates"] = opts.includeDateNumbers ? "1" : "0";
         o.metadata["expectsHolidays"] = opts.includeHolidays || opts.includeLegend ? "1" : "0";
         o.metadata["expectsThaban"] = opts.includeThaban ? "1" : "0";
@@ -1398,6 +1443,31 @@ int CalendarTableGenerator::refreshTablePreserveStyles(
                                     static_cast<int>(monthIndices.size()) != regenOpts.monthCount);
 
     auto fresh = generate(calendar, regenOpts);
+    if (!opts.editedEventDate.empty()) {
+        // Updating a birthday must not move dates or disturb unrelated artwork.
+        auto matches = [&](const DocObject& o, const char* key, const std::string& value) {
+            auto it = o.metadata.find(key);
+            return it != o.metadata.end() && it->second == value;
+        };
+        std::set<int> months;
+        for (const auto& o : fresh)
+            if (matches(o,"isoDate",opts.editedEventDate) && !matches(o,"isContext","1"))
+                months.insert(parseMetaIntLocal(o,"calMonthIndex",-1));
+        if (months.empty()) return 0;
+        auto affected = [&](const DocObject& o) {
+            if (!matches(o,"tableId",tableId) || !months.count(parseMetaIntLocal(o,"calMonthIndex",-1))) return false;
+            return (matches(o,"calRole","holidayText") && matches(o,"isoDate",opts.editedEventDate)) ||
+                   matches(o,"calRole","legendItem") || matches(o,"calRole","legendTitle");
+        };
+        std::erase_if(page.objects,affected);
+        std::set<std::string> ids;
+        for (const auto& o : page.objects) ids.insert(o.id);
+        for (auto& o : fresh) if (affected(o)) {
+            while (!ids.insert(o.id).second) o.id += "-event";
+            page.objects.push_back(std::move(o));
+        }
+        return 1;
+    }
     if (opts.preserveGeometry) {
         // Language edits change only text. Keep manual sizing, individual colours, locks and layer order.
         std::map<std::string, std::vector<const DocObject*>> labels;

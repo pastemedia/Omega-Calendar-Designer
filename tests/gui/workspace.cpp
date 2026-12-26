@@ -433,6 +433,7 @@ int main(int argc, char** argv) {
     });
     for (auto* a:window.findChildren<QAction*>()) if (a->text()=="Add event") {a->trigger();break;}
     VERIFY(findPart("holidayText","2027-01-05") && findPart("holidayText","2027-01-05")->text.find("Birthday")!=std::string::npos);
+    VERIFY(date()->bounds.y==200250 && date()->bounds.h==14750 && date()->fill.b==171);
     VERIFY(window.saveOcal(dir.filePath("event.ocal")) && window.loadOcal(dir.filePath("event.ocal")));
     VERIFY(window.document().dateStyleOverrides.at("2027-01-05").at("personal")=="Birthday");
     VERIFY(!window.isWindowModified());

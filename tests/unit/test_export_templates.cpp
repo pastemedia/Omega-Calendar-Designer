@@ -107,6 +107,24 @@ OMEGA_TEST(REAL_2027_manipur_holiday_and_thaban_full_coverage) {
     auto pre = preflight::PreflightService::check(doc, cal, pfOpts);
     CHECK(!pre.hasBlockingErrors());
     CHECK(pre.errorCount() == 0);
+    document::BlankDocumentOptions wall;
+    wall.trimWidthMm=210;
+    wall.trimHeightMm=297;
+    auto design=document::CalendarTableGenerator::createBlankDocument(wall,cal);
+    auto checkPair=[&](int month, std::string iso, std::string first, std::string second) {
+        const document::DocObject *date=nullptr, *caption=nullptr;
+        for (const auto& o:design.pages.at(month-1).objects) {
+            if (!o.metadata.count("isoDate") || o.metadata.at("isoDate")!=iso) continue;
+            if (o.metadata.at("calRole")=="dateNum") date=&o;
+            if (o.metadata.at("calRole")=="holidayText") caption=&o;
+        }
+        CHECK(date && caption);
+        CHECK(caption->text.find(first)!=std::string::npos);
+        CHECK(caption->text.find(second)!=std::string::npos);
+        CHECK(date->bounds.y+date->bounds.h<=caption->bounds.y);
+    };
+    checkPair(4,"2027-04-07","Cheiraoba","Hun-Thadou");
+    checkPair(9,"2027-09-30","Irawat","Tarpon Loiba");
 }
 
 OMEGA_TEST(REAL_manipur_dictionaries_loaded) {

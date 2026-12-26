@@ -66,6 +66,7 @@ struct CalendarTableOptions {
     bool overrideTableLayout = false;
     bool overrideMonthGrid = false;
     bool preserveGeometry = false;
+    std::string editedEventDate; // Rebuild only this caption and the corresponding legend.
     std::map<std::string, std::string> captions;
     std::map<std::string, std::string> events;
 };

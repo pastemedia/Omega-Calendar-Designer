@@ -830,6 +830,7 @@ void MainWindow::setupMenus() {
         if (!path.isEmpty() && loadOcal(path)) {
             currentFilePath_.clear();
             savedDigest_.clear();
+            updateCaption();
         }
     });
     fileMenu->addAction("Save .ocal", QKeySequence::Save, this, [this]() { saveOcal(currentFilePath_); });
@@ -5583,6 +5584,7 @@ void MainWindow::setPanelsHidden(bool hidden) {
     panelsHidden_ = hidden;
     if (toolsBar_) toolsBar_->setVisible(!hidden);
     if (optionsBar_) optionsBar_->setVisible(!hidden);
+    if (guideBar_) guideBar_->setVisible(!hidden);
     if (rightDock_) rightDock_->setVisible(!hidden);
     if (pagesDock_) pagesDock_->setVisible(!hidden);
     fitPage();
@@ -5797,7 +5799,7 @@ void MainWindow::applyCalendarDataTabToAllPages(const QString& actionLabel, bool
 }
 
 void MainWindow::updateCalendar(const QString& actionLabel, bool overrideMonthGrid, bool contentOnly,
-                                std::function<void()> prepare) {
+                                std::function<void()> prepare, const std::string& eventDate) {
     if (propTextTimer_->isActive()) commitPropertyText();
     if (scene_) scene_->commitActiveInlineTextEdit();
     auto before = captureCalendarState();
@@ -5833,6 +5835,7 @@ void MainWindow::updateCalendar(const QString& actionLabel, bool overrideMonthGr
     }
 
     auto baseOpts = currentTableTabOptions();
+    baseOpts.editedEventDate = eventDate;
     baseOpts.overrideTableLayout = !contentOnly;
     baseOpts.preserveGeometry = contentOnly;
     baseOpts.overrideMonthGrid = overrideMonthGrid;

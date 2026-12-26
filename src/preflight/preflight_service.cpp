@@ -168,7 +168,9 @@ PreflightReport PreflightService::check(
                 if (obj.assetPath.empty() || doc.assets.find(obj.assetPath) == doc.assets.end()) {
                     report.findings.push_back({
                         FindingSeverity::Error, "MISSING_ASSET", page.id + "/" + obj.id,
-                        "Missing embedded asset: " + obj.assetPath,
+                        obj.assetPath.empty() && obj.metadata.count("placeholder")
+                            ? "Add a photo or choose Design > Remove unused photo frames."
+                            : "Missing embedded asset: " + obj.assetPath,
                         "Relink or re-embed the image before production export"
                     });
                 }
